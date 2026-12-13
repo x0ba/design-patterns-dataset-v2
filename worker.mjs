@@ -1,3 +1,5 @@
+import { scoreScreen } from './quality.mjs'
+import { ask } from './rate.mjs'
 import { policy } from './resilience.mjs'
 import { get, set, run, one, cmd } from './db.mjs'
 import { discover, capture, recoverSetups } from './collect.mjs'
@@ -5,7 +7,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 export async function loop(kind, handler) {
   while (true) {
     await sleep(kind === 'discover' ? 2200 : 600)
-    const quota = kind === 'setup' ? 'rate' : kind
+    const quota = ['setup', 'quality'].includes(kind) ? 'rate' : kind
     if (get('paused') === '1' || Number(get(quota + 'Until')) > Date.now())
       continue
     const j = one(
@@ -64,6 +66,7 @@ export function start(rate) {
   loop('capture', capture)
   if (rate) {
     loop('setup', capture)
+    loop('quality', (j) => scoreScreen(j, ask))
     loop('rate', rate)
   }
 }

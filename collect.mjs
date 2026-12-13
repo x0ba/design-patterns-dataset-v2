@@ -227,7 +227,11 @@ export function saveScreens(j, repo, shots) {
           id,
           json(s.dom),
         )
-      for (let i = 1; i <= 3; i++) job(j.batch, 'rate', id, { rater: i })
+      run(
+        "insert into quality(screen,job,state) values(?,?,'pending')",
+        id,
+        job(j.batch, 'quality', id),
+      )
     }
     const message =
       'Kept ' +

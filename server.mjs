@@ -17,6 +17,7 @@ import {
 } from './db.mjs'
 import { topics, batch } from './collect.mjs'
 import { start, loop } from './worker.mjs'
+import { approveScreen } from './quality.mjs'
 import { rate } from './rate.mjs'
 import { validate, krippendorff, masi } from './agreement.mjs'
 const port = Number(process.env.PORT || 4317),
@@ -32,6 +33,9 @@ function screen(id) {
     id,
   )
   check(s, 'Unknown screen')
+  s.quality = one(`select q.state,q.score,q.details,j.stage from quality q
+    join jobs j on j.id=q.job where screen=?`, id) || null
+  if (s.quality) s.quality.details = parse(s.quality.details)
   s.setup = parse(s.setup)
   s.report = parse(s.report)
   s.nodes = parse(s.nodes)
@@ -65,14 +69,15 @@ function state() {
     one('pragma data_version').data_version
   if (cached.key === changes) return cached.value
   const screens =
-    all(`select s.id,repo,route,title,image,topic,batch,(select mocked from setups where repo=s.repo order by id desc limit 1) mocked,(select reason from excluded where repo=s.repo) excluded,report is not null done,json_extract(report,'$.alpha') alpha,
+    all(`select s.id,repo,route,title,image,topic,repos.batch,q.score,
+ case when j.stage='failed' then 'failed' else q.state end quality,(select mocked from setups where repo=s.repo order by id desc limit 1) mocked,(select reason from excluded where repo=s.repo) excluded,report is not null done,json_extract(report,'$.alpha') alpha,
  (select count(*) from ratings where screen=s.id and labels is not null) raters,
  (select count(*) from proposals where screen=s.id and state='open') gaps,
  (select count(*) from edits where screen=s.id) edits,
  coalesce((select json_array_length(labels) from edits where screen=s.id order by id desc limit 1),json_array_length(report,'$.consensus')) labels
- from screens s join repos on repo=name order by s.id desc`)
+ from screens s join repos on repo=name left join quality q on q.screen=s.id left join jobs j on j.id=q.job order by s.id desc`)
   const usage = one(
-    `select sum(json_extract(u.value,'$.inputTokens')+json_extract(u.value,'$.cacheReadInputTokens')+json_extract(u.value,'$.cacheCreationInputTokens')) total,sum(json_extract(u.value,'$.cacheReadInputTokens')) cached,sum(json_extract(u.value,'$.outputTokens')) output from (select usage from ratings union all select usage from setups),json_each(usage) u`,
+    `select sum(json_extract(u.value,'$.inputTokens')+json_extract(u.value,'$.cacheReadInputTokens')+json_extract(u.value,'$.cacheCreationInputTokens')) total,sum(json_extract(u.value,'$.cacheReadInputTokens')) cached,sum(json_extract(u.value,'$.outputTokens')) output from (select usage from ratings union all select usage from setups union all select usage from quality),json_each(usage) u`,
   )
   const value = {
     screens,
@@ -174,8 +179,12 @@ function action(path, b) {
       }
       return {}
     }
+    case '/approve-quality':
+      approveScreen(b.id)
+      return {}
     case '/edit': {
       const s = screen(b.id)
+      check(!['pending', 'held'].includes(s.quality?.state), 'Wait for quality approval')
       check(
         (s.history[0]?.id || 0) === b.revision,
         'A newer edit exists. Reload before saving.',
@@ -323,7 +332,7 @@ const server = http.createServer(async (req, res) => {
       for (const row of all('select version from books'))
         res.write(json({ ...row, entries: book(row.version) }) + '\n')
       for (const { id } of all(
-        'select id from screens where repo not in (select repo from excluded)',
+        'select id from eligible_screens where repo not in (select repo from excluded)',
       )) {
         const s = screen(id)
         if (res.destroyed) return

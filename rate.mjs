@@ -1,5 +1,6 @@
 import { book, one, all, run, get, cmd, dir, tx, json, set } from './db.mjs'
 import { agreement, validate } from './agreement.mjs'
+import { updateLabelStatus } from './quality.mjs'
 import fs from 'node:fs'
 const model = 'claude-opus-5-5',
   cwd = dir + '/claude'
@@ -248,8 +249,7 @@ ${context}`,
     if (rows.length === 3) {
       const report = agreement(rows.map((r) => JSON.parse(r.labels)))
       run('update screens set report=? where id=?', json(report), s.id)
-      if (!one('select 1 from screens where repo=? and report is null', s.repo))
-        run("update repos set status='labeled' where name=?", s.repo)
+      updateLabelStatus(s.repo)
     }
   })
 }

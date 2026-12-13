@@ -13,6 +13,9 @@ create index if not exists queue on jobs(stage,kind,due);
 create table if not exists repos(name text primary key,batch int,topic text,license text,sha text,status text,limitN int);
 create table if not exists screens(id integer primary key,repo text,route text,title text,image text,nodes text,version text,examples text,report text);
 create table if not exists screen_dom(screen integer primary key, snapshot text not null);
+create table if not exists quality(screen integer primary key,job integer unique,state text,score integer,details text,usage text);
+create view if not exists eligible_screens as select * from screens
+ where id not in (select screen from quality where state in ('pending','held'));
 create table if not exists ratings(screen int,rater int,raw text,labels text,usage text,primary key(screen,rater));
 create table if not exists edits(id integer primary key,screen int,labels text,note text,created int,version text);
 create index if not exists byscreen on edits(screen,id);
@@ -64,7 +67,7 @@ export function retainedLabels() {
   return all(`select s.id, r.topic, coalesce(
       (select labels from edits where screen=s.id order by id desc limit 1),
       json_extract(s.report,'$.consensus'), '[]') labels
-    from screens s join repos r on s.repo=r.name
+    from eligible_screens s join repos r on s.repo=r.name
     where s.repo not in (select repo from excluded) order by s.id`)
 }
 export function updateBook() {
