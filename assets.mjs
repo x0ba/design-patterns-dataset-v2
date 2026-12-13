@@ -20,6 +20,12 @@ export async function bundle(repo, archive) {
         '/index.html',
     ]),
   )
+  return Buffer.concat([
+    Buffer.from(JSON.stringify(await collectAssets(repo, html)) + '\n'),
+    archive,
+  ])
+}
+export async function collectAssets(repo, html) {
   const assets = {},
     cache = dir + '/assets/'
   fs.mkdirSync(cache, { recursive: true })
@@ -68,7 +74,7 @@ export async function bundle(repo, archive) {
           add(new URL(m[1], url))
     } catch {}
   }
-  return Buffer.concat([Buffer.from(JSON.stringify(assets) + '\n'), archive])
+  return assets
 }
 
 // Resolve versioned, browser-distributed legacy packages without executing installers.

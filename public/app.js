@@ -50,6 +50,7 @@ const switcher = (items, active, action) =>
 const tabs = [
   ['screens', 'Screens', 'PanelsTopLeft'],
   ['pipeline', 'Pipeline', 'Workflow'],
+  ['feedback', 'Feedback', 'Undo2'],
   ['agreement', 'Agreement', 'ChartNoAxesColumn'],
   ['proposals', 'Proposals', 'Lightbulb'],
   ['codebook', 'Codebook', 'BookOpen'],
@@ -135,6 +136,7 @@ function status(s) {
   if (s.quality === 'pending') return pill('Scoring', 'violet')
   if (s.quality === 'failed') return pill('Scoring failed', 'amber')
   if (s.edits) return pill('Reviewed', 'violet', 'CheckCheck')
+  if (s.assisted) return pill('Assisted', 'green', 'CircleCheck')
   if (s.done) return pill('Labeled', 'green', 'CircleCheck')
   return pill(
     s.raters ? s.raters + '/3 rated' : 'Pending',
@@ -172,7 +174,7 @@ function library() {
       '',
       `<a class="btn" href="/export" download>${icon('Download')}Export</a>${batchButton}`,
     ) +
-    `<div class="tools">${search(query, 'Search screens or repositories…')}<select id="filter" aria-label="Status">${options(['All statuses', 'Labeled', 'Pending', 'Quality hold', 'Reviewed', 'With proposals', 'Excluded'], filter)}</select><select id="batchView" aria-label="Batch"><option value="">All batches</option>${state.batches.map((b) => '<option value="' + b.batch + '" ' + (batchView == b.batch ? 'selected' : '') + '>' + time(b.batch) + '</option>').join('')}</select><select class="push" id="order"  aria-label="Sort">${options(['Newest first', 'Oldest first', 'Lowest agreement', 'Most proposals'], order)}</select><div class="segments">${button('grid', 'LayoutGrid', '', layout === 'grid' ? 'on' : '', 'Grid view')}${button('list', 'List', '', layout === 'list' ? 'on' : '', 'List view')}</div></div><div id="results"></div>`
+    `<div class="tools">${search(query, 'Search screens or repositories…')}<select id="filter" aria-label="Status">${options(['All statuses', 'Labeled', 'Pending', 'Quality hold', 'Reviewed', 'Assisted', 'With proposals', 'Excluded'], filter)}</select><select id="batchView" aria-label="Batch"><option value="">All batches</option>${state.batches.map((b) => '<option value="' + b.batch + '" ' + (batchView == b.batch ? 'selected' : '') + '>' + time(b.batch) + '</option>').join('')}</select><select class="push" id="order"  aria-label="Sort">${options(['Newest first', 'Oldest first', 'Lowest agreement', 'Most proposals'], order)}</select><div class="segments">${button('grid', 'LayoutGrid', '', layout === 'grid' ? 'on' : '', 'Grid view')}${button('list', 'List', '', layout === 'list' ? 'on' : '', 'List view')}</div></div><div id="results"></div>`
   gallery()
 }
 function gallery() {
@@ -188,6 +190,7 @@ function gallery() {
         Pending: !s.done && s.quality !== 'held',
         'Quality hold': s.quality === 'held',
         Reviewed: s.edits,
+        Assisted: !!s.assisted,
         'With proposals': s.gaps,
       }[filter] ??
         true),
@@ -234,7 +237,10 @@ function gallery() {
           )) + pagination(rows.length, screensPerPage)
 }
 async function pipeline() {
-  const rows = await api('jobs')
+  const [rows, report] = await Promise.all([
+    api('jobs'),
+    state.setupReporting ? api('setup-report') : { rows: [] },
+  ])
   if (route !== 'pipeline') return
   records = rows
   const b = state.batches,
@@ -271,7 +277,7 @@ async function pipeline() {
     </div>
     <details class="usage"><summary>Claude usage ${icon('ChevronDown')}</summary>
     <div class="row wrap"><span>${(state.usage.total || 0).toLocaleString()} input tokens</span><span>${percent(state.usage.total ? state.usage.cached / state.usage.total : 0)} cached</span><span>${(state.usage.output || 0).toLocaleString()} output tokens</span></div>
-    <p>Saved responses only. Opus 5.5, medium effort, one quality check per new screen and three independent ratings per approved screen.</p> ${
+    <p>Saved responses only. Opus 5.5, medium effort, one quality check per new screen and three independent ratings per approved screen, plus assisted reviews when feedback is available.</p> ${
       quota
         ? '<p class="spaced">Claude usage · ' +
           Object.entries(quota)
@@ -288,6 +294,11 @@ async function pipeline() {
         : ''
     }
 </details>
+    ${report.rows.length ? `<details class="usage"><summary>Setup attempts · ${report.recovered} of ${report.failed} previously failed repositories recovered ${icon('ChevronDown')}</summary>
+    <p>Recovery means a later setup rendered a screen. Quality approval is tracked separately. Token counts cover recorded setup responses.</p>
+    ${table(['Repository','Attempts','Last stage','Quality passed','Input tokens','Output tokens'],report.rows.map(r=>[
+      esc(r.repo),r.attempts,r.detail ? '<details><summary>'+esc(r.phase)+'</summary>'+esc(r.detail)+'</details>' : esc(r.phase),r.passed?'Yes':'—',r.input.toLocaleString(),r.output.toLocaleString()
+    ]))}</details>` : ''}
     <h2>Batches</h2>${table(
       ['Created', 'Requested', 'Selected', 'Set up', 'Labeled'],
       b.map((x) => [time(x.batch), x.requests, x.selected, x.ready, x.labeled]),
@@ -310,7 +321,7 @@ function jobs() {
           j.kind,
           j.kind === 'rate'
             ? `<a href="#screen/${j.target}">Screen ${j.target} · Rater ${JSON.parse(j.payload).rater}</a>`
-            : j.kind === 'quality'
+            : ['quality','assist'].includes(j.kind)
               ? `<a href="#screen/${j.target}">Screen ${j.target}</a>`
               : esc(j.target),
           pill(
@@ -388,6 +399,122 @@ function comparisonTable() {
             }),
         ))
 }
+let feedbackData
+function correctionView(c) {
+  const panel = (
+    l,
+    title,
+    color,
+  ) => `<div><strong>${title} · ${l ? esc(entryName(l.id)) : 'No region'}</strong>
+  <svg viewBox="0 0 1280 800" width="100%" role="img" aria-label="${title}"><image href="/screens/${esc(c.image)}.jpg" width="1280" height="800"/>${l ? `<polygon points="${esc(l.p.join(' '))}" stroke="${color}" stroke-width="5" fill="${color}22"/>` : ''}</svg>
+  <small>${esc(
+    l
+      ? Object.entries(l.attrs)
+          .map(([k, v]) => k + ' · ' + v.join(', '))
+          .join(' / ')
+      : '',
+  )}</small></div>`
+  return `<div class="correction">${panel(c.before, 'Before', '#dc3545')}${panel(c.after, 'After', '#008659')}</div><p>${esc(c.note)}</p>`
+}
+async function feedback() {
+  const d = await api('feedback')
+  if (route !== 'feedback') return
+  feedbackData = d
+  const names = [
+    'Classification accuracy',
+    'Mean polygon IoU',
+    'Precision',
+    'Recall',
+    'Attribute accuracy',
+    'Correction rate ↓',
+  ]
+  main.innerHTML =
+    heading(
+      'Feedback',
+      'Review recurring corrections and compare predictions with human labels.',
+      button('reload-feedback', '', 'Refresh'),
+    ) +
+    `<div class="blocks">${metric('Active examples', d.active, 'individual corrections')}${metric('Approved rules', d.rules.filter((g) => g.state === 'accepted').length, 'for assisted reviews')}${metric('Evaluation screens', d.held.length, d.paired + ' paired results')}</div>
+  <h2>Annotation rules</h2>
+  <p>Three screens with a similar correction trigger a suggestion. Only approved wording goes to the reviewer.</p>
+  ${
+    d.rules
+      .map(
+        (
+          g,
+          i,
+        ) => `<article class="guidance"><div class="row between"><strong>${esc(entryName(g.pattern))} · ${count(g.evidence.length, 'screen')}</strong>${pill(g.state || 'Suggested', g.state === 'accepted' ? 'green' : 'violet')}</div>
+  <p>${esc(g.instruction)}</p><div class="row">${button('rule:' + i, '', g.id ? 'Edit and approve' : 'Review and approve')}${g.state === 'dismissed' ? '' : button('dismiss-rule:' + i, '', g.id ? 'Retire' : 'Dismiss', 'plain')}</div>
+  <details><summary>Supporting edits${g.id ? ' · rule version ' + g.id : ''}</summary>${g.evidence.map((id) => `<a class="link" href="#feedback/${id}">Edit ${id}</a>`).join(' · ')}</details></article>`,
+      )
+      .join('') || empty('No recurring corrections yet')
+  }
+  <div class="row between"><h2>Held-out evaluation</h2>${d.held.length ? button('evaluate', '', 'Run evaluation') : ''}</div>
+  <div class="row wrap">${button('auto-evaluate', '', d.auto ? 'Disable automatic evaluation' : 'Set up automatic evaluation')}${d.auto ? pill(25 - d.counter + ' revisions until next run', 'violet') : ''}</div>
+  <p>Reserve a screen when saving its first review. Its edits stay out of examples and rule suggestions. Scores use the latest human labels on the same ${count(d.paired, 'screen')} with both predictions.</p>
+  ${
+    d.paired
+      ? table(
+          ['Metric', 'Consensus', 'Assisted', 'Change'],
+          names.map((name, i) => {
+            const a = d.baseline[i],
+              b = d.assisted[i]
+            return [
+              name,
+              percent(a),
+              percent(b),
+              a == null || b == null
+                ? '—'
+                : (b > a ? '+' : '') + ((b - a) * 100).toFixed(1) + ' pp',
+            ]
+          }),
+        )
+      : empty('No paired results yet')
+  }
+  ${
+    d.repeated
+      ? `<details><summary>Progress since the previous review · ${count(d.repeated, 'screen')}</summary>${table(
+          ['Metric', 'Previous assisted', 'Latest assisted'],
+          names.map((name, i) => [
+            name,
+            percent(d.previous[i]),
+            percent(d.latest[i]),
+          ]),
+        )}</details>`
+      : ''
+  }
+  <details><summary>Scoring method and reserved screens</summary><p>Match polygons one-to-one by strongest overlap at IoU ≥ 50%. Classification and IoU use matched regions. Precision and recall require the correct pattern. Attributes compare exact sets on correctly classified matches. Correction rate counts changed and unmatched regions over all matched and unmatched regions. Lower is better for correction rate. Human reviews may be influenced by the starting labels.</p>
+  ${d.held.map((r) => `<p><a class="link" href="#screen/${r.id}">Screen #${r.id}</a> · ${r.created ? time(r.created) : 'Awaiting assisted review'}</p>`).join('')}</details>
+  <h2>Correction history</h2><p>Open a change to compare the original and corrected regions. History includes superseded changes.</p><div id="changes"></div>`
+  showChanges(0)
+}
+function showChanges(offset) {
+  const edit = Number(location.hash.split('/')[1])
+  const list = feedbackData.history.filter((c) => !edit || c.edit === edit)
+  $('#changes').innerHTML =
+    (edit ? '<a class="link" href="#feedback">All revisions</a>' : '') +
+    (list
+      .slice(offset, offset + 20)
+      .map(
+        (
+          c,
+          i,
+        ) => `<details ${edit ? 'open' : ''}><summary>Edit ${c.edit} · ${esc(c.types.join(', '))} · ${esc(entryName((c.after || c.before).id))}</summary>
+ <a class="link" href="#screen/${c.screen}">Screen #${c.screen}</a> · ${time(c.created)}<div data-change="${offset + i}"></div></details>`,
+      )
+      .join('') || empty('No corrections to display')) +
+    `<div class="row">${offset ? button('changes:' + (offset - 20), '', 'Previous') : ''}${list.length > offset + 20 ? button('changes:' + (offset + 20), '', 'Next') : ''}</div>`
+  if (edit || offset) $('#changes').scrollIntoView({block:'start'})
+  for (const el of document.querySelectorAll('[data-change]')) {
+    const details = el.closest('details')
+    details.ontoggle = () => {
+      if (details.open && !el.innerHTML)
+        el.innerHTML = correctionView(list[+el.dataset.change])
+    }
+    details.ontoggle()
+  }
+}
+
 async function agreement() {
   const a = await api('agreement')
   if (route !== 'agreement') return
@@ -809,7 +936,7 @@ async function openEditor(id) {
   const fromBook = location.hash.split('/')[3] === 'codebook'
   editor = {
     s,
-    labels: structuredClone(s.labels),
+    labels: structuredClone(s.labels).map((l,origin)=>({...l,origin})),
     mode: 'MousePointer2',
     points: [],
     active: s.labels[region] ? region : -1,
@@ -824,14 +951,14 @@ async function openEditor(id) {
   main.className = 'compact'
   main.innerHTML = `<div class="row between review-head"><div class="row grow">${button('back', 'ArrowLeft', '', '', fromBook ? 'Back to codebook' : 'Back to screens')}<div class="grow"><h2 class="ellipsis" title="${esc(nameOf(s))}">${esc(nameOf(s))} <small>Screen #${s.id}</small></h2><a class="muted row ellipsis" title="${esc(s.repo)} · ${esc(s.route)}" target="_blank" rel="noopener" href="https://github.com/${esc(s.repo)}/tree/${s.sha}">${esc(s.repo)} · ${esc(s.route)} · ${esc(s.license)} ↗</a></div></div>${button('exclude', '', s.excluded ? 'Restore repository' : 'Exclude repository', 'plain')}${blocked ? '' : button('save', 'Check', 'Save review', 'primary')}</div>
  ${s.excluded ? '<p class="amber">Excluded · ' + esc(s.excluded) + '</p>' : ''}<div class="editor"><section class="workspace"><div class="row bar"><div class="segments" id="modes"></div>${button('undo', 'Undo2', '', 'plain', 'Undo')}${button('visible', 'Eye', '', 'plain', 'Toggle regions')}<div class="row push">${button('out', 'Minus', '', 'plain', 'Zoom out')}<span id="zoom">Fit</span>${button('in', 'Plus', '', 'plain', 'Zoom in')}</div></div><div class="mat"><svg id="canvas" viewBox="0 0 1280 800" width="100%"><image href="/screens/${s.image}.jpg" width="1280" height="800"/><g id="shapes"></g><polyline id="draft" stroke="#2454d8" stroke-width="3" fill="#2454d833"/></svg></div><div class="hint row between"><span id="hint"></span><span>1280 × 800</span></div></section>
- <section class="inspector">${qualityPanel(s)}<div class="row between"><h3>Annotations</h3>${pill('α ' + num(s.report?.alpha))}</div><div class="stack spaced"><select id="source" aria-label="Annotation source"><option value="current">Current labels</option><option value="consensus">Machine consensus</option>${s.ratings
+ <section class="inspector">${qualityPanel(s)}<div class="row between"><h3>Annotations</h3>${pill('α ' + num(s.report?.alpha))}</div><div class="stack spaced"><select id="source" aria-label="Annotation source"><option value="current">Current · ${s.history.length?'Human':s.assisted?.length?'Assisted':'Consensus'}</option>${(s.assisted||[]).map(r=>'<option value="a'+r.id+'">Assisted review '+r.id+'</option>').join('')}<option value="consensus">Machine consensus</option>${s.ratings
    .filter((r) => r.labels)
    .map(
      (r) => '<option value="r' + r.rater + '">Rater ' + r.rater + '</option>',
    )
    .join(
      '',
-   )}${s.history.map((h) => '<option value="h' + h.id + '">Edit ' + h.id + ' · ' + time(h.created) + '</option>').join('')}</select></div><div id="inspector"></div></section></div>`
+   )}${s.history.map((h) => '<option value="h' + h.id + '">Edit ' + h.id + ' · ' + time(h.created) + '</option>').join('')}</select></div>${s.imports?.length?`<details><summary>Imported annotations · ${s.imports.length}</summary><p>These partial records are excluded from current labels and feedback.</p>${s.imports.map(r=>`<p>${esc(r.source)} · ${time(r.created)}</p><p>${esc(r.note)}</p>${r.labels.map(l=>`<p>${esc(entryName(l.id))}</p><svg viewBox="0 0 1280 800" width="100%"><image href="/screens/${esc(s.image)}.jpg" width="1280" height="800"/><polygon points="${esc(l.p.join(' '))}" stroke="#2454d8" stroke-width="5" fill="#2454d822"/></svg>`).join('')}`).join('')}</details>`:''}${s.holdout?pill('Reserved for evaluation','violet'):''}${s.assisted?.length?`<details><summary>Feedback used</summary>${s.assisted.map(r=>`<p>Review ${r.id} · ${time(r.created)}</p>${r.context.examples.map(c=>`<a class="link" href="#feedback/${c.edit}">Edit ${c.edit}</a>`).join(' · ')}${r.context.guidance.map(g=>`<p>Rule ${g.id} · ${esc(g.instruction)}</p>`).join('')}`).join('')}</details>`:''}<div id="inspector"></div></section></div>`
   if (blocked) {
     $('.workspace').innerHTML = `<div class="mat"><img style="margin:auto;max-width:100%;max-height:100%;object-fit:contain" src="/screens/${s.image}.jpg" alt="Captured screen"></div>`
     $('.inspector').innerHTML = qualityPanel(s)
@@ -910,7 +1037,7 @@ function draw() {
   $('#canvas').classList.toggle('drawing', mode !== 'MousePointer2')
   $('#hint').textContent = {
     MousePointer2:
-      'Select a region to edit its label. Drag a vertex to adjust its boundary.',
+      'Drag a selected region to move it or a vertex to adjust its boundary.',
     Square: 'Drag to draw a rectangle.',
     Pentagon:
       'Click to place vertices. Click the first vertex or press Enter to close. Esc cancels.',
@@ -926,6 +1053,7 @@ function draw() {
   if (unit)
     $('#hint').textContent =
       'Showing original rater boundaries. Return to Regions to edit.'
+  $('#shapes').removeAttribute('transform')
   $('#shapes').innerHTML = visible
     ? shapes
         .map((l, i) => ({ l, i }))
@@ -951,8 +1079,8 @@ function draw() {
        `<option value="${esc(e.id)}" ${l.id === e.id ? 'selected' : ''}>${esc(e.name)}</option>`,
    )
    .join('')}</select></label><p>${esc(entry?.def)}</p>
- ${l.id !== '?' ? `<div><input type="checkbox" id="hasGap" ${l.gap ? 'checked' : ''}> <label style="display:inline" for="hasGap">Partially explained</label></div>` : ''}
- ${l.gap ? `<label>Proposal name<input id="gapName" value="${esc(l.gap[0])}"></label><label>What is missing?<textarea id="gapReason">${esc(l.gap[1])}</textarea></label>` : ''}
+ <div><input type="checkbox" id="hasGap" ${l.gap ? 'checked' : ''}> <label style="display:inline" for="hasGap">Propose a missing pattern</label></div>
+ ${l.gap ? `<label>Reusable pattern name<input id="gapName" value="${esc(l.gap[0])}"></label><label>What common problem does it solve, and how?<textarea id="gapReason">${esc(l.gap[1])}</textarea></label>` : ''}
  ${(entry?.dims || []).map((d, i) => `<details><summary>${esc(d.name)} <small>${esc(l.attrs[d.key]?.join(', ') || '')}</small>${icon('ChevronDown')}</summary>${d.values.map((v, j) => `<div><label style="display:block;margin:8px 0"><input style="width:auto" type="checkbox" data-dim="${i}" data-v="${j}" ${l.attrs[d.key]?.includes(v) ? 'checked' : ''}> ${esc(v)}</label></div>`).join('')}</details>`).join('')}</div>`
     : regionList(editor)
 }
@@ -965,7 +1093,7 @@ function finish() {
   const e = editor
   if (e.points.length >= 3) {
     remember()
-    e.labels.push({ id: '?', p: e.points, attrs: {}, gap: ['', ''] })
+    e.labels.push({ id: '?', p: e.points, attrs: {} })
     e.active = e.labels.length - 1
     e.mode = 'MousePointer2'
     e.visible = true
@@ -976,7 +1104,7 @@ function finish() {
 function bindCanvas() {
   const c = $('#canvas'),
     e = editor
-  let start, vertex
+  let start, vertex, drag
   const position = (ev) => {
     const pt = new DOMPoint(ev.clientX, ev.clientY).matrixTransform(
       c.getScreenCTM().inverse(),
@@ -995,7 +1123,12 @@ function bindCanvas() {
       if (ev.target.hasAttribute('data-vertex')) {
         remember()
         vertex = +ev.target.dataset.vertex
-      } else e.active = +(ev.target.dataset.region ?? -1)
+      } else {
+        const index = +(ev.target.dataset.region ?? -1)
+        if (index >= 0 && index === e.active)
+          drag = { index, p, points: e.labels[index].p }
+        e.active = index
+      }
       draw()
       return
     }
@@ -1009,6 +1142,24 @@ function bindCanvas() {
     draw()
   }
   c.onpointermove = (ev) => {
+    if (ev.isPrimary && drag && drag.index === e.active) {
+      const { index, points } = drag
+      const delta = position(ev).map((v, i) => {
+        const values = points.map((q) => q[i])
+        return Math.max(
+          -Math.min(...values),
+          Math.min(v - drag.p[i], (i ? 800 : 1280) - Math.max(...values)),
+        )
+      })
+      if (!drag.moved) {
+        if (!delta.some(Boolean)) return
+        remember()
+        drag.moved = true
+      }
+      e.labels[index].p = points.map(([x, y]) => [x + delta[0], y + delta[1]])
+      $('#shapes').setAttribute('transform', 'translate(' + delta.join(' ') + ')')
+      return
+    }
     if (!ev.isPrimary || (vertex == null && !start)) return
     const p = position(ev)
     if (vertex != null) {
@@ -1036,6 +1187,8 @@ function bindCanvas() {
   }
   c.onpointerup = (ev) => {
     if (!ev.isPrimary) return
+    if (drag?.moved) draw()
+    drag = null
     vertex = null
     if (start) {
       start = null
@@ -1044,6 +1197,7 @@ function bindCanvas() {
   }
   c.onpointercancel = (ev) => {
     if (!ev.isPrimary) return
+    drag = null
     vertex = null
     start = null
     e.points = []
@@ -1074,6 +1228,57 @@ function modal(name, body, submit, fn, destructive = false) {
 async function action(a, arg) {
   const e = editor
   switch (a) {
+    case 'changes':
+      return showChanges(+arg)
+    case 'reload-feedback':
+      return feedback()
+    case 'auto-evaluate': {
+      const enabled = !feedbackData.auto
+      return modal(
+        enabled
+          ? 'Enable automatic evaluation'
+          : 'Disable automatic evaluation',
+        enabled
+          ? '<p>After every 25 saved revisions with corrections outside the evaluation set, queue a fresh assisted review for each reserved screen. Each screen with relevant feedback uses an additional Claude call.</p>'
+          : '<p>Already queued reviews will still run.</p>',
+        enabled ? 'Enable' : 'Disable',
+        async () => {
+          await api('auto-evaluate', { enabled })
+          await feedback()
+        },
+      )
+    }
+    case 'evaluate':
+      return modal(
+        'Run evaluation',
+        '<p>Queue a new assisted review for each reserved screen with relevant feedback. Each review uses a Claude call. Human labels stay current.</p>',
+        'Queue reviews',
+        async () => {
+          await api('evaluate', {})
+          toast('Check review progress in Pipeline')
+        },
+      )
+    case 'rule':
+    case 'dismiss-rule': {
+      const g = feedbackData.rules[+arg],
+        approve = a === 'rule'
+      return modal(
+        approve ? 'Approve guidance' : 'Remove guidance',
+        approve
+          ? `<label>Instruction for future assisted reviews<textarea id="instruction" rows="5" required maxlength="500">${esc(g.instruction)}</textarea></label>`
+          : `<p>${esc(g.instruction)}</p>`,
+        approve ? 'Approve rule' : 'Dismiss rule',
+        async () => {
+          await api('rule', {
+            signature: g.signature,
+            revision: g.id || 0,
+            state: approve ? 'accepted' : 'dismissed',
+            instruction: approve ? $('#instruction').value : g.instruction,
+          })
+          await feedback()
+        },
+      )
+    }
     case 'topics':
       $('#topics').value = state.topics.join(', ')
       return
@@ -1188,14 +1393,21 @@ async function action(a, arg) {
     case 'save':
       return modal(
         'Save human review',
-        `<p>This revision becomes the current label set. Future screens can use it as a calibration example. Original ratings and agreement stay intact.</p><label>Correction note (optional)<textarea id="note" maxlength="500" placeholder="What should future raters learn?"></textarea></label>`,
+        `<p>This revision becomes the current label set. Original ratings and agreement stay intact.</p>${e.s.holdout ? '<p>Reserved for evaluation. These edits stay out of feedback.</p>' : `<p>Future assisted reviews can use changed regions, annotated screenshots and your note.</p>${!e.s.history.length && e.s.report && !e.s.examples?.length ? '<label class="check"><input id="holdout" type="checkbox"> Permanently reserve for evaluation and exclude from feedback</label>' : ''}`}<label>Correction note (optional)<textarea id="note" maxlength="500" placeholder="What should future raters learn?"></textarea></label>`,
         'Save revision',
         async () => {
           await api('edit', {
             id: e.s.id,
             revision: e.s.history[0]?.id || 0,
             note: $('#note').value,
-            labels: e.labels,
+            pending: !e.s.report,
+            assisted: e.s.assisted?.[0]?.id || 0,
+            holdout: !!$('#holdout')?.checked,
+            origins:
+              e.source === 'current'
+                ? e.labels.map((l) => l.origin ?? null)
+                : undefined,
+            labels: e.labels.map(({ origin, ...l }) => l),
           })
           editing = false
           await openEditor(e.s.id)
@@ -1345,12 +1557,14 @@ document.onchange = async (ev) => {
     editing = false
     e.labels = structuredClone(
       v === 'current'
-        ? e.s.labels
-        : v === 'consensus'
-          ? e.s.report?.consensus || []
-          : v.startsWith('r')
-            ? e.s.ratings.find((r) => r.rater === +v.slice(1)).labels
-            : e.s.history.find((h) => h.id === +v.slice(1)).labels,
+        ? e.s.labels.map((l, origin) => ({ ...l, origin }))
+        : v.startsWith('a')
+          ? e.s.assisted.find((r) => r.id === +v.slice(1)).labels
+          : v === 'consensus'
+            ? e.s.report?.consensus || []
+            : v.startsWith('r')
+              ? e.s.ratings.find((r) => r.rater === +v.slice(1)).labels
+              : e.s.history.find((h) => h.id === +v.slice(1)).labels,
     )
     draw()
   }
@@ -1358,8 +1572,7 @@ document.onchange = async (ev) => {
     remember()
     l.id = v
     l.attrs = {}
-    if (v === '?') l.gap ||= ['', '']
-    else delete l.gap
+    if (v !== '?') delete l.gap
     draw()
   }
   if (t.id === 'hasGap') {
@@ -1392,6 +1605,10 @@ async function refresh(force = false) {
       JSON.stringify(state?.screens) !== JSON.stringify(next.screens)
   const bookChanged = !entries || state?.version !== next.version
   if (bookChanged) entries = await api('book')
+  const current = route === 'screen' && editor && next.screens.find(s => s.id === editor.s.id)
+  const arrived = current && current.assisted && current.assisted !== editor.s.assisted?.[0]?.id &&
+    current.assisted !== state?.screens.find(s => s.id === current.id)?.assisted
+  if (arrived && !force) toast('Assisted review ready. Reopen the screen to inspect it.')
   state = next
   header()
   if (
@@ -1408,6 +1625,7 @@ async function refresh(force = false) {
           screens: library,
           codebook,
           agreement,
+          feedback,
           pipeline,
           proposals,
           screen: () => openEditor(+location.hash.split('/')[1]),
@@ -1433,6 +1651,8 @@ async function refresh(force = false) {
     $('.book')
   ) {
     await codebook(true)
+  } else if (changed && route === 'feedback' && !dialog.open && !$('details[open]')) {
+    await feedback()
   } else if (changed && route === 'agreement' && !$('details[open]'))
     await agreement()
 }

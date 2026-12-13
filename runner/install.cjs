@@ -2,12 +2,14 @@
 const fs = require('node:fs'),
   { execFileSync } = require('node:child_process')
 process.chdir('/opt/deps')
+fs.mkdirSync('node_modules', { recursive: true })
 fs.writeFileSync('package.json', fs.readFileSync(0))
 execFileSync(
   'npm',
   [
     'install',
     '--ignore-scripts',
+    '--loglevel=error',
     '--no-audit',
     '--no-fund',
     '--legacy-peer-deps',
@@ -16,5 +18,5 @@ execFileSync(
     '--cache=/tmp/npm',
     '--registry=https://registry.npmjs.org',
   ],
-  { timeout: 155000, stdio: ['ignore', 'ignore', 'inherit'] },
+  { timeout: 235000, stdio: ['ignore', 'ignore', 'inherit'] },
 )

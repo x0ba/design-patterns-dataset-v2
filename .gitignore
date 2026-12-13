@@ -1,4 +1,5 @@
 data/
+data-backup/
 pilot/
 node_modules/
 .DS_Store

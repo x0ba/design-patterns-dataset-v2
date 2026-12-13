@@ -86,7 +86,7 @@ export async function discover(
           !tree?.some(
             (f) =>
               f.type === 'blob' &&
-              /(^|\/)(index\.html?|(?:next|svelte|nuxt|astro|vite)\.config\.[cm]?[jt]s|angular\.json|(?:app|main|page|index|\+page)\.(?:[jt]sx|svelte|vue|astro)|(?:src|public|pages|app|templates|views)\/.+\.(?:[jt]sx|svelte|vue|astro|html?|ejs|erb|php))$/i.test(
+              /(^|\/)(index\.html?|index\.php|(?:manage|streamlit_app|app)\.py|(?:next|svelte|nuxt|astro|vite)\.config\.[cm]?[jt]s|angular\.json|(?:app|main|page|index|\+page)\.(?:[jt]sx|svelte|vue|astro)|(?:src|public|pages|app|templates|views)\/.+\.(?:[jt]sx|svelte|vue|astro|html?|ejs|erb|php))$/i.test(
                 f.path,
               ),
           )

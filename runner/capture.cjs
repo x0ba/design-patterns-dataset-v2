@@ -54,6 +54,10 @@ async function main() {
   const browser = await chromium.launch({ args: ['--disable-dev-shm-usage'] })
   const page = await browser.newPage({
     viewport: { width: 1280, height: 800 },
+    locale: 'en-US',
+    timezoneId: 'UTC',
+    colorScheme: 'light',
+    reducedMotion: 'reduce',
     serviceWorkers: 'block',
   })
   if (plan)
@@ -110,23 +114,50 @@ async function main() {
   const queue = plan ? [...plan.routes] : ['/'],
     screens = [],
     errors = []
-  page.on('pageerror', (e) => errors.push(e.message.slice(0, 120)))
+  const record = (msg) => {
+    if (errors.length < 15) errors.push(msg.slice(0, 350))
+  }
+  page.on('pageerror', (e) => record(e.stack || e.message))
+  page.on('console', (m) => {
+    if (m.type() === 'error') record(m.text())
+  })
+  page.on('requestfailed', (r) => record('Failed ' + r.url().split('?')[0]))
+  page.on('response', (r) => {
+    if (r.status() >= 400) record(r.status() + ' ' + r.url().split('?')[0])
+  })
+  let last, lastRoute
+  const deadline = Date.now() + 95000
   for (
     let i = 0;
+    Date.now() < deadline &&
     i < Math.min(queue.length, 6) &&
     screens.length < Number(process.env.SCREENS || 1);
     i++
   ) {
     try {
       missing = []
-      const route = queue[i]
+      const route = (lastRoute = queue[i])
       const response = await page.goto(base + route, {
         waitUntil: 'domcontentloaded',
-        timeout: plan ? 45000 : 9000,
+        timeout: plan
+          ? Math.min(45000, Math.max(1, deadline - Date.now()))
+          : 9000,
       })
       if (plan && response?.status() >= 400)
         throw Error('HTTP ' + response.status())
-      await page.waitForTimeout(plan ? 2500 : 1600)
+      if (plan)
+        await page
+          .addStyleTag({
+            content:
+              '#__vue-devtools-container__, #vue-inspector-container, nuxt-devtools, #nuxt-devtools-container {display:none!important}',
+          })
+          .catch(() => {})
+      if (plan)
+        await require('./ready.cjs')(
+          page,
+          Math.min(deadline, Date.now() + 15000),
+        )
+      else await page.waitForTimeout(1600)
       if (
         plan &&
         (await page
@@ -136,14 +167,43 @@ async function main() {
           .count())
       )
         throw Error('Framework error overlay')
+      if (plan) {
+        for (const frame of page.frames().slice(1, 6)) {
+          const text = await frame
+            .evaluate(() => document.body?.innerText.slice(0, 450))
+            .catch(() => null)
+          if (
+            /^Failed to compile|Module not found:|Uncaught runtime errors:/i.test(
+              text,
+            )
+          )
+            throw Error(text)
+        }
+      }
+      if (plan?.editorText) {
+        const editor = page.locator('[contenteditable=true]:visible').first()
+        if (
+          (await editor.count()) &&
+          !(await editor.innerText({ timeout: 1500 })).trim()
+        ) {
+          await editor.fill(plan.editorText, { timeout: 2000 })
+          await editor.blur({ timeout: 1500 })
+        }
+      }
       if (missing.length >= 3)
         throw Error('Missing ' + missing.length + ' scripts or stylesheets')
-      const info = await page.evaluate((dynamic) => {
+      const info = (last = await page.evaluate((dynamic) => {
         const nodes = [],
           links = []
         for (const el of document.querySelectorAll(
-          'button,input,textarea,select,a,summary,[role],[tabindex],canvas,svg,img,video,nav,header,aside,main,form,h1,h2,label,[contenteditable], [onclick]',
+          'button,input,textarea,select,a,summary,[role],[tabindex],canvas,svg,img,video,nav,header,aside,main,form,ul,ol,h1,h2,label,[contenteditable], [onclick]',
         )) {
+          if (
+            el.closest(
+              'nextjs-portal,#__vue-devtools-container__,#nuxt-devtools-container',
+            )
+          )
+            continue
           const { x, y, right, bottom, width, height } =
             el.getBoundingClientRect()
           if (
@@ -167,7 +227,8 @@ async function main() {
           )
             links.push(el.pathname + el.hash)
           nodes.push([
-            el.getAttribute('role') || el.localName,
+            el.getAttribute('role') ||
+              (el.isContentEditable ? 'textbox' : el.localName),
             (el.ariaLabel || el.placeholder || el.alt || el.innerText || '')
               .trim()
               .slice(0, 35),
@@ -185,12 +246,12 @@ async function main() {
           title: document.title.slice(0, 120),
           text: document.body.innerText.trim().slice(0, 500),
         }
-      }, !!service.child)
+      }, !!service.child))
       if (
         !info.nodes.length ||
         (!info.text &&
           !info.nodes.some((n) =>
-            /canvas|svg|input|button|textarea|video/.test(n[0]),
+            /canvas|svg|input|button|textarea|video|textbox/.test(n[0]),
           )) ||
         (/^(loading[. …]*|404|cannot get|application error|just a moment)/i.test(
           info.text.slice(0, 40),
@@ -223,11 +284,39 @@ async function main() {
         image: image.toString('base64'),
       })
     } catch (e) {
-      errors.push(e.message.slice(0, 120))
+      record(e.message)
     }
   }
+  if (!screens.length && plan) {
+    const summary = await page
+      .evaluate(() => ({
+        text: document.body?.innerText.slice(0, 500),
+        tags: Array.from(document.querySelectorAll('body *'))
+          .slice(0, 40)
+          .map((el) => el.localName),
+      }))
+      .catch(() => null)
+    const shot = await page
+      .screenshot({ type: 'jpeg', quality: 55, timeout: 2000 })
+      .catch(() => null)
+    console.log(
+      JSON.stringify({
+        failure: {
+          route: lastRoute,
+          errors,
+          summary,
+          nodes: last?.nodes.slice(0, 12),
+          server: service.logs?.(),
+        },
+        screenshot: shot?.toString('base64'),
+      }),
+    )
+    await browser.close()
+    service.stop?.()
+    return
+  }
   await browser.close()
-  if (service.child) service.child.kill()
+  if (service.child) service.stop()
   else server.close()
   if (!screens.length)
     throw Error(

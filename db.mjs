@@ -19,12 +19,22 @@ create view if not exists eligible_screens as select * from screens
 create table if not exists ratings(screen int,rater int,raw text,labels text,usage text,primary key(screen,rater));
 create table if not exists edits(id integer primary key,screen int,labels text,note text,created int,version text);
 create index if not exists byscreen on edits(screen,id);
+create table if not exists corrections(edit integer primary key,changes text,origins text);
+create table if not exists imported_edits(edit integer primary key,source text not null,inferred_changes text);
+create view if not exists reviews as select * from edits
+ where id not in (select edit from imported_edits);
+create table if not exists holdouts(screen integer primary key);
+create table if not exists guidance(id integer primary key,signature text,pattern text,instruction text,state text,evidence text,created int);
+create table if not exists assisted(id integer primary key,screen int,labels text,context text,usage text,created int,version text);
+create index if not exists assisted_screen on assisted(screen,id);
 create table if not exists proposals(id integer primary key,screen int,rater int,region text,name text,reason text,state text default 'open',entry text);
 create table if not exists books(version text primary key,entries text);
 create index if not exists proposal_screen on proposals(screen);
 create index if not exists repo_screen on screens(repo);
 create table if not exists excluded(repo text primary key,reason text,created int);
 create table if not exists setups(id integer primary key,repo text,plan text,usage text,mocked int,created int);
+create table if not exists setup_attempts(id integer primary key, repo text, sha text, created int, phase text, plan text, usage text, diagnostic text, screenshot text, setup int);
+create index if not exists attempt_repo on setup_attempts(repo,id);
 create index if not exists setup_repo on setups(repo,id);
 create table if not exists settings(key text primary key,value text);`)
 export const all = (q, ...p) => db.prepare(q).all(...p),
@@ -65,8 +75,8 @@ export const diagrams = new Map(
 )
 export function retainedLabels() {
   return all(`select s.id, r.topic, coalesce(
-      (select labels from edits where screen=s.id order by id desc limit 1),
-      json_extract(s.report,'$.consensus'), '[]') labels
+      (select labels from reviews where screen=s.id order by id desc limit 1),
+      (select labels from assisted where screen=s.id order by id desc limit 1), json_extract(s.report,'$.consensus'), '[]') labels
     from eligible_screens s join repos r on s.repo=r.name
     where s.repo not in (select repo from excluded) order by s.id`)
 }

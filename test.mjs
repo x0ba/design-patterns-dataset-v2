@@ -7,7 +7,7 @@ import { policy, cliError } from './resilience.mjs'
 process.env.ATLAS_DATA = mkdtempSync(tmpdir() + '/atlas-lab-')
 const { db, tx, run, one, book, updateBook, json, get } =
   await import('./db.mjs')
-const { examples } = await import('./rate.mjs')
+const { retrieve, saveChanges } = await import('./feedback.mjs')
 const { grouped } = await import('./proposals.mjs')
 test.after(() => {
   db.close()
@@ -189,14 +189,17 @@ test('calibration prioritizes a corrected region beyond the first six', () => {
     "insert into screens(id,repo,nodes,report) values(1,'r','[]',?)",
     json({ consensus: a }),
   )
+  const before = structuredClone(a)
   a[9].id = 'navigate'
-  run(
+  const edit = run(
     "insert into edits(screen,labels,note) values(1,?,'last correction')",
     json(a),
   )
-  const [ex] = examples({ id: 2, repo: 'r' })
-  assert.equal(ex.correct[0].id, 'navigate')
-  assert.equal(ex.superseded[0].id, 'form')
+  assert.equal(retrieve({ id: 2, repo: 'r' }, a).examples.length, 0)
+  saveChanges(edit.lastInsertRowid, before, a)
+  const [ex] = retrieve({ id: 2, repo: 'r' }, a).examples
+  assert.equal(ex.after.id, 'navigate')
+  assert.equal(ex.before.id, 'form')
 })
 test('matched gaps retain all evidence, accepted proposals version the book atomically', () => {
   const g = { ...square('?'), gap: ['example', 'missing'] }
@@ -524,6 +527,24 @@ test('cross-platform JPEG fingerprinting works without OS image tools', async ()
   const cProg = decode(
     '/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAMCAgMCAgMDAwMEAwMEBQgFBQQEBQoHBwYIDAoMDAsKCwsNDhIQDQ4RDgsLEBYQERMUFRUVDA8XGBYUGBIUFRT/2wBDAQMEBAUEBQkFBQkUDQsNFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBT/wgARCAAUACADASIAAhEBAxEB/8QAGAABAQEBAQAAAAAAAAAAAAAAAAUEAwf/xAAYAQADAQEAAAAAAAAAAAAAAAAAAwUGB//aAAwDAQACEAMQAAAB8515L16lMzXIqX8xtedAH//EABsQAAICAwEAAAAAAAAAAAAAAAABAhQQESAy/9oACAEBAAEFAitIrSGtPM/fH//EACIRAAECBAcBAAAAAAAAAAAAAAEFEQMEBlEAAhASExQi0f/aAAgBAwEBPwGlUaVVubsg+drMbv8AMVQhyaTBh55YFyb6/wD/xAAgEQABAgUFAAAAAAAAAAAAAAAFAgMAAQQREwYQQUKh/9oACAECAQE/AdQE6gdiwdr+WgCVqSDi0v8AEt//xAAaEAACAgMAAAAAAAAAAAAAAAAAASAxAhFx/9oACAEBAAY/Ai0WjUMux//EABkQAAMAAwAAAAAAAAAAAAAAAAERIBAxof/aAAgBAQABPyHKq6LYKjuT/9oADAMBAAIAAwAAABDqf77/xAAaEQACAgMAAAAAAAAAAAAAAAABESFRABCR/9oACAEDAQE/EJPKha+MEKFAtoAe/wD/xAAbEQEBAAEFAAAAAAAAAAAAAAABESEAEDFRsf/aAAgBAgEBPxDIIctL0+umeEJITKzf/8QAHRAAAQMFAQAAAAAAAAAAAAAAAQARICExUdHx8P/aAAgBAQABPxBdg6XYOkVmEomtSHqZMf/Z',
   )
+  const { illustration, visualScore } = await import('./illustration.mjs')
+  const { writeFileSync } = await import('node:fs')
+  const { inflateSync } = await import('node:zlib')
+  writeFileSync(process.env.ATLAS_DATA + '/screens/example.jpg', c)
+  const png = Buffer.from(
+    illustration({
+      image: 'example',
+      before: square('form'),
+      after: square('form', 200),
+    }),
+    'base64',
+  )
+  assert.equal(png.toString('ascii', 1, 4), 'PNG')
+  const pixels = inflateSync(png.subarray(41, 41 + png.readUInt32BE(33)))
+  assert.deepEqual([...pixels.subarray(1, 4)], [224, 53, 65])
+  const green = 1 + 3 * (640 + 100)
+  assert.deepEqual([...pixels.subarray(green, green + 3)], [0, 145, 103])
+  assert.equal(visualScore('example', 'example'), 1)
   const [fa, fb, fc, fcProg] = await Promise.all([
     fingerprint(a),
     fingerprint(b),
@@ -672,6 +693,31 @@ test('server accepts forwarded loopback hosts and rejects non-loopback or mismat
       ).n,
       3,
     )
+    run(
+      "update screens set report=?,examples='[]' where id=?",
+      json({ consensus: [square('form')] }),
+      id,
+    )
+    const edit = {
+      id,
+      revision: 0,
+      origins: [],
+      labels: [],
+      holdout: true,
+      note: 'evaluation note',
+    }
+    assert.equal(
+      (await request('POST', '/edit', headers, json(edit))).status,
+      200,
+    )
+    assert.equal(
+      (await request('POST', '/edit', headers, json(edit))).status,
+      400,
+    )
+    const summary = await request('GET', '/feedback', headers)
+    assert.equal(summary.status, 200)
+    assert.ok(JSON.parse(summary.data).held.some((r) => r.id === id))
+    assert.ok(!summary.data.includes('evaluation note'))
     for (const h of ['localhost:54321', '127.0.0.1:54321', '[::1]:54321']) {
       assert.equal((await request('GET', '/state', { Host: h })).status, 200)
       assert.equal(
@@ -756,10 +802,11 @@ test('both rating passes see the saved DOM and node references resolve to pixel 
     bin + '/claude',
     `#!/usr/bin/env node
 const prompt = JSON.parse(require('node:fs').readFileSync(0,'utf8')).message.content[0].text
-if (!prompt.includes('UniqueFormText')) process.exit(2)
+if (!prompt.includes('UniqueFormText') || prompt.includes('Human examples') || prompt.includes('calibration examples')) process.exit(2)
 const result = prompt.includes('Code the observable')
-  ? ${json({ R0: { [key]: [0] } })}
-  : [{id:'form',p:'D0'}]
+  ? ${json({ R0: { [key]: [0], gap: ['Contact form', 'Different fields'] } })}
+  : [{id:'form',p:'D0'}, {id:'?',p:[120,20,150,60]},
+     {id:'?',p:[160,20,210,60],gap:['Copy to clipboard','Copy an exact value without manual selection']}]
 console.log(JSON.stringify({type:'result',modelUsage:{'claude-opus-5-5':{}},result:JSON.stringify(result)}))
 `,
     { mode: 0o755 },
@@ -769,6 +816,11 @@ console.log(JSON.stringify({type:'result',modelUsage:{'claude-opus-5-5':{}},resu
     process.env.PATH = bin + ':' + path
     await rate(rating, JSON.parse(rating.payload))
     const row = one('select raw,labels from ratings where screen=?', target)
+    const labels = JSON.parse(row.labels)
+    assert.equal(labels[0].gap, undefined)
+    assert.equal(labels[1].id, '?')
+    assert.equal(labels[1].gap, undefined)
+    assert.deepEqual(grouped(target).map((p) => p.name), ['Copy to clipboard'])
     for (const result of [row.raw, row.labels])
       assert.deepEqual(JSON.parse(result)[0].p, [
         [12, 20],
@@ -779,4 +831,310 @@ console.log(JSON.stringify({type:'result',modelUsage:{'claude-opus-5-5':{}},resu
   } finally {
     process.env.PATH = path
   }
+})
+
+test('setup resolves aliases, scoped local workspaces and normalized npm scripts', async () => {
+  const { validatePlan } = await import('./setup.mjs')
+  const manifests = {
+    'apps/web': {
+      scripts: { dev: 'vite' },
+      dependencies: {
+        cva: 'npm:class-variance-authority@^0.6.1',
+        '@team/ui': 'workspace:*',
+        local: 'file:../../shared',
+      },
+    },
+    'packages/ui': {
+      name: '@team/ui',
+      dependencies: { lodash: 'latest', other: 'npm:@scope/pkg@1.0.0' },
+    },
+    shared: { name: 'local', dependencies: { react: '^19.0.0' } },
+  }
+  const { plan, dependencies } = validatePlan(
+    { root: 'apps/web', install: true, command: ['pnpm', 'dev'] },
+    manifests,
+  )
+  assert.deepEqual(plan.command, ['npm', 'run', 'dev'])
+  assert.equal(plan.links['@team/ui'], 'packages/ui')
+  assert.equal(plan.links.local, 'shared')
+  assert.equal(dependencies.cva, 'npm:class-variance-authority@^0.6.1')
+  assert.equal(dependencies.react, '^19.0.0')
+  assert.equal(dependencies.lodash, 'latest')
+  assert.ok(!Object.hasOwn(dependencies, 'local'))
+  for (const spec of [
+    'npm:foo@file:../bad',
+    'workspace:*',
+    'link:../../../bad',
+    'https://example.com/x',
+    'git+ssh://example.org/repo',
+    'npm:bad/name@1',
+  ]) {
+    assert.throws(() =>
+      validatePlan({ install: true, extra: { pkg: spec } }, {}),
+    )
+  }
+})
+test('setup bounds secondary services and isolates package downloads', async () => {
+  const { validatePlan, recovery } = await import('./setup.mjs')
+  const base = {
+    command: ['python3', 'app.py'],
+    python: ['flask==3.1.0'],
+    services: [{ command: ['node', 'api.js'], port: 8100 }],
+    database: { name: 'app', sql: 'CREATE TABLE t(id int);' },
+  }
+  assert.equal(validatePlan(base, {}).plan.mocked, true)
+  for (const patch of [
+    { python: ['--index-url'] },
+    { python: ['git+https://example.org'] },
+    { database: { name: 'a;DROP DATABASE mysql' } },
+    { services: [{ command: ['node'], port: 8000 }] },
+    { services: [{ command: ['/bin/bash'], port: 8100 }] },
+  ]) {
+    assert.throws(() => validatePlan({ ...base, ...patch }, {}))
+  }
+  assert.match(
+    recovery('Failed to resolve import /images/example.png'),
+    /asset/,
+  )
+})
+
+test('setup report distinguishes retries and quality approval, including rejected plan usage', async () => {
+  const { setupReport } = await import('./setup-report.mjs')
+  const usage = json([
+    { inputTokens: 3, cacheReadInputTokens: 2, outputTokens: 1 },
+  ])
+  for (const [phase, diagnostic] of [
+    ['validation', 'invalid'],
+    ['complete', null],
+  ]) {
+    run(
+      'insert into setup_attempts(repo,sha,phase,diagnostic,usage) values(?,?,?,?,?)',
+      'fixture/demo',
+      'abc',
+      phase,
+      diagnostic,
+      usage,
+    )
+  }
+  const report = setupReport()
+  const row = report.rows.find((r) => r.repo === 'fixture/demo')
+  assert.equal(row.attempts, 2)
+  assert.equal(row.input, 10)
+  assert.equal(row.output, 2)
+  assert.equal(row.passed, 0)
+  assert.equal(report.recovered, 1)
+})
+
+test('region identities preserve large moves, edits, removals and additions', async () => {
+  const { diff, evaluate } = await import('./feedback.mjs')
+  const a = square('form'),
+    b = square('navigate', 550)
+  b.p[1][0] += 30
+  b.attrs = { test: ['variant'] }
+  const { changes } = diff(
+    [a, square('inbox', 300)],
+    [b, square('form', 400)],
+    [0, null],
+  )
+  assert.deepEqual(changes[0].types, [
+    'relabel',
+    'resize',
+    'move',
+    'attributes',
+  ])
+  assert.deepEqual(
+    changes.slice(1).map((c) => c.types),
+    [['add'], ['remove']],
+  )
+  assert.throws(() => diff([a], [a, a], [0, 0]))
+  assert.deepEqual(evaluate([[[a], [a]]]), [1, 1, 1, 1, null, 0])
+  assert.deepEqual(evaluate([[[a], [square('navigate')]]]), [
+    0,
+    1,
+    0,
+    0,
+    null,
+    1,
+  ])
+  assert.deepEqual(evaluate([[[a, square('form', 500)], [a]]]), [
+    1,
+    1,
+    0.5,
+    1,
+    null,
+    0.5,
+  ])
+  assert.deepEqual(
+    evaluate([[[a], [{ ...a, attrs: b.attrs }]]]),
+    [1, 1, 1, 1, 0, 1],
+  )
+})
+
+test('assisted review uses approved corrections, protects evaluation data and retains versioned results', async () => {
+  const { dashboard, assist, decide, saveChanges, memory, reevaluate } =
+    await import('./feedback.mjs')
+  const { retainedLabels } = await import('./db.mjs')
+  const before = [square('inbox')],
+    after = [square('form')]
+  const report = json({ consensus: before })
+  run(
+    "insert into repos values('feedback',100,'feedback','MIT','sha','ready',6)",
+  )
+  for (const id of [200, 201, 202, 203, 204, 205]) {
+    run(
+      "insert into screens(id,repo,nodes,image,report,examples) values(?,'feedback','[[\"button\"]] ',?,?,'[]')",
+      id,
+      'screen' + id,
+      report,
+    )
+    if (id === 205) continue
+    const edit = run(
+      'insert into edits(screen,labels,note) values(?,?,?)',
+      id,
+      json(after),
+      id === 203 ? 'held secret' : 'correction',
+    ).lastInsertRowid
+    saveChanges(edit, before, after, [0])
+  }
+  run('insert into holdouts values(203)')
+  const suggestion = dashboard().rules.find(
+    (r) => r.pattern === 'form' && r.signature.includes('inbox'),
+  )
+  assert.equal(suggestion.evidence.length, 4)
+  const target = one('select * from screens where id=203')
+  assert.equal(retrieve(target, before).guidance.length, 0)
+  const decision = {
+    signature: suggestion.signature,
+    revision: 0,
+    state: 'accepted',
+    instruction: 'Check the form controls',
+  }
+  decide(decision)
+  assert.throws(() => decide(decision))
+  const guidance = retrieve(target, before).guidance
+  assert.equal(guidance[0].instruction, decision.instruction)
+  assert.ok(!json(dashboard()).includes('held secret'))
+  const mock = async (prompt, s) => {
+    assert.ok(!prompt.includes('held secret'))
+    assert.ok(prompt.includes('Check the form controls'))
+    assert.equal(s.id, 203)
+    return { answer: [{ index: 0, label: after[0] }], usage: {} }
+  }
+  await assist({ target: 203 }, mock)
+  const d = dashboard()
+  assert.equal(d.paired, 1)
+  assert.equal(d.baseline[0], 0)
+  assert.equal(d.assisted[0], 1)
+  assert.equal(one('select report from screens where id=203').report, report)
+  await assist({ target: 203 }, async () => ({ answer: [], usage: {} }))
+  assert.equal(dashboard().previous[0], 1)
+  assert.equal(dashboard().latest[0], 0)
+  assert.deepEqual(
+    JSON.parse(retainedLabels().find((s) => s.id === 203).labels),
+    after,
+  )
+  assert.equal(one('select count(*) n from assisted where screen=203').n, 2)
+  await assert.rejects(
+    assist({ target: 203 }, async () => ({
+      answer: [{ index: 5, label: null }],
+    })),
+  )
+  await assist({ target: 205 }, async () => ({
+    answer: [{ index: 0, label: after[0] }],
+    usage: {},
+  }))
+  assert.deepEqual(
+    JSON.parse(retainedLabels().find((s) => s.id === 205).labels),
+    after,
+  )
+  decide({ ...decision, revision: guidance[0].id, state: 'dismissed' })
+  assert.equal(retrieve(target, before).guidance.length, 0)
+  const revert = run(
+    'insert into edits(screen,labels) values(204,?)',
+    json(before),
+  ).lastInsertRowid
+  saveChanges(revert, after, before, [0])
+  assert.ok(!memory().items.some((c) => c.screen === 204))
+  reevaluate()
+  reevaluate()
+  assert.equal(
+    one("select count(*) n from jobs where kind='assist' and target='203'").n,
+    1,
+  )
+  run("insert into excluded values('feedback','test',0)")
+  assert.ok(!memory().items.some((c) => c.screen >= 200))
+  assert.equal(dashboard().paired, 0)
+})
+
+test('automatic evaluation counts only eligible changes and respects the opt-in', async () => {
+  const { scheduleEvaluation } = await import('./feedback.mjs')
+  const { set } = await import('./db.mjs')
+  const id = one('select id from edits where screen=1').id
+  scheduleEvaluation(id)
+  assert.equal(get('evaluationCounter'), undefined)
+  set('autoEvaluate', 1)
+  set('evaluationCounter', 24)
+  scheduleEvaluation(one('select id from edits where screen=203').id)
+  assert.equal(get('evaluationCounter'), '24')
+  scheduleEvaluation(id)
+  assert.equal(get('evaluationCounter'), '0')
+  set('autoEvaluate', 0)
+})
+
+test('v1 partial annotations cannot imply removals or override later editor reviews', async () => {
+  const { identifyImports } = await import('./legacy-reviews.mjs')
+  const { memory } = await import('./feedback.mjs')
+  const { retainedLabels } = await import('./db.mjs')
+  const before = [square('form'), square('tabs', 150)]
+  const partial = [before[0]]
+  const record = {
+    batch: 'pilot',
+    site: 'screen',
+    origin: 'manual',
+    labeledAt: new Date(100).toISOString(),
+    note: 'V1 note',
+  }
+  run(
+    "insert into screens(id,repo,route,nodes,report) values(300,'r','/ [v1 pilot/screen 1/1]','[]',?)",
+    json({ consensus: before }),
+  )
+  const id = run(
+    'insert into edits(screen,labels,note,created) values(300,?,?,100)',
+    json(partial),
+    record.note,
+  ).lastInsertRowid
+  saveChanges(id, before, partial)
+  const labels = () =>
+    JSON.parse(retainedLabels().find((r) => r.id === 300).labels)
+  assert.equal(identifyImports([{ ...record, note: 'different' }]), 0)
+  assert.equal(identifyImports([record]), 1)
+  assert.equal(identifyImports([record]), 0)
+  assert.deepEqual(labels(), before)
+  assert.equal(
+    one('select labels from edits where id=?', id).labels,
+    json(partial),
+  )
+  assert.equal(
+    JSON.parse(
+      one('select inferred_changes from imported_edits where edit=?', id)
+        .inferred_changes,
+    ).length,
+    1,
+  )
+  assert.equal(memory().history.filter((c) => c.screen === 300).length, 0)
+  const after = [square('inbox'), before[1]]
+  const next = run(
+    'insert into edits(screen,labels,note,created) values(300,?,?,200)',
+    json(after),
+    record.note,
+  ).lastInsertRowid
+  saveChanges(next, before, after, [0, 1])
+  assert.equal(identifyImports([record]), 0)
+  assert.deepEqual(labels(), after)
+  assert.deepEqual(
+    memory()
+      .items.filter((c) => c.screen === 300)
+      .map((c) => c.types),
+    [['relabel']],
+  )
 })

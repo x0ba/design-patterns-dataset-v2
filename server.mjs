@@ -1,3 +1,11 @@
+import {
+  dashboard,
+  decide,
+  scheduleEvaluation,
+  reevaluate,
+  saveChanges,
+} from './feedback.mjs'
+import {setupReport} from './setup-report.mjs'
 import { grouped } from './proposals.mjs'
 import http from 'node:http'
 import fs from 'node:fs'
@@ -49,11 +57,30 @@ function screen(id) {
     labels: parse(r.labels),
     usage: parse(r.usage),
   }))
-  s.history = all(
-    'select * from edits where screen=? order by id desc',
+  s.imports = all(
+    'select e.*, i.source from edits e join imported_edits i on i.edit=e.id where e.screen=? order by e.id desc',
     id,
   ).map((r) => ({ ...r, labels: parse(r.labels) }))
-  s.labels = s.history[0]?.labels || s.report?.consensus || []
+  s.history = all(
+    'select * from reviews where screen=? order by id desc',
+    id,
+  ).map((r) => ({ ...r, labels: parse(r.labels) }))
+  s.changes = all(
+    'select edit,changes from corrections join reviews on reviews.id=edit where reviews.screen=? order by edit desc',
+    id,
+  ).map((r) => ({ ...r, changes: parse(r.changes) }))
+  s.assisted = all(
+    'select * from assisted where screen=? order by id desc',
+    id,
+  ).map((r) => ({
+    ...r,
+    labels: parse(r.labels),
+    context: parse(r.context),
+    usage: parse(r.usage),
+  }))
+  s.holdout = !!one('select 1 from holdouts where screen=?', id)
+  s.labels =
+    s.history[0]?.labels || s.assisted[0]?.labels || s.report?.consensus || []
   s.proposals = all('select * from proposals where screen=?', id).map((p) => ({
     ...p,
     region: parse(p.region),
@@ -69,20 +96,21 @@ function state() {
     one('pragma data_version').data_version
   if (cached.key === changes) return cached.value
   const screens =
-    all(`select s.id,repo,route,title,image,topic,repos.batch,q.score,
+    all(`select s.id,repo,route,title,image,topic,repos.batch,q.score,(select max(id) from assisted where screen=s.id) assisted,
  case when j.stage='failed' then 'failed' else q.state end quality,(select mocked from setups where repo=s.repo order by id desc limit 1) mocked,(select reason from excluded where repo=s.repo) excluded,report is not null done,json_extract(report,'$.alpha') alpha,
  (select count(*) from ratings where screen=s.id and labels is not null) raters,
  (select count(*) from proposals where screen=s.id and state='open') gaps,
- (select count(*) from edits where screen=s.id) edits,
- coalesce((select json_array_length(labels) from edits where screen=s.id order by id desc limit 1),json_array_length(report,'$.consensus')) labels
+ (select count(*) from reviews where screen=s.id) edits,
+ coalesce((select json_array_length(labels) from reviews where screen=s.id order by id desc limit 1),(select json_array_length(labels) from assisted where screen=s.id order by id desc limit 1),json_array_length(report,'$.consensus')) labels
  from screens s join repos on repo=name left join quality q on q.screen=s.id left join jobs j on j.id=q.job order by s.id desc`)
   const usage = one(
-    `select sum(json_extract(u.value,'$.inputTokens')+json_extract(u.value,'$.cacheReadInputTokens')+json_extract(u.value,'$.cacheCreationInputTokens')) total,sum(json_extract(u.value,'$.cacheReadInputTokens')) cached,sum(json_extract(u.value,'$.outputTokens')) output from (select usage from ratings union all select usage from setups union all select usage from quality),json_each(usage) u`,
+    `select sum(json_extract(u.value,'$.inputTokens')+json_extract(u.value,'$.cacheReadInputTokens')+json_extract(u.value,'$.cacheCreationInputTokens')) total,sum(json_extract(u.value,'$.cacheReadInputTokens')) cached,sum(json_extract(u.value,'$.outputTokens')) output from (select usage from assisted union all select usage from ratings union all select usage from setups union all select usage from setup_attempts where setup is null union all select usage from quality),json_each(usage) u`,
   )
   const value = {
     screens,
     topics,
     coverageAware: true,
+    setupReporting: true,
     usage,
     version: get('version'),
     paused: get('paused') === '1',
@@ -161,7 +189,7 @@ function action(path, b) {
         "update jobs set stage='queued',due=0,tries=0,error='' where id=?",
         b.id,
       )
-      if (['capture','setup'].includes(j.kind))
+      if (['capture', 'setup'].includes(j.kind))
         run("update repos set status='queued' where name=?", j.target)
       return {}
     }
@@ -182,15 +210,46 @@ function action(path, b) {
     case '/approve-quality':
       approveScreen(b.id)
       return {}
+    case '/rule':
+      decide(b)
+      return {}
+    case '/auto-evaluate':
+      check(typeof b.enabled === 'boolean')
+      set('autoEvaluate', b.enabled ? '1' : '0')
+      set('evaluationCounter', 0)
+      return {}
+    case '/evaluate':
+      return reevaluate()
     case '/edit': {
       const s = screen(b.id)
-      check(!['pending', 'held'].includes(s.quality?.state), 'Wait for quality approval')
+      check(
+        !['pending', 'held'].includes(s.quality?.state),
+        'Wait for quality approval',
+      )
       check(
         (s.history[0]?.id || 0) === b.revision,
         'A newer edit exists. Reload before saving.',
       )
-      validate(b.labels, book())
-      run(
+      let base = s.labels
+      if (!s.history.length) {
+        // An assisted pass can finish during a human review. Diff against
+        // the revision the editor actually loaded, even if it is older.
+        base = b.assisted
+          ? s.assisted.find((r) => r.id === b.assisted)?.labels
+          : s.report?.consensus || []
+        check(base, 'Unknown assisted review')
+        if (b.pending) base = []
+        if (b.holdout) {
+          check(
+            s.report && !s.examples?.length,
+            'Only independently rated screens can be reserved',
+          )
+          run('insert into holdouts values(?)', s.id)
+        }
+      }
+      if (!Array.isArray(b.labels) || b.labels.length)
+        validate(b.labels, book())
+      const edit = run(
         'insert into edits(screen,labels,note,created,version) values(?,?,?,?,?)',
         s.id,
         json(b.labels),
@@ -198,6 +257,8 @@ function action(path, b) {
         Date.now(),
         get('version'),
       )
+      saveChanges(edit.lastInsertRowid, base, b.labels, b.origins)
+      scheduleEvaluation(edit.lastInsertRowid)
       for (const l of b.labels)
         if (
           l.gap &&
@@ -316,9 +377,11 @@ const server = http.createServer(async (req, res) => {
       res.setHeader('Content-Type', 'image/svg+xml')
       return res.end(svg)
     }
+    if (path === '/feedback') return send(tx(dashboard))
     if (path === '/agreement') return send(stats())
     if (path === '/screen')
       return send(screen(Number(u.searchParams.get('id'))))
+    if (path === '/setup-report') return send(setupReport())
     if (path === '/jobs')
       return send(
         all(

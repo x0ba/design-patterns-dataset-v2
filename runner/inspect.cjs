@@ -14,7 +14,9 @@ function walk(dir, depth) {
     if (files.length >= 12000) break
     const name = dir ? dir + '/' + entry.name : entry.name
     if (
-      entry.name.startsWith('.') ||
+      ['.git', '.ssh', '.aws', '.npm', '.cache', '.venv'].includes(
+        entry.name,
+      ) ||
       entry.name === 'node_modules' ||
       name.length > 240
     )
@@ -22,7 +24,7 @@ function walk(dir, depth) {
     if (entry.isDirectory()) walk(name, depth + 1)
     if (!entry.isFile()) continue
     if (
-      /\.(html?|[cm]?[jt]sx?|vue|svelte|astro|css|json|md|py|php|rb|go|toml|yaml)$/i.test(
+      /\.(html?|[cm]?[jt]sx?|vue|svelte|astro|css|json|md|py|php|rb|go|toml|ya?ml|lock|sql|png|webp|jpe?g|svg|gif|ico|woff2?|ttf|otf|avif|txt)$/i.test(
         name,
       )
     )
@@ -33,10 +35,20 @@ function walk(dir, depth) {
       fs.statSync(name).size < 200000
     ) {
       try {
-        const { scripts, dependencies, devDependencies } = JSON.parse(
-          fs.readFileSync(name, 'utf8'),
-        )
-        manifests[dir || '.'] = { scripts, dependencies, devDependencies }
+        const {
+          name: packageName,
+          workspaces,
+          scripts,
+          dependencies,
+          devDependencies,
+        } = JSON.parse(fs.readFileSync(name, 'utf8'))
+        manifests[dir || '.'] = {
+          name: packageName,
+          workspaces,
+          scripts,
+          dependencies,
+          devDependencies,
+        }
       } catch {}
     }
   }
@@ -44,12 +56,53 @@ function walk(dir, depth) {
 walk('', 0)
 files.sort((a, b) => a.length - b.length)
 for (const f of files.filter((f) =>
-  /(^|\/)(main|app|index|page|\+page|readme|api|client|router|routes|vite.config|next.config|svelte.config)\./i.test(
+  /(^|\/)(main|app|index|page|\+page|readme|server|example[.]config|api|client|router|routes|requirements|pnpm-workspace|vite(?:[.]shared)?.config|next.config|svelte.config)\./i.test(
     f,
   ),
 )) {
   if (JSON.stringify(excerpts).length > 26000) break
-  if (fs.statSync(f).size < 150000)
+  if (
+    /\.(?:html?|[cm]?[jt]sx?|vue|svelte|astro|md|json|py|php|txt|ya?ml)$/i.test(
+      f,
+    ) &&
+    fs.statSync(f).size < 150000
+  )
     excerpts[f] = fs.readFileSync(f, 'utf8').slice(0, 2500)
 }
-console.log(JSON.stringify({ files: files.slice(0, 600), manifests, excerpts }))
+// Include small source fragments around errors even when a file missed the initial excerpt budget.
+const hints = []
+const diagnostic = process.env.ATLAS_DIAGNOSTIC || ''
+if (diagnostic) {
+  let budget = 3000000
+  for (const file of files) {
+    if (hints.length >= 10 || budget <= 0) break
+    if (!/\.(?:[cm]?[jt]sx?|vue|svelte|html?|py|php)$/i.test(file)) continue
+    const referenced =
+      diagnostic.includes(file) ||
+      diagnostic.includes('/' + file.split('/').pop() + ':')
+    const attributeError =
+      diagnostic.includes('not a valid attribute name') &&
+      /\.(vue|svelte|html?)$/i.test(file)
+    if (!referenced && !attributeError) continue
+    const bytes = fs.statSync(file).size
+    if (bytes > 150000) continue
+    budget -= bytes
+    const lines = fs.readFileSync(file, 'utf8').split('\n')
+    const line = diagnostic.split(file + ':')[1]?.match(/^\d+/)?.[0]
+    const i = line
+      ? Number(line) - 1
+      : attributeError
+        ? lines.findIndex((s) => /["']\\\s*$/.test(s))
+        : 0
+    if (i < 0 || i >= lines.length) continue
+    hints.push({
+      file,
+      line: i + 1,
+      source: lines
+        .slice(Math.max(0, i - 2), i + 3)
+        .join('\n')
+        .slice(0, 650),
+    })
+  }
+}
+console.log(JSON.stringify({ files, manifests, excerpts, hints }))

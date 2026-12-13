@@ -1816,3 +1816,13 @@ td .pill {
     align-items: baseline;
   }
 }
+
+.feedback h2 { margin: 26px 0 12px }
+.feedback p { margin: 8px 0 14px; color: var(--muted) }
+.feedback details { padding: 12px 0; border-bottom: 1px solid var(--line) }
+.feedback summary { cursor: pointer }
+.guidance { border: 1px solid var(--line); border-radius: 12px; padding: 16px; margin: 12px 0 }
+.guidance details { border: 0; padding-bottom: 0 }
+.correction { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 16px; margin: 12px 0 }
+.correction svg { display: block; margin-top: 8px; border: 1px solid var(--line); border-radius: 8px }
+@media(max-width:680px){ .correction { grid-template-columns: 1fr } }

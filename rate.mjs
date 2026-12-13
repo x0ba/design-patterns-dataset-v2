@@ -1,3 +1,5 @@
+import { enqueueReview } from './feedback.mjs'
+import { proposalGuidance } from './proposals.mjs'
 import { book, one, all, run, get, cmd, dir, tx, json, set } from './db.mjs'
 import { agreement, validate } from './agreement.mjs'
 import { updateLabelStatus } from './quality.mjs'
@@ -5,17 +7,26 @@ import fs from 'node:fs'
 const model = 'claude-opus-5-5',
   cwd = dir + '/claude'
 fs.mkdirSync(cwd, { recursive: true })
-export async function ask(prompt, s) {
+export async function ask(prompt, s, failureImage, examples = []) {
   const content = [
     { type: 'text', text: prompt },
-    s && {
+    (s || failureImage) && {
       type: 'image',
       source: {
         type: 'base64',
         media_type: 'image/jpeg',
-        data: fs.readFileSync(dir + '/screens/' + s.image + '.jpg', 'base64'),
+        data:
+          failureImage ||
+          fs.readFileSync(dir + '/screens/' + s.image + '.jpg', 'base64'),
       },
     },
+    ...examples.flatMap(({ caption, data }) => [
+      { type: 'text', text: caption },
+      {
+        type: 'image',
+        source: { type: 'base64', media_type: 'image/png', data },
+      },
+    ]),
   ].filter(Boolean)
   const input =
     json({ type: 'user', message: { role: 'user', content } }) + '\n'
@@ -69,49 +80,11 @@ export async function ask(prompt, s) {
     usage: { model, effort: 'medium', ...last.modelUsage[model] },
   }
 }
-export function examples(s) {
-  const rows = all(
-    `select e.*,s.nodes,r.topic from edits e join screens s on s.id=e.screen join repos r on r.name=s.repo
- where s.repo not in (select repo from excluded) and e.screen<>? and e.id=(select max(id) from edits where screen=e.screen)
- order by (topic=(select topic from repos where name=?)) desc,e.id desc limit 2`,
-    s.id,
-    s.repo,
-  )
-  return rows.map((e) => {
-    const base = one(
-      'select labels from edits where screen=? and id<? order by id desc limit 1',
-      e.screen,
-      e.id,
-    )?.labels
-    const prev = base
-      ? JSON.parse(base)
-      : JSON.parse(
-          one('select report from screens where id=?', e.screen).report,
-        )?.consensus || []
-    const labels = JSON.parse(e.labels),
-      before = new Set(prev.map(json)),
-      after = new Set(labels.map(json))
-    const changed = labels.filter((l) => !before.has(json(l))),
-      removed = prev.filter((l) => !after.has(json(l)))
-    const compact = (l) => ({
-      ...l,
-      p: l.p.filter((_, i) => i % Math.ceil(l.p.length / 12) === 0),
-    })
-    return {
-      edit: e.id,
-      topic: e.topic,
-      note: e.note,
-      correct: (changed.length ? changed : labels).slice(0, 6).map(compact),
-      superseded: removed.slice(0, 4).map(compact),
-      controls: JSON.parse(e.nodes).slice(0, 6),
-    }
-  })
-}
 export async function rate(j, { rater }) {
   const s = one('select * from screens where id=?', Number(j.target))
   if (!s.version) {
     s.version = get('version')
-    s.examples = json(examples(s))
+    s.examples = '[]'
     run(
       'update screens set version=?,examples=? where id=?',
       s.version,
@@ -145,10 +118,10 @@ ${snapshot}`
       .join('\n')
     const first = await ask(
       `Catalogue:\n${catalog}
-Annotate this 1280x800 screenshot exhaustively at all applicable levels: overarching task archetype(s), interaction patterns, component instances. Include nested and overlapping units. Cover every visible functional UI element, including repeated controls (group identical contiguous repeated units where sensible). Do not infer hidden behavior or label decorative pixels. For EVERY uncovered or partially explained element add a gap describing the novel reusable UI, even if it also fits an entry. Do not propose ordinary styling or instance content. 
-Only use listed IDs. For example, do not invent a "button" ID. Return JSON array of objects {"id":"exact catalogue id or ?","p":[left,top,right,bottom],"gap":["suggested name","concrete missing behavior or structure"]}. Omit gap if fully covered. ? requires gap. Use tight pixel coordinates, or p=[[x,y],...] polygon for irregular regions. 
+Annotate this 1280x800 screenshot exhaustively at all applicable levels: overarching task archetype(s), interaction patterns, component instances. Include nested and overlapping units. Cover every visible functional UI element, including repeated controls (group identical contiguous repeated units where sensible). Do not infer hidden behavior or label decorative pixels.
+Only use listed IDs. For example, do not invent a "button" ID. Use "?" when no entry fits. Return a JSON array of objects {"id":"exact catalogue id or ?","p":[left,top,right,bottom]} with an optional "gap" field. Use tight pixel coordinates, or p=[[x,y],...] polygon for irregular regions.
+${proposalGuidance}
 ${snapshot ? 'When a DOM box matches the entire visible region exactly, prefer its node ID as p (e.g. "p":"D12"). Otherwise supply coordinates.' : ''}
-Human calibration examples (follow corrections): ${s.examples}
 ${context}`,
       s,
     )
@@ -195,8 +168,7 @@ ${context}`,
     ? await ask(
         `Code the observable dimensions of these regions using this dictionary [dimension key, one/many, values]: ${json(dims)}
 Regions with explicit string identifiers: ${json(labels.flatMap((l, i) => (!dims[l.id] ? [] : [['R' + i, l.id, l.p]])))}
-Return a JSON object keyed by the exact region identifiers given above, with each value an object mapping applicable dimension keys to arrays of ZERO-BASED value indices. E.g. {"R0":{"layout":[0]}}. Code every visually supported dimension. For EACH key marked "one" choose exactly ONE best matching value (an array of length 1), even if multiple choices apply. Only use integer indices between 0 and length minus 1. ${j.error?.startsWith('Invalid values') ? 'Correct a prior schema error: ' + j.error : ''} Omit unobservable dimensions. If a visible variant is missing add "gap":["suggested name","specific shortcoming"] for that region. Do not speculate about interactions.
-Human examples: ${s.examples}
+Return a JSON object keyed by the exact region identifiers given above, with each value an object mapping applicable dimension keys to arrays of ZERO-BASED value indices. E.g. {"R0":{"layout":[0]}}. Code every visually supported dimension. For EACH key marked "one" choose exactly ONE best matching value (an array of length 1), even if multiple choices apply. Only use integer indices between 0 and length minus 1. ${j.error?.startsWith('Invalid values') ? 'Correct a prior schema error: ' + j.error : ''} Omit unobservable dimensions and those with no applicable value. Do not propose gaps or speculate about interactions.
 ${context}`,
         s,
       )
@@ -206,11 +178,7 @@ ${context}`,
     const l = labels[i.replace(/^R/, '')]
     if (!l) throw Error('Unknown region ' + i)
     for (const [key, values] of Object.entries(attrs)) {
-      if (key === 'gap') {
-        if (l.gap) l.gap[1] += ' ' + values[1]
-        else l.gap = values
-        continue
-      }
+      if (key === 'gap') continue
       if (!Array.isArray(values) || !values.length) continue
       const d = dims[l.id]?.find((d) => d[0] === key)
       if (!d) throw Error('Unknown dimension ' + key)
@@ -250,6 +218,12 @@ ${context}`,
       const report = agreement(rows.map((r) => JSON.parse(r.labels)))
       run('update screens set report=? where id=?', json(report), s.id)
       updateLabelStatus(s.repo)
+      if (
+        one(
+          "select 1 from reviews join corrections on edit=reviews.id where changes!='[]' limit 1",
+        )
+      )
+        enqueueReview(s, j.batch)
     }
   })
 }

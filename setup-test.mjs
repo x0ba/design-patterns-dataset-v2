@@ -109,3 +109,123 @@ for (const [name, deps, files] of cases)
       Number(name === 'react'),
     )
   })
+
+async function fixture(
+  name,
+  files,
+  plan,
+  agent = async () => ({ answer: plan, usage: {} }),
+) {
+  const base = dir + '/' + name
+  for (const [file, body] of Object.entries(files)) {
+    fs.mkdirSync(base + '/' + file.split('/').slice(0, -1).join('/'), {
+      recursive: true,
+    })
+    fs.writeFileSync(base + '/' + file, body)
+  }
+  const archive = execFileSync('tar', ['czf', '-', '-C', dir, name])
+  const flags = [
+    'run',
+    '--rm',
+    '-i',
+    '--name',
+    'atlas-fixture-' + process.pid + '-' + name,
+    '--network=none',
+    '--memory=1600m',
+    '--cpus=2',
+    '--read-only',
+    '--tmpfs',
+    '/tmp:rw,nosuid,nodev,size=512m',
+    '--cap-drop=ALL',
+    '--security-opt=no-new-privileges',
+    '--pids-limit=256',
+  ]
+  return prepare({ name }, archive, flags, '', agent)
+}
+test('workspace starts using system Node, waits for delayed UI and sets locale', async () => {
+  const [screen] = await fixture(
+    'workspace',
+    {
+      'web/package.json': JSON.stringify({
+        dependencies: { widget: 'workspace:*' },
+        scripts: { dev: 'node server.js' },
+      }),
+      'lib/package.json': JSON.stringify({ name: 'widget', main: 'index.js' }),
+      'lib/index.js': "module.exports='Hydrated'",
+      'web/server.js': `require('http').createServer((req,res)=>{res.setHeader('Content-Type','text/html');res.end('<main>Loading</main><script>setTimeout(()=>document.querySelector("main").innerText="'+require('widget')+' "+navigator.language,3200)</script>')}).listen(8000)`,
+    },
+    { root: 'web', install: true, command: ['yarn', 'dev'] },
+  )
+  assert.equal(screen.text, 'Hydrated en-US')
+})
+test('Python wheel service and PHP connect to an ephemeral MariaDB', async () => {
+  const [screen] = await fixture(
+    'services',
+    {
+      'api.py':
+        "from flask import Flask\napp=Flask(__name__)\n@app.route('/')\ndef index(): return 'Python'\napp.run(port=8100)",
+      'index.php': `<h1><?php echo file_get_contents('http://127.0.0.1:8100/').' '.(new mysqli('127.0.0.1','root','','app'))->query('SELECT title FROM docs')->fetch_row()[0]; ?></h1>`,
+    },
+    {
+      python: ['flask==3.1.0'],
+      services: [{ command: ['python3', 'api.py'], port: 8100 }],
+      database: {
+        name: 'app',
+        sql: "CREATE TABLE docs(title text); INSERT INTO docs VALUES ('MariaDB');",
+      },
+      command: ['php', '-S', '127.0.0.1:8000'],
+    },
+  )
+  assert.equal(screen.text, 'Python MariaDB')
+})
+test('records rejected plans and passes render evidence to subsequent attempts', async () => {
+  const files = {
+    'index.html':
+      '<vite-error-overlay></vite-error-overlay><script>throw Error("bad render")</script>',
+    '.assets/example.png': 'fixture',
+  }
+  await assert.rejects(
+    fixture('diagnostics', files, { command: ['npm', 'install'] }),
+    /script/,
+  )
+  assert.equal(
+    one("select phase from setup_attempts where repo='diagnostics'").phase,
+    'validation',
+  )
+  await assert.rejects(
+    fixture('diagnostics', files, {}, async (prompt) => {
+      assert.match(prompt, /Invalid setup plan/)
+      assert.match(prompt, /\.assets\/example.png/)
+      return { answer: {}, usage: {} }
+    }),
+    /No usable/,
+  )
+  await assert.rejects(
+    fixture('diagnostics', files, {}, async (prompt, screen, shot) => {
+      assert.match(prompt, /bad render/)
+      assert.ok(shot.length > 100)
+      throw Error('checked evidence')
+    }),
+    /checked evidence/,
+  )
+})
+test('Node server fetch mocks stay offline and only seed an empty editor', async () => {
+  const [screen] = await fixture(
+    'editor',
+    {
+      'server.js': `require('http').createServer(async(req,res)=>{
+      const data=await (await fetch('https://example.org/data')).json()
+      res.setHeader('Content-Type','text/html')
+      res.end('<h1>'+data.title+'</h1><div contenteditable="true"></div>')
+    }).listen(8000)`,
+    },
+    {
+      command: ['node', 'server.js'],
+      serverMocks: { 'https://example.org/data': { title: 'Notes' } },
+      editorText: 'Example document',
+    },
+  )
+  assert.match(screen.text, /Notes/)
+  assert.match(screen.text, /Example document/)
+  assert.equal(one("select mocked from setups where repo='editor'").mocked, 1)
+})

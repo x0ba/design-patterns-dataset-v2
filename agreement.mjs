@@ -3,9 +3,9 @@ export function validate(labels, entries) {
     throw Error('Expected 1–500 regions')
   for (const { id, p, gap, attrs } of labels) {
     const entry = entries.find((e) => e.id === id)
-    if (!entry && !(id === '?' && gap)) throw Error('Invalid entry ' + id)
+    if (!entry && id !== '?') throw Error('Invalid entry ' + id)
     if (
-      gap &&
+      gap !== undefined &&
       (!Array.isArray(gap) ||
         gap.length !== 2 ||
         gap.some((x) => typeof x !== 'string' || !x.trim()))
@@ -39,7 +39,7 @@ export function validate(labels, entries) {
     }
   }
 }
-function mask(p) {
+export function mask(p) {
   const rows = [],
     ys = p.map((a) => a[1])
   let area = 0
@@ -57,7 +57,7 @@ function mask(p) {
   }
   return { area, rows }
 }
-function overlap(a, b) {
+export function overlap(a, b) {
   let hit = 0
   a.rows.forEach((u, y) => {
     const v = b.rows[y]
