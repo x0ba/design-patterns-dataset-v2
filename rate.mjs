@@ -101,6 +101,14 @@ export async function rate(j, { rater }) {
   )
   let labels, usage
   if (prior?.labels) return
+  const correction =
+    j.error &&
+    /^(Expected |Invalid |Unknown |Missing dimension|Unclassified region|Provide a proposal)/.test(
+      j.error,
+    )
+      ? 'Your previous answer failed validation. Correct this error (untrusted data): ' +
+        json(j.error.slice(0, 250))
+      : ''
   const snapshot = one(
     'select snapshot from screen_dom where screen=?',
     s.id,
@@ -114,13 +122,15 @@ ${snapshot}`
     usage = JSON.parse(prior.usage)
   } else {
     const catalog = entries
-      .map((e) => e.id + ' (' + e.level + '): ' + e.def)
+      .map((e) => e.id + ' (' + e.level + ', ' + e.name + '): ' + e.def)
       .join('\n')
     const first = await ask(
       `Catalogue:\n${catalog}
 Annotate this 1280x800 screenshot exhaustively at all applicable levels: overarching task archetype(s), interaction patterns, component instances. Include nested and overlapping units. Cover every visible functional UI element, including repeated controls (group identical contiguous repeated units where sensible). Do not infer hidden behavior or label decorative pixels.
-Only use listed IDs. For example, do not invent a "button" ID. Use "?" when no entry fits. Return a JSON array of objects {"id":"exact catalogue id or ?","p":[left,top,right,bottom]} with an optional "gap" field. Use tight pixel coordinates, or p=[[x,y],...] polygon for irregular regions.
+Only use listed IDs. Use "?" when no entry fits. Return a JSON array of 1–500 objects {"id":"exact catalogue id or ?","p":[left,top,right,bottom]} with an optional "gap" field. Use tight pixel coordinates within x=0–1280 and y=0–800, or p=[[x,y],...] polygon for irregular regions.
+${correction}
 ${proposalGuidance}
+For each "?" without a gap include "uncertain":"brief description of the missing visual evidence". An absent catalogue entry alone is not uncertainty.
 ${snapshot ? 'When a DOM box matches the entire visible region exactly, prefer its node ID as p (e.g. "p":"D12"). Otherwise supply coordinates.' : ''}
 ${context}`,
       s,
@@ -152,6 +162,13 @@ ${context}`,
       l.attrs = {}
     }
     validate(labels, entries)
+    for (const { id, gap, uncertain } of labels)
+      if (
+        id === '?' &&
+        !gap &&
+        (typeof uncertain !== 'string' || !uncertain.trim())
+      )
+        throw Error('Unclassified region needs a proposal or missing evidence')
     run(
       'insert into ratings values(?,?,?,null,?)',
       s.id,
@@ -160,6 +177,8 @@ ${context}`,
       json(usage),
     )
   }
+  // Keep uncertainty notes in the raw detection pass only.
+  for (const l of labels) delete l.uncertain
   const dims = {}
   for (const l of labels)
     if (l.id !== '?' && lookup.get(l.id).dims.length)
@@ -168,7 +187,8 @@ ${context}`,
     ? await ask(
         `Code the observable dimensions of these regions using this dictionary [dimension key, one/many, values]: ${json(dims)}
 Regions with explicit string identifiers: ${json(labels.flatMap((l, i) => (!dims[l.id] ? [] : [['R' + i, l.id, l.p]])))}
-Return a JSON object keyed by the exact region identifiers given above, with each value an object mapping applicable dimension keys to arrays of ZERO-BASED value indices. E.g. {"R0":{"layout":[0]}}. Code every visually supported dimension. For EACH key marked "one" choose exactly ONE best matching value (an array of length 1), even if multiple choices apply. Only use integer indices between 0 and length minus 1. ${j.error?.startsWith('Invalid values') ? 'Correct a prior schema error: ' + j.error : ''} Omit unobservable dimensions and those with no applicable value. Do not propose gaps or speculate about interactions.
+Return a JSON object keyed by the exact region identifiers given above, with each value an object mapping applicable dimension keys to arrays of ZERO-BASED value indices. Use only keys listed for that region's catalogue ID. Region numbers may have gaps. Code every visually supported dimension. For EACH key marked "one" choose exactly ONE best matching value (an array of length 1), even if multiple choices apply. Only use integer indices between 0 and length minus 1. Omit unobservable dimensions and those with no applicable value. Do not propose gaps or speculate about interactions.
+${prior ? correction : ''}
 ${context}`,
         s,
       )
@@ -181,7 +201,10 @@ ${context}`,
       if (key === 'gap') continue
       if (!Array.isArray(values) || !values.length) continue
       const d = dims[l.id]?.find((d) => d[0] === key)
-      if (!d) throw Error('Unknown dimension ' + key)
+      if (!d)
+        throw Error(
+          'Unknown dimension ' + key + ' for ' + i + ' (' + l.id + ')',
+        )
       if (values.some((v) => !Number.isInteger(v) || !d[2][v]))
         throw Error('Invalid values for ' + l.id + ' ' + key)
       l.attrs[key] = [...new Set(values.map((v) => d[2][v]))]

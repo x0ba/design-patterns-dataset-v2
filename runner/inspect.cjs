@@ -105,4 +105,21 @@ if (diagnostic) {
     })
   }
 }
-console.log(JSON.stringify({ files, manifests, excerpts, hints }))
+const locks = require('./locks.cjs')(files, manifests)
+// CDN tags are often below the planner's excerpt cutoff, or in a framework's
+// public template. Keep a separate bounded list for asset collection.
+const assetRefs = {}
+let budget = 2000000
+for (const file of files) {
+  if (!/(^|\/)index\.html?$/i.test(file)) continue
+  const size = fs.statSync(file).size
+  if (size > budget) continue
+  budget -= size
+  const refs = fs
+    .readFileSync(file, 'utf8')
+    .match(/["']https:\/\/[^"'\s<>]{1,1024}["']/g)
+  if (refs) assetRefs[file] = refs.slice(0, 50)
+}
+console.log(
+  JSON.stringify({ files, manifests, excerpts, hints, locks, assetRefs }),
+)

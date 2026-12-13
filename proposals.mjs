@@ -1,9 +1,10 @@
 import { all, one, json } from './db.mjs'
 
-export const proposalGuidance = `A design pattern is a reusable, proven solution to a common user interface problem. A region can be unclassified ("?") without a proposal. Omit gap by default, even for partially covered regions.
-Propose only an established solution visible here that the catalogue cannot express. Check existing definitions and prefer an existing pattern or combination of patterns. A missing attribute value, styling choice, or different subject matter alone never warrants a proposal.
-Mentally replace the text, images, data and product domain with unrelated content. Would the same user problem, solution and name still apply? If unsure, omit gap. Use content to recognize a control's role, then leave instance details out of both fields.
-For a qualifying gap use ["short conventional pattern name","common user problem and how the visible structure or controls solve it"]. Keep the distinguishing mechanism. For example, an install command beside a copy control and an invitation URL beside a copy control share "Copy to clipboard". The adjacent control lets users reuse an exact value without manually selecting it. A command shown as plain text alone provides no evidence of that mechanism. Never infer hidden behavior.`
+export const proposalGuidance = `A design pattern is a reusable, proven solution to a common user interface problem.
+For each region identify its visible role at its own level. A larger pattern may contain several independently recognizable components. Use visual structure, state and DOM semantics together. A caption, HTML tag or product topic alone does not establish a pattern.
+For every recognizable role, match a catalogue definition or propose the missing pattern. Include familiar, simple components. If the specific purpose is unclear, step back to the most informative role the evidence supports. For example, a track with a draggable thumb can be recognized as a slider without knowing what the value controls. A row of choices could be tabs, a mode selector or a group of actions. Use the visible selection state and relationship to surrounding content to distinguish them.
+Prefer an existing definition that covers the mechanism. A different subject, style or missing attribute value alone never warrants a proposal. For a missing reusable solution use "gap":["conventional pattern name","common user problem and how the visible structure or controls solve it"]. Both fields should still apply if the text, images and product domain change.
+Recheck every "?" without a gap. Leave it unresolved only when the evidence cannot establish even a general reusable role. Never invent hidden behavior.`
 
 // Match a proposal to its original rater observation. Human proposals stay separate.
 export function grouped(screenId) {

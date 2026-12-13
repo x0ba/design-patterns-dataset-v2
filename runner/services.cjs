@@ -74,7 +74,9 @@ module.exports = async function services(plan, cwd) {
   }
   if (Object.keys(plan.serverMocks || {}).length) {
     env.ATLAS_FETCH_MOCKS = JSON.stringify(plan.serverMocks)
-    env.NODE_OPTIONS = '--require=/opt/atlas/mock-fetch.cjs'
+    env.NODE_OPTIONS = [env.NODE_OPTIONS, '--require=/opt/atlas/mock-fetch.cjs']
+      .filter(Boolean)
+      .join(' ')
   }
   const children = []
   try {

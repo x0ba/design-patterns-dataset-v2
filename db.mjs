@@ -10,6 +10,7 @@ export const db = new DatabaseSync(dir + '/atlas.sqlite')
 db.exec(`pragma journal_mode=WAL;pragma busy_timeout=5000;
 create table if not exists jobs(id integer primary key,batch int,kind text,target text,stage text default 'queued',tries int default 0,due int default 0,error text default '',payload text,created int);
 create index if not exists queue on jobs(stage,kind,due);
+create table if not exists job_failures(id integer primary key,job int,created int,phase text,error text,retry int,until int);
 create table if not exists repos(name text primary key,batch int,topic text,license text,sha text,status text,limitN int);
 create table if not exists screens(id integer primary key,repo text,route text,title text,image text,nodes text,version text,examples text,report text);
 create table if not exists screen_dom(screen integer primary key, snapshot text not null);

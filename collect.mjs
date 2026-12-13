@@ -25,6 +25,40 @@ export function batch(n, terms = topics, limit = 1) {
   return b
 }
 const gh = async (path) => JSON.parse(await cmd('gh', ['api', path]))
+// A source file, framework shell or generated test report alone is not a
+// launchable app. Still consider independent demos and compiled web builds.
+export function hasWebEntry(tree) {
+  const files = new Set(
+    (tree || []).filter((f) => f.type === 'blob').map((f) => f.path),
+  )
+  for (const file of files) {
+    if (/(^|\/)(node_modules|playwright-report|coverage)\//.test(file)) continue
+    const flutter = file.match(/^(.*\/)?web\/index\.html?$/i)
+    if (flutter) {
+      const root = flutter[1] || ''
+      if (
+        files.has(root + 'pubspec.yaml') &&
+        !files.has(root + 'web/main.dart.js')
+      )
+        continue
+    }
+    if (files.has('.meteor/release') && /^(client|public)\//.test(file))
+      continue
+    if (
+      /^vite\.config\.[cm]?[jt]s$/.test(file) &&
+      files.has('composer.json') &&
+      !files.has('artisan')
+    )
+      continue
+    if (
+      /(^|\/)(index\.html?|index\.php|(?:manage|streamlit_app|app)\.py|(?:next|svelte|nuxt|astro|vite)\.config\.[cm]?[jt]s|angular\.json|(?:app|main|page|index|\+page)\.(?:[jt]sx|svelte|vue|astro)|(?:src|public|pages|app|templates|views)\/.+\.(?:[jt]sx|svelte|vue|astro|html?|ejs)|(?:templates|views)\/.+\.php)$/i.test(
+        file,
+      )
+    )
+      return true
+  }
+  return false
+}
 export async function discover(
   j,
   { limit, keyword = false },
@@ -82,16 +116,7 @@ export async function discover(
         const { tree } = await api(
           'repos/' + name + '/git/trees/HEAD?recursive=1',
         )
-        if (
-          !tree?.some(
-            (f) =>
-              f.type === 'blob' &&
-              /(^|\/)(index\.html?|index\.php|(?:manage|streamlit_app|app)\.py|(?:next|svelte|nuxt|astro|vite)\.config\.[cm]?[jt]s|angular\.json|(?:app|main|page|index|\+page)\.(?:[jt]sx|svelte|vue|astro)|(?:src|public|pages|app|templates|views)\/.+\.(?:[jt]sx|svelte|vue|astro|html?|ejs|erb|php))$/i.test(
-                f.path,
-              ),
-          )
-        )
-          continue
+        if (!hasWebEntry(tree)) continue
       }
       const { sha } = await api('repos/' + name + '/commits/HEAD')
       if (!/^[0-9a-f]{40}$/.test(sha)) throw Error('Missing commit')

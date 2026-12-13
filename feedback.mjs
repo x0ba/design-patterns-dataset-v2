@@ -372,7 +372,7 @@ Consensus (zero-based indices): ${json(baseline)}
 Approved rules: ${json(context.guidance)}
 Examples in order: ${json(context.examples)}
 DOM hints: ${s.nodes}
-Catalogue [id,definition]: ${json(entries.map((e) => [e.id, e.def]))}
+Catalogue [id,name,definition]: ${json(entries.map((e) => [e.id, e.name, e.def]))}
 Attribute dictionary [key,selection,allowed strings]: ${json(Object.fromEntries(entries.filter((e) => baseline.some((l) => l.id === e.id) || context.examples.some((c) => c.after?.id === e.id) || context.guidance.some((g) => g.pattern === e.id)).map((e) => [e.id, e.dims.map((d) => [d.key, d.sel, d.values])])))}
 Return JSON array of changes only, [] if no change. Each change is {"index":0,"label":{"id":"catalogue id","p":[[x,y],[x,y],[x,y],[x,y]],"attrs":{}}}. Provide complete replacement label including unchanged attributes and gap if present. Use index null for addition, label null for deletion. Use original indices once. Polygon vertices in original pixels. Only use listed attribute values.`
   const { answer, usage } = await ask(prompt, s, null, images)

@@ -214,6 +214,7 @@ test('Node server fetch mocks stay offline and only seed an empty editor', async
     'editor',
     {
       'server.js': `require('http').createServer(async(req,res)=>{
+      if (!process.env.NODE_OPTIONS.includes('--openssl-legacy-provider')) throw Error('Missing legacy provider')
       const data=await (await fetch('https://example.org/data')).json()
       res.setHeader('Content-Type','text/html')
       res.end('<h1>'+data.title+'</h1><div contenteditable="true"></div>')
@@ -221,6 +222,7 @@ test('Node server fetch mocks stay offline and only seed an empty editor', async
     },
     {
       command: ['node', 'server.js'],
+      env: { NODE_OPTIONS: '--openssl-legacy-provider' },
       serverMocks: { 'https://example.org/data': { title: 'Notes' } },
       editorText: 'Example document',
     },
@@ -228,4 +230,52 @@ test('Node server fetch mocks stay offline and only seed an empty editor', async
   assert.match(screen.text, /Notes/)
   assert.match(screen.text, /Example document/)
   assert.equal(one("select mocked from setups where repo='editor'").mocked, 1)
+})
+
+test('static .htm pages recover when reduced motion leaves the body transparent', async () => {
+  const [screen] = await fixture(
+    'motion',
+    {
+      'index.htm':
+        '<style>@media (prefers-reduced-motion: reduce) {body {opacity:0}}</style><button>Open editor</button>',
+    },
+    {},
+  )
+  assert.equal(screen.text, 'Open editor')
+})
+
+test('offline installs use compatible lock versions and omit auto-loaded plugins', async () => {
+  for (const version of [1, 3]) {
+    const locked = {
+      version: '7.5.4',
+      resolved: 'https://example.invalid/ignored.tgz',
+    }
+    const [screen] = await fixture(
+      'locked-' + version,
+      {
+        'client/package.json': JSON.stringify({
+          dependencies: { semver: '^7.5.0' },
+          devDependencies: { 'unused-plugin': '1.0.0' },
+        }),
+        'client/package-lock.json': JSON.stringify({
+          lockfileVersion: version,
+          ...(version === 1
+            ? { dependencies: { semver: locked } }
+            : { packages: { 'node_modules/semver': locked } }),
+        }),
+        'shared/version.cjs':
+          "module.exports = require('semver/package.json').version",
+        'client/server.cjs': `const version = require('../shared/version.cjs')
+        if (require('./package.json').devDependencies['unused-plugin']) throw Error('Plugin still declared')
+        require('http').createServer((req,res)=>{res.setHeader('Content-Type','text/html');res.end('<h1>'+version+'</h1>')}).listen(8000)`,
+      },
+      {
+        root: 'client',
+        install: true,
+        command: ['node', 'server.cjs'],
+        omit: ['unused-plugin'],
+      },
+    )
+    assert.equal(screen.text, '7.5.4')
+  }
 })

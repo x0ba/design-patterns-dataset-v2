@@ -20,6 +20,7 @@ async function main() {
     '.js': 'text/javascript',
     '.mjs': 'text/javascript',
     '.css': 'text/css',
+    '.htm': 'text/html',
     '.html': 'text/html',
     '.woff2': 'font/woff2',
     '.json': 'application/json',
@@ -33,12 +34,17 @@ async function main() {
           decodeURIComponent(new URL(req.url, 'http://localhost').pathname),
       )
       if (fs.statSync(file).isDirectory())
-        file = fs.realpathSync(file + '/index.html')
+        file = fs.realpathSync(
+          file +
+            (fs.existsSync(file + '/index.html')
+              ? '/index.html'
+              : '/index.htm'),
+        )
       if (!file.startsWith(root + '/') || !fs.statSync(file).isFile())
         throw Error()
       res.setHeader(
         'Content-Type',
-        types[path.extname(file)] || 'application/octet-stream',
+        types[path.extname(file).toLowerCase()] || 'application/octet-stream',
       )
       fs.createReadStream(file)
         .on('error', () => res.destroy())
@@ -97,7 +103,9 @@ async function main() {
           req.resourceType() === 'stylesheet'
             ? 'text/css'
             : req.resourceType() === 'font'
-              ? 'font/woff2'
+              ? 'font/' +
+                (new URL(url).pathname.match(/\.(woff2?|ttf|otf)$/i)?.[1] ||
+                  'woff2')
               : 'text/javascript',
         headers: { 'access-control-allow-origin': '*' },
       })
@@ -156,6 +164,7 @@ async function main() {
         await require('./ready.cjs')(
           page,
           Math.min(deadline, Date.now() + 15000),
+          service.child && i === 0 ? deadline : undefined,
         )
       else await page.waitForTimeout(1600)
       if (
@@ -247,6 +256,17 @@ async function main() {
           text: document.body.innerText.trim().slice(0, 500),
         }
       }, !!service.child))
+      // Some charts and grids render every label and clickable cell as a
+      // div or span. Require multiple visible text boxes in that case.
+      let dom
+      if (plan && !info.nodes.length && info.text) {
+        dom = await page.evaluate(require('./dom.cjs')).catch(() => null)
+        const labels = dom?.filter(([, , , , text]) => text)
+        if (labels?.length >= 3)
+          info.nodes = labels
+            .slice(0, 100)
+            .map(([, , tag, box, text]) => [tag, text.slice(0, 35), ...box])
+      }
       if (
         !info.nodes.length ||
         (!info.text &&
@@ -268,7 +288,7 @@ async function main() {
         )
       )
         continue
-      const dom = await page.evaluate(require('./dom.cjs')).catch(() => null)
+      dom ??= await page.evaluate(require('./dom.cjs')).catch(() => null)
       const image = await page.screenshot({
         type: 'jpeg',
         quality: 91,

@@ -8,8 +8,9 @@ import { cmd, run, one, json, tx } from './db.mjs'
 const instruction = `Get this project's existing web UI running in a disposable offline Linux container (Node 22, npm, Python 3, PHP, SQLite, optional MariaDB, Chromium). Return a JSON object, no prose:
 {"root":".","install":true,"extra":{},"command":["vite","--host","127.0.0.1","--port","8000"],"port":8000,"routes":["/"],"env":{},"mocks":{},"storage":{},"patches":[],"mocked":false,"reason":"short explanation"}
 Choose the app directory relative to the checkout. For static HTML, set install false, command null and root to the directory served. For a simple Vite site with a root package-lock.json prefer locked offline Vite build by setting lockedVite true, install false, command null and root '.', without patches. For JS frameworks otherwise select npm run SCRIPT or an installed bin e.g. ["next","dev","-H","127.0.0.1","-p","8000"], vite, astro, nuxt, ng, react-scripts. Bind 127.0.0.1. Server must listen within 40s. PORT=8000 by default. Browser visits up to 6 local routes, include likely useful screens first. The runner installs root package dependencies + devDependencies with lifecycle scripts disabled. Use omit (array of package names) to exclude unused desktop or test dependencies before installation. Use extra for registry package versions to add or override, including missing peer deps. No package downloads at runtime.
-Use node for direct JS, python3 -m flask run or python3 manage.py runserver, php -S 127.0.0.1:8000 etc. For Python set python to a list of PyPI names with optional ==version (binary wheels only). install is for npm only. For local MariaDB set database to {"name":"app","sql":"optional schema and synthetic seed SQL"} at 127.0.0.1:3306 root empty password. For additional local servers use services:[{command:["node","api.js"],port:8080}] in the same root. npm aliases and local workspace dependencies are supported. Use npm run for scripts in pnpm and Yarn workspaces. Avoid repeating a failed plan. A supplied image shows a failed render.
-Supply realistic synthetic data when necessary. For a blank contenteditable document editor set editorText to example plain text. serverMocks maps exact absolute URLs to JSON for server-side Node fetch. mocks maps exact request pathnames to JSON responses for browser fetch/XHR, storage maps localStorage keys to strings, env maps public development variables to strings. For SSR or build fixes use minimal patches [{file,find,text}] relative to root, exact first substring replacement, empty find creates a new file. Keep all existing UI and styling, never substitute a new UI. Set mocked true for any synthetic data. No secrets, external connections, or bypassing access controls. If impossible use {"unsupported":"reason"}. Correct a failed prior attempt using diagnostics.`
+For npm installs, compatible package-lock versions are preferred for direct dependencies and their immediate children. Use extra to override stale pins. Pick the actual app directory as root. Linked workspaces include devDependencies. Use npm run for scripts in pnpm and Yarn workspaces. No sh or bash commands. Use a package script for compound commands. For legacy builds without locks, check plugin compatibility and use extra to pin the original versions (e.g. Svelte 3 with rollup-plugin-svelte 5). Omit Electron together with its desktop build plugins. For older webpack projects the only allowed NODE_OPTIONS value is "--openssl-legacy-provider". Other env keys must be uppercase and cannot start with PATH, HOME, LD_ or NPM_.
+Use node for direct JS, python3 -m flask run or python3 manage.py runserver, php -S 127.0.0.1:8000 etc. For Python set python to a list of PyPI names with optional ==version (binary wheels only). install is for npm only. For local MariaDB set database to {"name":"app","sql":"optional schema and synthetic seed SQL"} at 127.0.0.1:3306 root empty password. For additional local servers use services:[{command:["node","api.js"],port:8080}] in the same root. npm aliases and local workspace dependencies are supported. Avoid repeating a failed plan. A supplied image shows a failed render.
+The runner prefetches common public CDN scripts, styles and fonts referenced in index.html and public/index.html including unpkg, jsDelivr, cdnjs and Google Fonts. Excerpts may truncate these tags. Supply realistic synthetic data when necessary. For a blank contenteditable document editor set editorText to example plain text. serverMocks maps exact absolute URLs to JSON for server-side Node fetch. mocks maps exact request pathnames to JSON responses for browser fetch/XHR, storage maps localStorage keys to strings, env maps public development variables to strings. For SSR or build fixes use minimal patches [{file,find,text}] relative to root, exact first substring replacement, empty find creates a new file. Keep all existing UI and styling, never substitute a new UI. Set mocked true for any synthetic data. No secrets, external connections, or bypassing access controls. If impossible use {"unsupported":"reason"}. Correct a failed prior attempt using diagnostics.`
 
 function check(ok, msg) {
   if (!ok) throw Error('Invalid setup plan: ' + msg)
@@ -20,7 +21,7 @@ const relative = (p) =>
   /^(?:\.|[\w@. -]+(?:\/[\w@. -]+)*)$/.test(p) &&
   !p.split('/').includes('..')
 const object = (x) => x && typeof x === 'object' && !Array.isArray(x)
-export function validatePlan(answer, manifests) {
+export function validatePlan(answer, manifests, locks) {
   if (answer?.unsupported)
     throw Error(
       'Unsupported setup: ' + String(answer.unsupported).slice(0, 400),
@@ -62,9 +63,10 @@ export function validatePlan(answer, manifests) {
   for (const [k, v] of Object.entries(p.env))
     check(
       /^[A-Z][A-Z0-9_]*$/.test(k) &&
-        !/^(PATH|LD_|NODE_OPTIONS|NPM_|HOME)/.test(k) &&
+        (!/^(PATH|LD_|NODE_OPTIONS|NPM_|HOME)/.test(k) ||
+          (k === 'NODE_OPTIONS' && v === '--openssl-legacy-provider')) &&
         typeof v === 'string',
-      'env',
+      'env key ' + k.slice(0, 80),
     )
   check(
     Array.isArray(p.patches) &&
@@ -158,15 +160,23 @@ export function validatePlan(answer, manifests) {
     Object.keys(p.serverMocks).length ||
     Object.keys(p.storage).length
   )
-  const { dependencies, links } = p.install
-    ? resolveDependencies(p, manifests)
+  const { dependencies, links, overrides } = p.install
+    ? resolveDependencies(p, manifests, locks)
     : { dependencies: {}, links: {} }
   p.links = links
-  return { plan: p, dependencies }
+  return { plan: p, dependencies, overrides }
 }
 
 const image = process.env.ATLAS_RUNNER || 'atlas-capture'
 export function recovery(message) {
+  if (/electron failed to install|vue-cli-plugin-electron/i.test(message))
+    return 'Omit Electron and its desktop build plugins together for the web app. Omitted plugins are also removed from the disposable manifest.'
+  if (
+    /Package subpath|ERR_PACKAGE_PATH_NOT_EXPORTED|Named export .* not found/i.test(
+      message,
+    )
+  )
+    return 'Check library and plugin compatibility. Pin the versions from the lock or original manifest via extra instead of resolving current releases.'
   if (/Unsupported setup/.test(message))
     return 'Check available runtime profiles and required services.'
   if (/executable|Invalid setup plan: script|ENOENT/.test(message))
@@ -257,7 +267,11 @@ export async function prepare(repo, archive, flags, diagnostic, agent = ask) {
       json([usage]),
       id,
     )
-    const { plan, dependencies } = validatePlan(answer, info.manifests)
+    const { plan, dependencies, overrides } = validatePlan(
+      answer,
+      info.manifests,
+      info.locks,
+    )
     tx(() => {
       const setup = run(
         'insert into setups(repo,plan,usage,mocked,created) values(?,?,?,?,?)',
@@ -274,14 +288,17 @@ export async function prepare(repo, archive, flags, diagnostic, agent = ask) {
       )
     })
     setPhase('assets')
-    const html =
-      info.excerpts[
-        plan.root === '.' ? 'index.html' : plan.root + '/index.html'
-      ]
+    const prefix = plan.root === '.' ? '' : plan.root + '/'
+    const html = ['index.html', 'index.htm', 'public/index.html']
+      .flatMap((file) => [
+        info.excerpts[prefix + file],
+        ...(info.assetRefs?.[prefix + file] || []),
+      ])
+      .join('\n')
     const assets = html && repo.sha ? await collectAssets(repo, html) : {}
     const result = await execute(
       plan,
-      dependencies,
+      { private: true, dependencies, overrides },
       repo,
       archive,
       flags,
@@ -301,15 +318,7 @@ export async function prepare(repo, archive, flags, diagnostic, agent = ask) {
     throw error
   }
 }
-async function execute(
-  plan,
-  dependencies,
-  repo,
-  archive,
-  flags,
-  setPhase,
-  assets,
-) {
+async function execute(plan, manifest, repo, archive, flags, setPhase, assets) {
   const volume = 'atlas-deps-' + randomUUID()
   const mount = 'type=volume,src=' + volume + ',dst=/opt/deps'
   const offline = flags.map((x) =>
@@ -335,9 +344,7 @@ async function execute(
       await cmd('docker', ['volume', 'create', volume])
       // No source, configuration, credentials or lifecycle hooks in the online step.
       for (const [script, input] of [
-        ...(plan.install
-          ? [['install.cjs', { private: true, dependencies }]]
-          : []),
+        ...(plan.install ? [['install.cjs', manifest]] : []),
         ...(plan.python.length ? [['python.cjs', plan.python]] : []),
       ])
         await cmd(

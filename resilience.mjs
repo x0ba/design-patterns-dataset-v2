@@ -31,7 +31,11 @@ export function policy(kind, tries, e, now) {
   const retry =
     limited ||
     (tries < (kind === 'rate' ? 5 : kind === 'setup' ? 1 : 2) &&
-      !/No new browser/.test(e.message))
+      !/No new browser/.test(e.message) &&
+      !(
+        ['setup', 'capture'].includes(kind) &&
+        /^curl: \(63\) Exceeded the maximum allowed file size/.test(e.message)
+      ))
   const until = limited
     ? e.reset > now
       ? e.reset + 15000

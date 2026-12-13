@@ -321,6 +321,11 @@ test('server restart recovers an in-flight rater and resumes at reset without re
     )
     assert.ok(one('select report from screens where id=3').report)
     assert.equal(one('select count(*) n from ratings where screen=3').n, 3)
+    const failure = one('select * from job_failures where job=?', id)
+    assert.equal(failure.phase, 'dimensions')
+    assert.match(failure.error, /rate limit/)
+    assert.equal(failure.retry, 1)
+    assert.ok(failure.until > failure.created)
   } finally {
     await stop(child)
     process.env.PATH = path
@@ -805,7 +810,7 @@ const prompt = JSON.parse(require('node:fs').readFileSync(0,'utf8')).message.con
 if (!prompt.includes('UniqueFormText') || prompt.includes('Human examples') || prompt.includes('calibration examples')) process.exit(2)
 const result = prompt.includes('Code the observable')
   ? ${json({ R0: { [key]: [0], gap: ['Contact form', 'Different fields'] } })}
-  : [{id:'form',p:'D0'}, {id:'?',p:[120,20,150,60]},
+  : [{id:'form',p:'D0'}, {id:'?',p:[120,20,150,60],uncertain:process.env.ATLAS_TEST_REASON},
      {id:'?',p:[160,20,210,60],gap:['Copy to clipboard','Copy an exact value without manual selection']}]
 console.log(JSON.stringify({type:'result',modelUsage:{'claude-opus-5-5':{}},result:JSON.stringify(result)}))
 `,
@@ -814,9 +819,17 @@ console.log(JSON.stringify({type:'result',modelUsage:{'claude-opus-5-5':{}},resu
   const path = process.env.PATH
   try {
     process.env.PATH = bin + ':' + path
+    await assert.rejects(
+      rate(rating, JSON.parse(rating.payload)),
+      /Unclassified region needs a proposal or missing evidence/,
+    )
+    assert.equal(one('select raw from ratings where screen=?', target), undefined)
+    process.env.ATLAS_TEST_REASON = 'The control is mostly obscured'
     await rate(rating, JSON.parse(rating.payload))
     const row = one('select raw,labels from ratings where screen=?', target)
     const labels = JSON.parse(row.labels)
+    assert.equal(JSON.parse(row.raw)[1].uncertain, process.env.ATLAS_TEST_REASON)
+    assert.equal(labels[1].uncertain, undefined)
     assert.equal(labels[0].gap, undefined)
     assert.equal(labels[1].id, '?')
     assert.equal(labels[1].gap, undefined)
@@ -830,6 +843,7 @@ console.log(JSON.stringify({type:'result',modelUsage:{'claude-opus-5-5':{}},resu
       ])
   } finally {
     process.env.PATH = path
+    delete process.env.ATLAS_TEST_REASON
   }
 })
 
@@ -1137,4 +1151,124 @@ test('v1 partial annotations cannot imply removals or override later editor revi
       .map((c) => c.types),
     [['relabel']],
   )
+})
+
+test('discovery skips unsupported shells but keeps standalone builds and demos', async () => {
+  const { hasWebEntry } = await import('./collect.mjs')
+  const eligible = (...paths) =>
+    hasWebEntry(paths.map((path) => ({ type: 'blob', path })))
+  for (const files of [
+    ['app/views/gallery/index.html.erb'],
+    ['pubspec.yaml', 'web/index.html'],
+    ['.meteor/release', 'public/ace.html'],
+    [
+      'composer.json',
+      'vite.config.ts',
+      'src/Column.php',
+      'playwright-report/index.html',
+    ],
+  ]) {
+    assert.equal(eligible(...files), false)
+    assert.equal(eligible(...files, 'examples/demo/index.html'), true)
+  }
+  assert.equal(
+    eligible('pubspec.yaml', 'web/index.html', 'web/main.dart.js'),
+    true,
+  )
+  assert.equal(eligible('frontend/app/page.tsx'), true)
+  assert.equal(eligible('public/index.php'), true)
+  const oversized = Error(
+    'curl: (63) Exceeded the maximum allowed file size (40000000)',
+  )
+  assert.equal(policy('setup', 0, oversized, 0).retry, false)
+  assert.equal(policy('capture', 0, Error('curl: (28) timeout'), 0).retry, true)
+})
+
+test('only the exact legacy webpack option is accepted in NODE_OPTIONS', async () => {
+  const { validatePlan } = await import('./setup.mjs')
+  const option = '--openssl-legacy-provider'
+  const check = (value) => validatePlan({ env: { NODE_OPTIONS: value } }, {})
+  assert.equal(check(option).plan.env.NODE_OPTIONS, option)
+  for (const value of [option + ' --inspect', '--require=file', 42, null])
+    assert.throws(() => check(value), /env key NODE_OPTIONS/)
+  for (const key of ['PATH', 'LD_PRELOAD', 'HOME', 'NPM_CONFIG_PREFIX'])
+    assert.throws(() => validatePlan({ env: { [key]: option } }, {}), /env key/)
+})
+
+test('setup honors explicit choices and keeps lock URLs out of installer input', async () => {
+  const { validatePlan } = await import('./setup.mjs')
+  const { dependencies, overrides } = validatePlan(
+    {
+      install: true,
+      extra: { renderer: '3.0.0' },
+      omit: ['unused'],
+    },
+    {
+      '.': {
+        dependencies: {
+          kit: 'next',
+          renderer: '^2.0.0',
+          unused: '*',
+          widget: 'workspace:*',
+          lib: '*',
+        },
+      },
+      widget: {
+        name: 'widget',
+        devDependencies: { styles: '^1.2.0', unused: '*' },
+      },
+    },
+    {
+      '.': {
+        kit: {
+          version: '1.0.0-next.195',
+          children: {
+            compiler: '1.0.0-next.30',
+            bad: 'file:invalid',
+            renderer: '2.0.0',
+            unused: '1.0.0',
+          },
+        },
+        renderer: { version: '2.1.0' },
+        lib: { version: 'https://example.org/' },
+      },
+    },
+  )
+  assert.deepEqual(
+    { ...dependencies },
+    { kit: '1.0.0-next.195', renderer: '3.0.0', styles: '^1.2.0', lib: '*' },
+  )
+  assert.deepEqual(
+    { ...overrides['kit@1.0.0-next.195'] },
+    { compiler: '1.0.0-next.30' },
+  )
+})
+
+test('offline asset collection follows approved redirects and collects TrueType fonts', async () => {
+  const { collectAssets } = await import('./assets.mjs')
+  const sheet = 'https://unpkg.com/example@latest/style.css'
+  const pinned = 'https://unpkg.com/example@2/style.css'
+  const font = 'https://fonts.gstatic.com/demo.ttf'
+  const rejected = 'https://unpkg.com/rejected.js'
+  const inputs = []
+  const assets = await collectAssets(
+    {},
+    '"' + sheet + '" "' + rejected + '"',
+    async (_, args) => {
+      const url = args.at(-1)
+      inputs.push(url)
+      return Buffer.from(
+        {
+          [sheet]: 'redirect\n' + pinned,
+          [pinned]: 'src: url(' + font + ')\n',
+          [font]: 'bytes\n',
+          [rejected]: 'redirect\nhttps://example.org/script.js',
+        }[url],
+      )
+    },
+  )
+  assert.deepEqual(inputs, [sheet, pinned, rejected, font])
+  assert.equal(Buffer.from(assets[font], 'base64').toString(), 'bytes')
+  assert.ok(assets[sheet])
+  assert.equal(assets[rejected], undefined)
 })

@@ -2,7 +2,7 @@ import { assist } from './feedback.mjs'
 import { scoreScreen } from './quality.mjs'
 import { ask } from './rate.mjs'
 import { policy } from './resilience.mjs'
-import { get, set, run, one, cmd } from './db.mjs'
+import { get, set, run, one, cmd, tx } from './db.mjs'
 import { discover, capture, recoverSetups } from './collect.mjs'
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 export async function loop(kind, handler) {
@@ -35,27 +35,53 @@ export async function loop(kind, handler) {
         continue
       }
     }
+    let payload
     try {
-      const msg = await handler(j, JSON.parse(j.payload))
+      payload = JSON.parse(j.payload)
+      const msg = await handler(j, payload)
       run("update jobs set stage='done',error=? where id=?", msg || '', j.id)
     } catch (e) {
       const error = e.message.slice(0, 800)
       console.error(j.target, error)
-      const { retry, until, tries, due } = policy(kind, j.tries, e, Date.now())
-      if (until) {
-        set(quota + 'Until', Math.max(until, Number(get(quota + 'Until') || 0)))
-        set(quota + 'Reason', error)
-      }
-      run(
-        'update jobs set stage=?,tries=?,due=?,error=? where id=?',
-        retry ? 'queued' : 'failed',
-        tries,
-        due,
-        error,
-        j.id,
-      )
-      if (!retry && ['capture', 'setup'].includes(kind))
-        run("update repos set status='failed' where name=?", j.target)
+      const now = Date.now()
+      const { retry, until, tries, due } = policy(kind, j.tries, e, now)
+      tx(() => {
+        let phase = kind
+        if (kind === 'rate' && payload?.rater != null)
+          phase = one(
+            'select 1 from ratings where screen=? and rater=?',
+            j.target,
+            payload.rater,
+          )
+            ? 'dimensions'
+            : 'detection'
+        run(
+          'insert into job_failures(job,created,phase,error,retry,until) values(?,?,?,?,?,?)',
+          j.id,
+          now,
+          phase,
+          error,
+          Number(retry),
+          until,
+        )
+        if (until) {
+          set(
+            quota + 'Until',
+            Math.max(until, Number(get(quota + 'Until') || 0)),
+          )
+          set(quota + 'Reason', error)
+        }
+        run(
+          'update jobs set stage=?,tries=?,due=?,error=? where id=?',
+          retry ? 'queued' : 'failed',
+          tries,
+          due,
+          error,
+          j.id,
+        )
+        if (!retry && ['capture', 'setup'].includes(kind))
+          run("update repos set status='failed' where name=?", j.target)
+      })
     }
   }
 }

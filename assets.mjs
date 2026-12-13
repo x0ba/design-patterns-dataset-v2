@@ -25,23 +25,49 @@ export async function bundle(repo, archive) {
     archive,
   ])
 }
-export async function collectAssets(repo, html) {
+// A version range on unpkg commonly redirects to a pinned version. Check
+// each hop against the same allowlist before making another request.
+function assetURL(url) {
+  const u = new URL(url)
+  if (
+    u.protocol === 'https:' &&
+    allowed.has(u.host) &&
+    !u.username &&
+    !u.password &&
+    u.href.length < 1024
+  )
+    return u.href
+}
+async function downloadAsset(url, fetch) {
+  let next = url === 'https://cdn.tailwindcss.com/' ? url + '3.4.17' : url
+  for (let i = 0; i < 3 && next; i++) {
+    const result = await fetch('curl', [
+      '-gfsS',
+      '--max-time',
+      '8',
+      '--max-filesize',
+      '3500000',
+      '--write-out',
+      '\n%{redirect_url}',
+      next,
+    ])
+    const end = result.lastIndexOf(10)
+    if (end < 0) break
+    const redirect = result.subarray(end + 1).toString()
+    if (!redirect) return result.subarray(0, end)
+    next = assetURL(redirect)
+  }
+  throw Error('Unsupported asset redirect')
+}
+export async function collectAssets(repo, html, fetch = cmd) {
   const assets = {},
     cache = dir + '/assets/'
   fs.mkdirSync(cache, { recursive: true })
   const queue = new Set()
   function add(url) {
     try {
-      const u = new URL(url)
-      if (
-        u.protocol === 'https:' &&
-        allowed.has(u.host) &&
-        !u.username &&
-        !u.password &&
-        u.href.length < 1024 &&
-        queue.size < 20
-      )
-        queue.add(u.href)
+      const href = assetURL(url)
+      if (href && queue.size < 20) queue.add(href)
     } catch {}
   }
   for (const m of html.matchAll(/["'](https:\/\/[^"'\s<>]+)["']/g))
@@ -53,23 +79,19 @@ export async function collectAssets(repo, html) {
     if (total > 10000000) break
     try {
       const path = cache + hash(url)
-      const bytes = fs.existsSync(path)
-        ? fs.readFileSync(path)
-        : await cmd('curl', [
-            '-gfsS',
-            '--max-time',
-            '8',
-            '--max-filesize',
-            '3500000',
-            url === 'https://cdn.tailwindcss.com/' ? url + '3.4.17' : url,
-          ])
+      const cached = fs.existsSync(path) && fs.readFileSync(path)
+      const bytes =
+        cached &&
+        !cached.subarray(0, 15).toString().startsWith('Redirecting to ')
+          ? cached
+          : await downloadAsset(url, fetch)
       if (!bytes.length) continue
       fs.writeFileSync(path, bytes)
       assets[url] = bytes.toString('base64')
       total += bytes.length
       if (url.includes('.css') || url.includes('fonts.googleapis.com/'))
         for (const m of String(bytes).matchAll(
-          /url\(['"]?([^)'"]+\.woff2)['"]?\)/g,
+          /url\(['"]?([^)'"]+\.(?:woff2?|ttf|otf)(?:\?[^)'"]*)?)['"]?\)/gi,
         ))
           add(new URL(m[1], url))
     } catch {}
