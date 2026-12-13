@@ -1,0 +1,359 @@
+import { grouped } from './proposals.mjs'
+import http from 'node:http'
+import fs from 'node:fs'
+import {
+  get,
+  set,
+  all,
+  one,
+  run,
+  tx,
+  json,
+  dir,
+  book,
+  updateBook,
+} from './db.mjs'
+import { topics, batch } from './collect.mjs'
+import { start, loop } from './worker.mjs'
+import { rate } from './rate.mjs'
+import { validate, fleiss } from './agreement.mjs'
+const port = Number(process.env.PORT || 4317),
+  host = '127.0.0.1:' + port
+const parse = (s) => (s ? JSON.parse(s) : null)
+function check(test, msg = 'Invalid request') {
+  if (!test) throw Error(msg)
+}
+function screen(id) {
+  const s = one(
+    'select s.*,r.topic,r.sha,r.license,(select plan from setups where repo=s.repo order by id desc limit 1) setup,(select reason from excluded where repo=s.repo) excluded from screens s join repos r on r.name=s.repo where s.id=?',
+    id,
+  )
+  check(s, 'Unknown screen')
+  s.setup = parse(s.setup)
+  s.report = parse(s.report)
+  s.nodes = parse(s.nodes)
+  s.examples = parse(s.examples)
+  s.ratings = all(
+    'select * from ratings where screen=? order by rater',
+    id,
+  ).map((r) => ({
+    ...r,
+    raw: parse(r.raw),
+    labels: parse(r.labels),
+    usage: parse(r.usage),
+  }))
+  s.history = all(
+    'select * from edits where screen=? order by id desc',
+    id,
+  ).map((r) => ({ ...r, labels: parse(r.labels) }))
+  s.labels = s.history[0]?.labels || s.report?.consensus || []
+  s.proposals = all('select * from proposals where screen=?', id).map((p) => ({
+    ...p,
+    region: parse(p.region),
+    entry: parse(p.entry),
+  }))
+  return s
+}
+let cached = {}
+function state() {
+  const changes =
+    one('select total_changes() n').n +
+    '-' +
+    one('pragma data_version').data_version
+  if (cached.key === changes) return cached.value
+  const screens =
+    all(`select s.id,repo,route,title,image,topic,batch,(select mocked from setups where repo=s.repo order by id desc limit 1) mocked,(select reason from excluded where repo=s.repo) excluded,report is not null done,json_extract(report,'$.k') k,
+ (select count(*) from ratings where screen=s.id and labels is not null) raters,
+ (select count(*) from proposals where screen=s.id and state='open') gaps,
+ (select count(*) from edits where screen=s.id) edits,
+ coalesce((select json_array_length(labels) from edits where screen=s.id order by id desc limit 1),json_array_length(report,'$.consensus')) labels
+ from screens s join repos on repo=name order by s.id desc`)
+  const usage = one(
+    `select sum(json_extract(u.value,'$.inputTokens')+json_extract(u.value,'$.cacheReadInputTokens')+json_extract(u.value,'$.cacheCreationInputTokens')) total,sum(json_extract(u.value,'$.cacheReadInputTokens')) cached,sum(json_extract(u.value,'$.outputTokens')) output from (select usage from ratings union all select usage from setups),json_each(usage) u`,
+  )
+  const value = {
+    screens,
+    topics,
+    coverageAware: true,
+    usage,
+    version: get('version'),
+    paused: get('paused') === '1',
+    quota: parse(get('quota')),
+    until: Number(get('rateUntil') || 0),
+    reason: get('rateReason'),
+    discoveryUntil: Number(get('discoverUntil') || 0),
+    jobs: all('select kind,stage,count(*) n from jobs group by kind,stage'),
+    batches:
+      all(`select batch,count(*) requests,(select count(*) from repos r where r.batch=j.batch) selected,
+ (select count(*) from repos r where r.batch=j.batch and r.name not in (select repo from excluded) and status in ('ready','labeled')) ready,
+ (select count(*) from repos r where r.batch=j.batch and r.name not in (select repo from excluded) and status='labeled') labeled from jobs j where kind='discover' group by batch order by batch desc`),
+    open: one(
+      "select count(*) n from proposals where state='open' and screen not in (select id from screens where repo in (select repo from excluded))",
+    ).n,
+  }
+  cached = { key: changes, value }
+  return value
+}
+function stats() {
+  const dims = {},
+    rows = [],
+    byVersion = {}
+  let classified = 0,
+    unclassified = 0
+  for (const s of all(
+    'select report,version from screens where report is not null and repo not in (select repo from excluded)',
+  )) {
+    const r = parse(s.report)
+    for (const l of r.consensus) {
+      if (l.id === '?') unclassified++
+      else classified++
+    }
+    for (const u of r.units) {
+      rows.push(u.votes)
+      ;(byVersion[s.version] ??= []).push(u.votes)
+    }
+    for (const [k, v] of Object.entries(r.dimensions))
+      (dims[k] ??= []).push(...v.rows)
+  }
+  const aggregate = (o) =>
+    Object.entries(o).map(([name, v]) => ({ name, ...fleiss(v) }))
+  return {
+    ...fleiss(rows),
+    classified,
+    unclassified,
+    dimensions: aggregate(dims),
+    versions: aggregate(byVersion),
+  }
+}
+function action(path, b) {
+  switch (path) {
+    case '/batch': {
+      const t = b.topics?.length ? b.topics : topics
+      check(
+        Array.isArray(t) &&
+          t.every((v) => /^[a-z0-9-]{1,50}$/.test(v)) &&
+          Number.isInteger(b.n) &&
+          b.n >= 1 &&
+          b.n <= 2000 &&
+          [1, 2, 3, 4, 5].includes(b.limit),
+        'Use 1–2000 requests and valid GitHub topics',
+      )
+      return { batch: batch(b.n, t, b.limit) }
+    }
+    case '/pause':
+      set('paused', b.pause ? 1 : 0)
+      return {}
+    case '/retry': {
+      const j = one("select * from jobs where id=? and stage='failed'", b.id)
+      check(j)
+      run(
+        "update jobs set stage='queued',due=0,tries=0,error='' where id=?",
+        b.id,
+      )
+      if (['capture','setup'].includes(j.kind))
+        run("update repos set status='queued' where name=?", j.target)
+      return {}
+    }
+    case '/exclude': {
+      const s = screen(b.id)
+      if (b.restore) run('delete from excluded where repo=?', s.repo)
+      else {
+        check(b.reason?.trim(), 'Please give a reason')
+        run(
+          'insert or replace into excluded values(?,?,?)',
+          s.repo,
+          b.reason.slice(0, 500),
+          Date.now(),
+        )
+      }
+      return {}
+    }
+    case '/edit': {
+      const s = screen(b.id)
+      check(
+        (s.history[0]?.id || 0) === b.revision,
+        'A newer edit exists. Reload before saving.',
+      )
+      validate(b.labels, book())
+      run(
+        'insert into edits(screen,labels,note,created,version) values(?,?,?,?,?)',
+        s.id,
+        json(b.labels),
+        String(b.note || '').slice(0, 500),
+        Date.now(),
+        get('version'),
+      )
+      for (const l of b.labels)
+        if (
+          l.gap &&
+          !one(
+            'select 1 from proposals where screen=? and region=? and name=?',
+            s.id,
+            json(l.p),
+            l.gap[0],
+          )
+        )
+          run(
+            'insert into proposals(screen,rater,region,name,reason) values(?,?,?,?,?)',
+            s.id,
+            0,
+            json(l.p),
+            ...l.gap,
+          )
+      return {}
+    }
+    case '/review': {
+      const p = one("select * from proposals where id=? and state='open'", b.id)
+      check(p, 'Already reviewed')
+      if (b.resolve) {
+        const group = grouped(p.screen).find((x) => x.id === b.id)
+        check(group, 'Refresh the proposal list')
+        for (const x of group.related)
+          run(
+            "update proposals set state='merged',entry=? where id=?",
+            json({ mergedInto: p.id }),
+            x.id,
+          )
+      }
+      const name = b.name?.trim(),
+        def = b.def?.trim()
+      check(['accepted', 'dismissed'].includes(b.state))
+      const entry = {
+        id: 'addition-' + p.id,
+        name,
+        def,
+        level: b.level,
+        dims: [],
+      }
+      if (b.state === 'accepted')
+        check(
+          name &&
+            def &&
+            ['component', 'pattern', 'archetype'].includes(b.level) &&
+            !book().some((e) => e.name.toLowerCase() === name.toLowerCase()),
+          'Use a unique name and definition',
+        )
+      run(
+        'update proposals set state=?,entry=? where id=?',
+        b.state,
+        b.state === 'accepted' ? json(entry) : null,
+        p.id,
+      )
+      if (b.state === 'accepted') updateBook()
+      return {}
+    }
+    default:
+      throw Error('Unknown operation')
+  }
+}
+const server = http.createServer(async (req, res) => {
+  try {
+    check(req.headers.host === host)
+    const u = new URL(req.url, 'http://' + host),
+      path = u.pathname
+    res.setHeader('X-Content-Type-Options', 'nosniff')
+    res.setHeader(
+      'Content-Security-Policy',
+      "default-src 'self'; style-src 'self' 'unsafe-inline'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'",
+    )
+    const send = (data) => {
+      res.setHeader('Content-Type', 'application/json')
+      res.end(json(data))
+    }
+    if (req.method === 'POST') {
+      check(
+        req.headers.origin === 'http://' + host &&
+          req.headers['content-type'] === 'application/json',
+      )
+      let raw = ''
+      req.setEncoding('utf8')
+      for await (const chunk of req) {
+        raw += chunk
+        check(raw.length < 5000000)
+      }
+      return send(tx(() => action(path, JSON.parse(raw))))
+    }
+    check(req.method === 'GET')
+    if (path === '/favicon.ico') {
+      res.writeHead(204)
+      return res.end()
+    }
+    if (path === '/state') return send(state())
+    if (path === '/book') return send(book())
+    if (path === '/agreement') return send(stats())
+    if (path === '/screen')
+      return send(screen(Number(u.searchParams.get('id'))))
+    if (path === '/jobs')
+      return send(
+        all(
+          "select j.*,r.status from jobs j left join repos r on j.target=r.name order by case stage when 'failed' then 0 when 'running' then 1 when 'queued' then 2 else 3 end,id desc",
+        ),
+      )
+    if (path === '/proposals') return send(grouped())
+    if (path === '/export') {
+      res.setHeader('Content-Type', 'application/x-ndjson')
+      res.setHeader('Content-Disposition', 'attachment; filename=atlas.jsonl')
+      for (const row of all('select version from books'))
+        res.write(json({ ...row, entries: book(row.version) }) + '\n')
+      for (const { id } of all(
+        'select id from screens where repo not in (select repo from excluded)',
+      )) {
+        const s = screen(id)
+        if (res.destroyed) return
+        if (
+          !res.write(
+            json({
+              ...s,
+              width: 1280,
+              height: 800,
+              jpeg: fs.readFileSync(
+                dir + '/screens/' + s.image + '.jpg',
+                'base64',
+              ),
+            }) + '\n',
+          )
+        )
+          await new Promise((resolve) => {
+            const done = () => {
+              res.off('close', done)
+              res.off('drain', done)
+              resolve()
+            }
+            res.once('drain', done)
+            res.once('close', done)
+          })
+      }
+      return res.end()
+    }
+    const file = path === '/' ? '/index.html' : path
+    const shot = /^\/screens\/[0-9a-f]{64}\.jpg$/.test(file)
+    check(
+      shot ||
+        ['/index.html', '/app.js', '/style.css', '/icons.svg'].includes(file),
+    )
+    res.setHeader(
+      'Content-Type',
+      shot
+        ? 'image/jpeg'
+        : file.endsWith('.css')
+          ? 'text/css'
+          : file.endsWith('.js')
+            ? 'text/javascript'
+            : file.endsWith('.svg')
+              ? 'image/svg+xml'
+              : 'text/html',
+    )
+    res.end(fs.readFileSync((shot ? dir : 'public') + file))
+  } catch (e) {
+    if (!res.headersSent) res.writeHead(400)
+    res.end(json({ error: e.message }))
+  }
+})
+server.listen(port, '127.0.0.1', () => {
+  console.log('http://' + host)
+  if (!process.env.UI_ONLY) {
+    start(rate)
+    loop('rate', rate)
+    loop('rate', rate)
+  }
+})

@@ -1,0 +1,8 @@
+ecommerce, admin-dashboard, interactive-map, form-builder, photo-gallery, chat-application, booking-system, documentation, movie-app, data-visualization, file-manager, survey, landing-page, audio-visualizer, pathfinding-visualizer, puzzle-game
+job-board, inventory-management, trip-planner, resume-builder, image-editor, social-network, calendar, blog, recipe-app, spreadsheet, markdown-editor, quiz-app, portfolio, music-player, sorting-visualizer, chess
+shopping-cart, crm, weather-app, invoice-generator, drawing-app, forum, gantt-chart, wiki, books, expense-tracker, code-editor, flashcards, restaurant-website, drum-machine, graph-visualization, sudoku
+product-page, analytics-dashboard, leaflet, multi-step-form, pixel-art, email-client, kanban, markdown-blog, image-search, stock-market, json-editor, typing-test, pricing-table, virtual-piano, cellular-automata, wordle
+food-delivery, point-of-sale, geolocation, qr-code-generator, whiteboard, chatbot, timetable, ebook-reader, anime, budget-tracker, regex-tester, language-learning, agency-website, synthesizer, fractal, crossword
+real-estate, project-management, openstreetmap, password-generator, color-picker, video-chat, habit-tracker, dictionary, icon-pack, chartjs, diff-viewer, periodic-table, travel-website, video-player, physics-simulation, card-game
+storefront, dashboard, route-planner, meme-generator, css-gradient, comments, pomodoro, knowledge-base, pokedex, cryptocurrency, unit-converter, calculator, news-website, metronome, mind-map, memory-game
+wishlist, task-manager, world-clock, login-form, svg-editor, online-chat, countdown-timer, notes-app, bookmark-manager, data-table, base64, math-game, wedding-website, podcast-player, maze-generator, platformer

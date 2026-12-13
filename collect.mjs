@@ -1,0 +1,261 @@
+import { prepare } from './setup.mjs'
+import { bundle } from './assets.mjs'
+import { all, cmd, run, one, job, tx, json, hash, dir } from './db.mjs'
+import fs from 'node:fs'
+import { topics, plan, searches, shuffle } from './discovery.mjs'
+import {
+  fingerprint,
+  signature,
+  duplicate,
+  indexScreens,
+  retained,
+  remember,
+} from './similarity.mjs'
+export { topics }
+export function batch(n, terms = topics, limit = 1) {
+  const b = Math.max(
+    Date.now(),
+    (one('select max(batch) n from jobs').n || 0) + 1,
+  )
+  const order = plan(n, terms)
+  const first = Math.random() < 0.5 ? 0 : 1
+  order.forEach((term, i) =>
+    job(b, 'discover', term, { limit, keyword: (i + first) % 2 === 1 }),
+  )
+  return b
+}
+const gh = async (path) => JSON.parse(await cmd('gh', ['api', path]))
+export async function discover(
+  j,
+  { limit, keyword = false },
+  api = gh,
+  fetch = cmd,
+) {
+  let seen = 0
+  const tried = new Set(),
+    exhausted = new Set()
+  for (const { path, q } of searches(j.target, keyword)) {
+    if (exhausted.has(q)) continue
+    const { items } = await api(path)
+    if (items.length < 50) exhausted.add(q)
+    for (const item of shuffle(items)) {
+      const name = item.full_name
+      if (tried.has(name)) continue
+      tried.add(name)
+      if (
+        !/^(MIT|Apache-2.0|BSD-[23]-Clause|[AL]?GPL-[23].0(-only|-or-later)?|ISC|MPL-2.0|Unlicense|AGPL-3.0|CC0-1.0)$/.test(
+          item.license?.spdx_id,
+        ) ||
+        one('select 1 from repos where name=?', name)
+      )
+        continue
+      seen++
+      let html
+      try {
+        html = String(
+          await fetch('curl', [
+            '-fsSL',
+            '--max-time',
+            '10',
+            '--max-filesize',
+            '2000000',
+            'https://raw.githubusercontent.com/' + name + '/HEAD/index.html',
+          ]),
+        )
+      } catch {
+        html = ''
+      }
+      if (
+        /verify to reveal|one verified command|desktop setup command/i.test(
+          html,
+        )
+      )
+        continue
+      const setup =
+        !/<(script|input|button|canvas|form|nav|textarea|select)\b/i.test(
+          html,
+        ) ||
+        /%PUBLIC_URL%|<base href="https?:|src=["'][^"']*\.(tsx?|jsx)["']|type=["']module["']/i.test(
+          html,
+        )
+      if (!html) {
+        const { tree } = await api(
+          'repos/' + name + '/git/trees/HEAD?recursive=1',
+        )
+        if (
+          !tree?.some(
+            (f) =>
+              f.type === 'blob' &&
+              /(^|\/)(index\.html?|(?:next|svelte|nuxt|astro|vite)\.config\.[cm]?[jt]s|angular\.json|(?:app|main|page|index|\+page)\.(?:[jt]sx|svelte|vue|astro)|(?:src|public|pages|app|templates|views)\/.+\.(?:[jt]sx|svelte|vue|astro|html?|ejs|erb|php))$/i.test(
+                f.path,
+              ),
+          )
+        )
+          continue
+      }
+      const { sha } = await api('repos/' + name + '/commits/HEAD')
+      if (!/^[0-9a-f]{40}$/.test(sha)) throw Error('Missing commit')
+      const message =
+        'Selected ' +
+        name +
+        ' via ' +
+        q +
+        ' after ' +
+        seen +
+        ' eligible candidates'
+      tx(() => {
+        run(
+          'insert into repos values(?,?,?,?,?,?,?)',
+          name,
+          j.batch,
+          j.target,
+          item.license.spdx_id,
+          sha,
+          'queued',
+          limit,
+        )
+        job(j.batch, setup ? 'setup' : 'capture', name)
+        run("update jobs set stage='done',error=? where id=?", message, j.id)
+      })
+      return message
+    }
+  }
+  throw Error(
+    'No new browser-ready or setup candidate among ' +
+      seen +
+      ' licensed results',
+  )
+}
+export async function capture(j) {
+  const repo = one('select * from repos where name=?', j.target)
+  const archive = await cmd('curl', [
+    '-fsSL',
+    '--max-filesize',
+    '40000000',
+    '--max-time',
+    '55',
+    'https://codeload.github.com/' + repo.name + '/tar.gz/' + repo.sha,
+  ])
+  const name = 'atlas-' + process.pid + '-' + j.id
+  let result
+  try {
+    const flags = [
+      'run',
+      '--rm',
+      '-i',
+      '--name',
+      name,
+      '--network=none',
+      '--memory=1600m',
+      '--cpus=2',
+      '--read-only',
+      '--tmpfs',
+      '/tmp:rw,nosuid,nodev,size=512m',
+      '--cap-drop=ALL',
+      '--security-opt=no-new-privileges',
+      '--pids-limit=256',
+      '-e',
+      'SCREENS=' + repo.limitN,
+    ]
+    if (j.kind === 'setup') {
+      result = await prepare(
+        repo,
+        archive,
+        flags,
+        j.error || JSON.parse(j.payload).diagnostic || '',
+      )
+    } else {
+      const render = async (source) =>
+        JSON.parse(
+          await cmd(
+            'docker',
+            [...flags, 'atlas-capture'],
+            await bundle(repo, source),
+            65000,
+          ),
+        )
+      try {
+        result = await render(archive)
+      } catch (error) {
+        if (!/No usable local interface/.test(error.message)) throw error
+        return queueSetup(j, error.message)
+      }
+    }
+  } catch (e) {
+    await cmd('docker', ['rm', '-f', name]).catch(() => {})
+    throw e
+  }
+  if (!Array.isArray(result) || !result.length) throw Error('No screens')
+  await indexScreens()
+  const shots = []
+  for (const s of result) {
+    const bytes = Buffer.from(s.image, 'base64')
+    shots.push({
+      s,
+      bytes,
+      image: hash(bytes),
+      pixels: await fingerprint(bytes),
+    })
+  }
+  return saveScreens(j, repo, shots)
+}
+
+export function saveScreens(j, repo, shots) {
+  return tx(() => {
+    const known = retained()
+    let kept = 0
+    for (const { s, bytes, image, pixels } of shots) {
+      const candidate = signature(pixels, s.nodes)
+      if (duplicate(known, image, candidate)) continue
+      known.set(image, candidate)
+      remember(image, pixels)
+      kept++
+      fs.writeFileSync(dir + '/screens/' + image + '.jpg', bytes)
+      const id = Number(
+        run(
+          'insert into screens(repo,route,title,image,nodes) values(?,?,?,?,?)',
+          repo.name,
+          s.route,
+          s.title,
+          image,
+          json(s.nodes),
+        ).lastInsertRowid,
+      )
+      for (let i = 1; i <= 3; i++) job(j.batch, 'rate', id, { rater: i })
+    }
+    const message =
+      'Kept ' +
+      kept +
+      ' screens, skipped ' +
+      (shots.length - kept) +
+      ' visual duplicates'
+    run(
+      'update repos set status=? where name=?',
+      kept ? 'ready' : 'duplicate',
+      j.target,
+    )
+    run("update jobs set stage='done',error=? where id=?", message, j.id)
+    return message
+  })
+}
+
+function queueSetup(j, diagnostic) {
+  return tx(() => {
+    job(j.batch, 'setup', j.target, { diagnostic: diagnostic.slice(0, 800) })
+    const message = 'Queued Opus setup after static capture failed'
+    run("update repos set status='queued' where name=?", j.target)
+    run("update jobs set stage='done',error=? where id=?", message, j.id)
+    return message
+  })
+}
+
+export function recoverSetups() {
+  const failures = all(`select j.* from jobs j join repos r on r.name=j.target
+    where j.kind='capture' and j.stage='failed' and r.status='failed'
+      and j.error like '%No usable local interface%'
+      and not exists(select 1 from jobs where target=j.target and kind='setup')
+      and not exists(select 1 from screens where repo=j.target)
+      and not exists(select 1 from excluded where repo=j.target)`)
+  for (const j of failures) queueSetup(j, j.error)
+  return failures.length
+}

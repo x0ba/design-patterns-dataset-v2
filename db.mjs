@@ -1,0 +1,101 @@
+import { DatabaseSync } from 'node:sqlite'
+import fs from 'node:fs'
+import { createHash } from 'node:crypto'
+import { execFile } from 'node:child_process'
+import { cliError } from './resilience.mjs'
+export const hash = (b) => createHash('sha256').update(b).digest('hex')
+export const dir = process.env.ATLAS_DATA || 'data'
+fs.mkdirSync(dir + '/screens', { recursive: true })
+export const db = new DatabaseSync(dir + '/atlas.sqlite')
+db.exec(`pragma journal_mode=WAL;pragma busy_timeout=5000;
+create table if not exists jobs(id integer primary key,batch int,kind text,target text,stage text default 'queued',tries int default 0,due int default 0,error text default '',payload text,created int);
+create index if not exists queue on jobs(stage,kind,due);
+create table if not exists repos(name text primary key,batch int,topic text,license text,sha text,status text,limitN int);
+create table if not exists screens(id integer primary key,repo text,route text,title text,image text,nodes text,version text,examples text,report text);
+create table if not exists ratings(screen int,rater int,raw text,labels text,usage text,primary key(screen,rater));
+create table if not exists edits(id integer primary key,screen int,labels text,note text,created int,version text);
+create index if not exists byscreen on edits(screen,id);
+create table if not exists proposals(id integer primary key,screen int,rater int,region text,name text,reason text,state text default 'open',entry text);
+create table if not exists books(version text primary key,entries text);
+create index if not exists proposal_screen on proposals(screen);
+create index if not exists repo_screen on screens(repo);
+create table if not exists excluded(repo text primary key,reason text,created int);
+create table if not exists setups(id integer primary key,repo text,plan text,usage text,mocked int,created int);
+create index if not exists setup_repo on setups(repo,id);
+create table if not exists settings(key text primary key,value text);`)
+export const all = (q, ...p) => db.prepare(q).all(...p),
+  one = (q, ...p) => db.prepare(q).get(...p),
+  run = (q, ...p) => db.prepare(q).run(...p)
+export function tx(fn) {
+  db.exec('begin immediate')
+  try {
+    const result = fn()
+    db.exec('commit')
+    return result
+  } catch (e) {
+    db.exec('rollback')
+    throw e
+  }
+}
+export const get = (k) =>
+    one('select value from settings where key=?', k)?.value,
+  set = (k, v) =>
+    run('insert or replace into settings values(?,?)', k, String(v))
+export const json = JSON.stringify
+const atlas = JSON.parse(
+  fs
+    .readFileSync('Pattern Atlas.html', 'utf8')
+    .match(/id="atlas-json"[^>]*>(.*?)<\/script>/s)[1],
+)
+export function updateBook() {
+  const entries = atlas.entries.map(({ id, name, level, def, unit, dims }) => ({
+    id,
+    name,
+    level,
+    def,
+    unit,
+    dims: dims.flatMap((d) =>
+      d.subs.map((s) => ({
+        key: s.key,
+        name: s.name,
+        sel: s.sel,
+        values: s.vars.map((v) => v[0]),
+      })),
+    ),
+  }))
+  for (const p of all(
+    "select entry from proposals where state='accepted' order by id",
+  ))
+    entries.push(JSON.parse(p.entry))
+  const v = hash(json(entries))
+  run('insert or ignore into books values(?,?)', v, json(entries))
+  set('version', v)
+}
+updateBook()
+export const book = (v = get('version')) =>
+  JSON.parse(one('select entries from books where version=?', v).entries)
+export const job = (batch, kind, target, payload = {}) =>
+  Number(
+    run(
+      'insert into jobs(batch,kind,target,payload,created) values(?,?,?,?,?)',
+      batch,
+      kind,
+      String(target),
+      json(payload),
+      Date.now(),
+    ).lastInsertRowid,
+  )
+export async function cmd(bin, args, input, timeout = 60000, cwd) {
+  const { stdout } = await new Promise((resolve, reject) => {
+    const c = execFile(
+      bin,
+      args,
+      { timeout, maxBuffer: 40 * 1024 ** 2, encoding: 'buffer', cwd },
+      (err, stdout, stderr) =>
+        err ? reject(cliError(stdout, stderr, err)) : resolve({ stdout }),
+    )
+    c.stdin.on('error', () => {})
+    c.stdin.end(input)
+  })
+  return stdout
+}

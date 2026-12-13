@@ -1,0 +1,417 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { agreement, validate, fleiss } from './agreement.mjs'
+import { policy, cliError } from './resilience.mjs'
+process.env.ATLAS_DATA = mkdtempSync(tmpdir() + '/atlas-lab-')
+const { db, tx, run, one, book, updateBook, json, get } =
+  await import('./db.mjs')
+const { examples } = await import('./rate.mjs')
+const { grouped } = await import('./proposals.mjs')
+test.after(() => {
+  db.close()
+  rmSync(process.env.ATLAS_DATA, { recursive: true })
+})
+const square = (id, x = 0) => ({
+  id,
+  p: [
+    [x, 0],
+    [x + 100, 0],
+    [x + 100, 100],
+    [x, 100],
+  ],
+  attrs: {},
+})
+test('imports the full atlas and enforces single-selection dimensions', () => {
+  const b = book()
+  assert.equal(b.length, 119)
+  assert.equal(b.flatMap((e) => e.dims).length, 680)
+  const l = square('form')
+  validate([l], b)
+  assert.throws(() => validate([{ ...l, id: 'invented' }], b))
+  assert.throws(() => validate([square('form', 1260)], b))
+  assert.throws(() =>
+    validate(
+      [
+        {
+          ...l,
+          p: [
+            [1, 1],
+            [2, 2],
+            [3, 3],
+          ],
+        },
+      ],
+      b,
+    ),
+  )
+  assert.throws(() =>
+    validate(
+      [{ ...l, attrs: { commit: ['Submit button', 'Autosave per field'] } }],
+      b,
+    ),
+  )
+})
+test('matches geometry without using IDs, retains missed votes, excludes singleton consensus', () => {
+  const a = agreement([
+    [square('form'), square('navigate', 300)],
+    [square('form', 8)],
+    [square('configure', 15)],
+  ])
+  assert.equal(a.n, 2)
+  assert.equal(a.consensus.length, 1)
+  assert.equal(a.consensus[0].id, 'form')
+  assert.deepEqual(a.units[1].votes, ['navigate', '∅', '∅'])
+  assert.equal(a.observed, 1 / 3)
+})
+test('polygon matching uses intersection rather than bounding boxes', () => {
+  const a = {
+    ...square('form'),
+    p: [
+      [0, 0],
+      [100, 0],
+      [0, 100],
+    ],
+  }
+  const b = {
+    ...a,
+    p: [
+      [100, 0],
+      [100, 100],
+      [0, 100],
+    ],
+  }
+  assert.equal(agreement([[a], [b], [a]]).n, 2)
+})
+test('Fleiss is 1 for perfect multi-class agreement and undefined for a constant category', () => {
+  assert.equal(
+    fleiss([
+      ['a', 'a', 'a'],
+      ['b', 'b', 'b'],
+    ]).k,
+    1,
+  )
+  assert.equal(fleiss([['a', 'a', 'a']]).k, null)
+  assert.ok(
+    Math.abs(
+      fleiss([
+        ['a', 'b', 'b'],
+        ['b', 'a', 'a'],
+      ]).k +
+        1 / 3,
+    ) < 1e-9,
+  )
+})
+test('structured quota failure preserves retry budget and observes provider reset', () => {
+  const out = Buffer.from(
+    json({
+      type: 'rate_limit_event',
+      rate_limit_info: { status: 'rejected', resetsAt: 10000 },
+    }) +
+      '\n' +
+      json({ type: 'result', is_error: true, result: 'Limit reached' }),
+  )
+  const e = cliError(out, '', Error('exit 1'))
+  assert.deepEqual(policy('rate', 5, e, 9000), {
+    retry: true,
+    tries: 5,
+    until: 10015000,
+    due: 0,
+  })
+  assert.equal(
+    policy('discover', 20, Error('GitHub API rate limit exceeded'), 100).until,
+    90100,
+  )
+  assert.equal(policy('capture', 2, Error('unsupported'), 100).retry, false)
+})
+test('calibration prioritizes a corrected region beyond the first six', () => {
+  const a = Array.from({ length: 10 }, (_, i) => square('form', i * 100))
+  run("insert into repos values('r',1,'topic','MIT','sha','ready',1)")
+  run(
+    "insert into screens(id,repo,nodes,report) values(1,'r','[]',?)",
+    json({ consensus: a }),
+  )
+  a[9].id = 'navigate'
+  run(
+    "insert into edits(screen,labels,note) values(1,?,'last correction')",
+    json(a),
+  )
+  const [ex] = examples({ id: 2, repo: 'r' })
+  assert.equal(ex.correct[0].id, 'navigate')
+  assert.equal(ex.superseded[0].id, 'form')
+})
+test('matched gaps retain all evidence, accepted proposals version the book atomically', () => {
+  const g = { ...square('?'), gap: ['example', 'missing'] }
+  const sets = [[g], [g], [g]]
+  run(
+    "insert into screens(id,repo,report) values(2,'r',?)",
+    json(agreement(sets)),
+  )
+  for (const i of [1, 2, 3]) {
+    run('insert into ratings(screen,rater,labels) values(2,?,?)', i, json([g]))
+    run(
+      "insert into proposals(screen,rater,region,name,reason) values(2,?,?,'example','missing')",
+      i,
+      json(g.p),
+    )
+  }
+  assert.equal(grouped()[0].related.length, 2)
+  const v = get('version')
+  tx(() => {
+    run(
+      "update proposals set state='accepted',entry=? where id=1",
+      json({ id: 'new', dims: [] }),
+    )
+    updateBook()
+  })
+  assert.equal(book(v).length, 119)
+  assert.equal(book().length, 120)
+})
+
+test('server restart recovers an in-flight rater and resumes at reset without repeating detection', async () => {
+  const { writeFileSync, mkdirSync } = await import('node:fs')
+  const { spawn } = await import('node:child_process')
+  const { once } = await import('node:events')
+  const { job, dir, set } = await import('./db.mjs')
+  const { setTimeout: wait } = await import('node:timers/promises')
+  const { createServer } = await import('node:net')
+  const listener = createServer()
+  listener.listen(0, '127.0.0.1')
+  await once(listener, 'listening')
+  const port = listener.address().port
+  listener.close()
+  const start = () =>
+    spawn(process.execPath, ['server.mjs'], {
+      env: {
+        ...process.env,
+        UI_ONLY: '',
+        PORT: port,
+        PATH: dir + ':' + process.env.PATH,
+      },
+      stdio: ['ignore', 'ignore', 'inherit'],
+    })
+  const stop = async (c) => {
+    if (c.exitCode === null && c.signalCode === null) {
+      const ended = once(c, 'exit')
+      c.kill()
+      await ended
+    }
+  }
+  async function until(fn) {
+    for (let i = 0; i < 80; i++) {
+      if (fn()) return
+      await wait(100)
+    }
+    assert.fail('Timed out waiting for worker')
+  }
+  const script = dir + '/claude-bin'
+  mkdirSync(script)
+  const fake = script + '/claude'
+  const pre =
+    '#!/bin/sh\nif [ "$1" = auth ]; then echo \'{"loggedIn":true}\'; exit 0; fi\n'
+  writeFileSync(
+    fake,
+    pre +
+      'echo \'{"type":"result","is_error":true,"result":"rate limit"}\'\nexit 1\n',
+    { mode: 0o755 },
+  )
+  const path = process.env.PATH
+  process.env.PATH = script + ':' + path
+  writeFileSync(dir + '/screens/test.jpg', 'stub')
+  run(
+    "insert into screens(id,repo,image,nodes,version,examples) values(3,'r','test','[]',?,'[]')",
+    get('version'),
+  )
+  const l = [square('form')]
+  for (const i of [1, 2, 3])
+    run(
+      'insert into ratings values(3,?,?,?,?)',
+      i,
+      json(l),
+      i === 3 ? null : json(l),
+      '[]',
+    )
+  const id = job(1, 'rate', 3, { rater: 3 })
+  run("update jobs set stage='running' where id=?", id)
+  let child = start()
+  try {
+    await until(() => Number(get('rateUntil')) > Date.now())
+    await stop(child)
+    const j = one('select * from jobs where id=?', id)
+    assert.equal(j.stage, 'queued')
+    assert.equal(j.tries, 0)
+    const key = book().find((e) => e.id === 'form').dims[0].key
+    const output = json({
+      type: 'result',
+      modelUsage: { 'claude-opus-5-5': {} },
+      result: json({ R0: { [key]: [0] } }),
+    })
+    writeFileSync(
+      fake,
+      pre +
+        'grep -q "Code the observable" || exit 2\necho \'' +
+        output.replaceAll('\\', '\\\\') +
+        "'\n",
+    )
+    set('rateUntil', Date.now() + 500)
+    child = start()
+    await until(
+      () => one('select stage from jobs where id=?', id).stage === 'done',
+    )
+    assert.ok(one('select report from screens where id=3').report)
+    assert.equal(one('select count(*) n from ratings where screen=3').n, 3)
+  } finally {
+    await stop(child)
+    process.env.PATH = path
+  }
+})
+
+test('coverage counts screens once, honors latest review and ignores excluded repos', async () => {
+  const { coverage, plan } = await import('./discovery.mjs')
+  run("insert into repos values('sample',2,'form','MIT','sha','ready',1)")
+  run(
+    "insert into screens(id,repo,nodes,report) values(20,'sample','[]',?)",
+    json({ consensus: [square('form'), square('form')] }),
+  )
+  const initial = coverage().counts.get('form')
+  assert.deepEqual(
+    plan(2, ['form', 'inbox'], () => 0.5),
+    ['inbox', 'form'],
+  )
+  run('insert into edits(screen,labels) values(20,?)', json([square('inbox')]))
+  assert.equal(coverage().counts.get('form'), initial - 1)
+  assert.ok(coverage().observed.get('form').has('inbox'))
+  run("insert into excluded(repo) values('sample')")
+  assert.equal(coverage().observed.has('form'), false)
+})
+
+test('batch shuffles without replacement, alternates search modes, and falls back to keywords', async () => {
+  const { batch, discover, topics } = await import('./collect.mjs')
+  const { all } = await import('./db.mjs')
+  assert.equal(new Set(topics).size, 128)
+  const id = tx(() => batch(3, ['file-manager', 'map'], 2))
+  const jobs = all('select * from jobs where batch=? order by id', id)
+  assert.notEqual(jobs[0].target, jobs[1].target)
+  assert.notEqual(
+    JSON.parse(jobs[0].payload).keyword,
+    JSON.parse(jobs[1].payload).keyword,
+  )
+  const j = jobs.find((r) => r.target === 'file-manager')
+  const queries = []
+  const api = async (path) => {
+    if (path.startsWith('repos/')) return { sha: 'f'.repeat(40) }
+    queries.push(decodeURIComponent(path))
+    return {
+      items:
+        queries.length === 1
+          ? []
+          : [{ full_name: 'sample/files', license: { spdx_id: 'MIT' } }],
+    }
+  }
+  await discover(
+    j,
+    { limit: 2, keyword: false },
+    api,
+    async () => '<nav></nav>',
+  )
+  assert.match(queries[0], /topic:file-manager/)
+  assert.match(queries[1], /"file manager" in:name,description/)
+  assert.equal(
+    one("select limitN from repos where name='sample/files'").limitN,
+    2,
+  )
+  assert.equal(
+    one("select count(*) n from jobs where batch=? and kind='capture'", id).n,
+    1,
+  )
+})
+
+test('near duplicates require matching roles and are removed before rating', async () => {
+  const { saveScreens } = await import('./collect.mjs')
+  const { job } = await import('./db.mjs')
+  function shot(image, value, role = 'input') {
+    return {
+      s: { nodes: [[role]], route: '/', title: 'test' },
+      image,
+      bytes: Buffer.from(image),
+      pixels: Buffer.alloc(7680, value),
+    }
+  }
+  const save = (name, shots) => {
+    run("insert into repos values(?,88,'test','MIT','sha','queued',5)", name)
+    return saveScreens(
+      { batch: 88, id: job(88, 'capture', name), target: name },
+      { name },
+      shots,
+    )
+  }
+  assert.match(
+    save('a', [
+      shot('x', 1),
+      shot('y', 2),
+      shot('z', 2, 'canvas'),
+      shot('w', 200),
+    ]),
+    /Kept 3/,
+  )
+  assert.match(save('b', [shot('x', 1), shot('q', 2)]), /Kept 0/)
+  assert.equal(
+    one("select status from repos where name='b'").status,
+    'duplicate',
+  )
+  assert.equal(
+    one("select count(*) n from jobs where batch=88 and kind='rate'").n,
+    9,
+  )
+  run("insert into excluded(repo) values('a')")
+  assert.match(save('c', [shot('x', 1)]), /Kept 1/)
+})
+
+test('a nested Next project without root HTML goes straight to Opus setup', async () => {
+  const { batch, discover, recoverSetups } = await import('./collect.mjs')
+  const batchId = tx(() => batch(1, ['storefront'], 3))
+  const j = one('select * from jobs where batch=?', batchId)
+  const api = async (path) =>
+    path.startsWith('search/')
+      ? { items: [{ full_name: 'sample/next', license: { spdx_id: 'MIT' } }] }
+      : path.includes('/trees/')
+        ? { tree: [{ type: 'blob', path: 'web/app/page.tsx' }] }
+        : { sha: 'a'.repeat(40) }
+  await discover(j, JSON.parse(j.payload), api, async () => {
+    throw Error('404')
+  })
+  assert.equal(
+    one("select kind from jobs where target='sample/next'").kind,
+    'setup',
+  )
+  run("insert into repos values('old',1,'example','MIT','sha','failed',2)")
+  run(
+    "insert into jobs(batch,kind,target,stage,error) values(1,'capture','old','failed','No usable local interface')",
+  )
+  assert.equal(recoverSetups(), 1)
+  assert.equal(recoverSetups(), 0)
+  assert.equal(
+    one("select stage from jobs where target='old' and kind='setup'").stage,
+    'queued',
+  )
+})
+
+test('setup validation bounds plans and keeps application errors separate from provider quota', async () => {
+  const { validatePlan } = await import('./setup.mjs')
+  for (const plan of [
+    { root: '../host' },
+    { install: true, extra: { app: 'file:../app' } },
+    { command: ['/bin/sh'] },
+    { routes: ['//example.com'] },
+    { patches: [{ file: '../outside', find: '', text: '' }] },
+  ])
+    assert.throws(() => validatePlan(plan, {}))
+  assert.equal(validatePlan({ mocks: { '/api': [] } }, {}).plan.mocked, true)
+  assert.equal(policy('setup', 1, Error('429'), 0).retry, false)
+  assert.equal(
+    policy('setup', 1, Object.assign(Error('429'), { fromClaude: true }), 0)
+      .retry,
+    true,
+  )
+})

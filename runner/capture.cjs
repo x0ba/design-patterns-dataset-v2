@@ -1,0 +1,243 @@
+const { chromium } = require('playwright-core'),
+  fs = require('fs'),
+  http = require('http'),
+  path = require('path')
+let root = '/tmp/app'
+fs.mkdirSync(root)
+const input = fs.readFileSync(0),
+  split = input.indexOf(10),
+  assets = JSON.parse(input.subarray(0, split))
+require('child_process').execFileSync(
+  'tar',
+  ['xfz', '-', '--strip-components=1', '-C', root],
+  { input: input.subarray(split + 1) },
+)
+const plan = assets.setup
+async function main() {
+  const service = plan ? await require('./setup.cjs')(root, plan) : {}
+  if (service.root) root = service.root
+  const types = {
+    '.js': 'text/javascript',
+    '.mjs': 'text/javascript',
+    '.css': 'text/css',
+    '.html': 'text/html',
+    '.woff2': 'font/woff2',
+    '.json': 'application/json',
+    '.svg': 'image/svg+xml',
+    '.wasm': 'application/wasm',
+  }
+  const server = http.createServer((req, res) => {
+    try {
+      let file = fs.realpathSync(
+        root +
+          decodeURIComponent(new URL(req.url, 'http://localhost').pathname),
+      )
+      if (fs.statSync(file).isDirectory())
+        file = fs.realpathSync(file + '/index.html')
+      if (!file.startsWith(root + '/') || !fs.statSync(file).isFile())
+        throw Error()
+      res.setHeader(
+        'Content-Type',
+        types[path.extname(file)] || 'application/octet-stream',
+      )
+      fs.createReadStream(file)
+        .on('error', () => res.destroy())
+        .pipe(res)
+    } catch {
+      res.writeHead(404)
+      res.end()
+    }
+  })
+  if (!service.child)
+    await new Promise((resolve) => server.listen(8000, '127.0.0.1', resolve))
+  const base = 'http://127.0.0.1:' + (service.child ? plan.port : 8000)
+  const browser = await chromium.launch({ args: ['--disable-dev-shm-usage'] })
+  const page = await browser.newPage({
+    viewport: { width: 1280, height: 800 },
+    serviceWorkers: 'block',
+  })
+  if (plan)
+    await page.addInitScript((values) => {
+      for (const [key, v] of Object.entries(values))
+        localStorage.setItem(key, v)
+    }, plan.storage)
+  let missing = []
+  await page.route('**/*', (route) => {
+    const req = route.request(),
+      url = req.url()
+    if (plan && ['fetch', 'xhr'].includes(req.resourceType())) {
+      const key = new URL(url).pathname
+      if (Object.hasOwn(plan.mocks, key))
+        return route.fulfill({
+          json: plan.mocks[key],
+          headers: { 'access-control-allow-origin': '*' },
+        })
+    }
+    if (url.startsWith(base + '/')) {
+      const body = assets[url.split('?')[0]]
+      if (!body) return route.continue()
+      return route.fulfill({
+        body: Buffer.from(body, 'base64'),
+        contentType:
+          req.resourceType() === 'stylesheet'
+            ? 'text/css'
+            : req.resourceType() === 'font'
+              ? 'font/woff'
+              : 'text/javascript',
+      })
+    }
+    if (assets[url])
+      return route.fulfill({
+        body: Buffer.from(assets[url], 'base64'),
+        contentType:
+          req.resourceType() === 'stylesheet'
+            ? 'text/css'
+            : req.resourceType() === 'font'
+              ? 'font/woff2'
+              : 'text/javascript',
+        headers: { 'access-control-allow-origin': '*' },
+      })
+    return route.abort()
+  })
+  page.on('response', (r) => {
+    if (
+      r.status() >= 400 &&
+      ['script', 'stylesheet'].includes(r.request().resourceType())
+    )
+      missing.push(r.url())
+  })
+  page.on('dialog', (d) => d.dismiss())
+  const queue = plan ? [...plan.routes] : ['/'],
+    screens = [],
+    errors = []
+  page.on('pageerror', (e) => errors.push(e.message.slice(0, 120)))
+  for (
+    let i = 0;
+    i < Math.min(queue.length, 6) &&
+    screens.length < Number(process.env.SCREENS || 1);
+    i++
+  ) {
+    try {
+      missing = []
+      const route = queue[i]
+      const response = await page.goto(base + route, {
+        waitUntil: 'domcontentloaded',
+        timeout: plan ? 45000 : 9000,
+      })
+      if (plan && response?.status() >= 400)
+        throw Error('HTTP ' + response.status())
+      await page.waitForTimeout(plan ? 2500 : 1600)
+      if (
+        plan &&
+        (await page
+          .locator(
+            'vite-error-overlay, nextjs-portal [data-nextjs-dialog-overlay]',
+          )
+          .count())
+      )
+        throw Error('Framework error overlay')
+      if (missing.length >= 3)
+        throw Error('Missing ' + missing.length + ' scripts or stylesheets')
+      const info = await page.evaluate((dynamic) => {
+        const nodes = [],
+          links = []
+        for (const el of document.querySelectorAll(
+          'button,input,textarea,select,a,summary,[role],[tabindex],canvas,svg,img,video,nav,header,aside,main,form,h1,h2,label,[contenteditable], [onclick]',
+        )) {
+          const { x, y, right, bottom, width, height } =
+            el.getBoundingClientRect()
+          if (
+            width < 5 ||
+            height < 5 ||
+            x >= 1280 ||
+            y >= 800 ||
+            right <= 0 ||
+            bottom <= 0 ||
+            !el.checkVisibility({
+              checkOpacity: true,
+              checkVisibilityCSS: true,
+            })
+          )
+            continue
+          if (
+            el.tagName === 'A' &&
+            el.origin === location.origin &&
+            (dynamic || /\.html?$|\/$/.test(el.pathname)) &&
+            !el.download
+          )
+            links.push(el.pathname + el.hash)
+          nodes.push([
+            el.getAttribute('role') || el.localName,
+            (el.ariaLabel || el.placeholder || el.alt || el.innerText || '')
+              .trim()
+              .slice(0, 35),
+            ...[
+              Math.max(0, x),
+              Math.max(0, y),
+              Math.min(1280, right),
+              Math.min(800, bottom),
+            ].map(Math.round),
+          ])
+        }
+        return {
+          nodes: nodes.slice(0, 100),
+          links: links.slice(0, 20),
+          title: document.title.slice(0, 120),
+          text: document.body.innerText.trim().slice(0, 500),
+        }
+      }, !!service.child)
+      if (
+        !info.nodes.length ||
+        (!info.text &&
+          !info.nodes.some((n) =>
+            /canvas|svg|input|button|textarea|video/.test(n[0]),
+          )) ||
+        (/^(loading[. …]*|404|cannot get|application error|just a moment)/i.test(
+          info.text.slice(0, 40),
+        ) &&
+          info.text.length < 60)
+      )
+        continue
+      for (const link of info.links) if (!queue.includes(link)) queue.push(link)
+      if (
+        screens.some(
+          (s) =>
+            s.text === info.text &&
+            JSON.stringify(info.nodes) === JSON.stringify(s.nodes),
+        )
+      )
+        continue
+      const image = await page.screenshot({
+        type: 'jpeg',
+        quality: 91,
+        animations: 'disabled',
+        timeout: 5000,
+      })
+      screens.push({
+        route,
+        title: info.title,
+        nodes: info.nodes,
+        text: info.text,
+        image: image.toString('base64'),
+      })
+    } catch (e) {
+      errors.push(e.message.slice(0, 120))
+    }
+  }
+  await browser.close()
+  if (service.child) service.child.kill()
+  else server.close()
+  if (!screens.length)
+    throw Error(
+      'No usable local interface. ' +
+        errors.slice(0, 2).join(' ') +
+        (service.logs?.() || ''),
+    )
+  console.log(JSON.stringify(screens))
+}
+main()
+  .then(() => process.stdout.write('', () => process.exit(0)))
+  .catch((error) => {
+    console.error(error.message)
+    process.exit(1)
+  })

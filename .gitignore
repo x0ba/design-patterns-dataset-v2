@@ -1,0 +1,5 @@
+data/
+pilot/
+node_modules/
+.DS_Store
+out/layout-shift/

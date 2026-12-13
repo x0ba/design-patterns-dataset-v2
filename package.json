@@ -1,0 +1,10 @@
+{
+  "name": "atlas-lab",
+  "private": true,
+  "engines": {"node": ">=24"},
+  "scripts": {
+    "start": "node server.mjs",
+    "test": "node --test test.mjs",
+    "runner": "docker build -t atlas-capture runner"
+  }
+}
