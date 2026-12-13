@@ -581,3 +581,56 @@ test('server accepts forwarded loopback hosts and rejects non-loopback or mismat
     }
   }
 })
+
+test('both rating passes see the saved DOM and node references resolve to pixel polygons', async () => {
+  const { saveScreens } = await import('./collect.mjs')
+  const { rate } = await import('./rate.mjs')
+  const { job, dir } = await import('./db.mjs')
+  const { writeFileSync, mkdirSync } = await import('node:fs')
+  const dom = [['D0', null, 'form', [12, 20, 112, 90], 'UniqueFormText', {}]]
+  const name = 'dom-fixture'
+  run("insert into repos values(?,99,'test','MIT','sha','queued',1)", name)
+  saveScreens(
+    { batch: 99, id: job(99, 'capture', name), target: name },
+    { name },
+    [
+      {
+        s: { route: '/', title: 'fixture', nodes: [['form']], dom },
+        image: 'dom-fixture',
+        bytes: Buffer.from('stub'),
+        pixels: Buffer.alloc(7680, 75),
+      },
+    ],
+  )
+  const target = one('select id from screens where repo=?', name).id
+  const key = book().find((e) => e.id === 'form').dims[0].key
+  const bin = dir + '/dom-bin'
+  mkdirSync(bin)
+  writeFileSync(
+    bin + '/claude',
+    `#!/usr/bin/env node
+const prompt = JSON.parse(require('node:fs').readFileSync(0,'utf8')).message.content[0].text
+if (!prompt.includes('UniqueFormText')) process.exit(2)
+const result = prompt.includes('Code the observable')
+  ? ${json({ R0: { [key]: [0] } })}
+  : [{id:'form',p:'D0'}]
+console.log(JSON.stringify({type:'result',modelUsage:{'claude-opus-5-5':{}},result:JSON.stringify(result)}))
+`,
+    { mode: 0o755 },
+  )
+  const path = process.env.PATH
+  try {
+    process.env.PATH = bin + ':' + path
+    await rate({ target }, { rater: 1 })
+    const row = one('select raw,labels from ratings where screen=?', target)
+    for (const result of [row.raw, row.labels])
+      assert.deepEqual(JSON.parse(result)[0].p, [
+        [12, 20],
+        [112, 20],
+        [112, 90],
+        [12, 90],
+      ])
+  } finally {
+    process.env.PATH = path
+  }
+})

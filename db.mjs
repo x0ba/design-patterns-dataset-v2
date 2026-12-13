@@ -12,6 +12,7 @@ create table if not exists jobs(id integer primary key,batch int,kind text,targe
 create index if not exists queue on jobs(stage,kind,due);
 create table if not exists repos(name text primary key,batch int,topic text,license text,sha text,status text,limitN int);
 create table if not exists screens(id integer primary key,repo text,route text,title text,image text,nodes text,version text,examples text,report text);
+create table if not exists screen_dom(screen integer primary key, snapshot text not null);
 create table if not exists ratings(screen int,rater int,raw text,labels text,usage text,primary key(screen,rater));
 create table if not exists edits(id integer primary key,screen int,labels text,note text,created int,version text);
 create index if not exists byscreen on edits(screen,id);

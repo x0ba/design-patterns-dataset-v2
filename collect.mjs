@@ -221,6 +221,12 @@ export function saveScreens(j, repo, shots) {
           json(s.nodes),
         ).lastInsertRowid,
       )
+      if (s.dom?.length)
+        run(
+          'insert into screen_dom(screen,snapshot) values(?,?)',
+          id,
+          json(s.dom),
+        )
       for (let i = 1; i <= 3; i++) job(j.batch, 'rate', id, { rater: i })
     }
     const message =

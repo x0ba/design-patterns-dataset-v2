@@ -99,6 +99,11 @@ for (const [name, deps, files] of cases)
       },
     )
     assert.ok(result[0].text.includes('Atlas ' + name), result[0].text)
+    assert.ok(
+      result[0].dom.some(
+        ([, , tag, , text]) => tag === 'h1' && text === 'Atlas ' + name,
+      ),
+    )
     assert.equal(
       one('select mocked from setups where repo=?', name).mocked,
       Number(name === 'react'),

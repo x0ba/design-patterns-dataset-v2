@@ -207,6 +207,7 @@ async function main() {
         )
       )
         continue
+      const dom = await page.evaluate(require('./dom.cjs')).catch(() => null)
       const image = await page.screenshot({
         type: 'jpeg',
         quality: 91,
@@ -217,6 +218,7 @@ async function main() {
         route,
         title: info.title,
         nodes: info.nodes,
+        dom,
         text: info.text,
         image: image.toString('base64'),
       })
