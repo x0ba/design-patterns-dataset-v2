@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { agreement, validate, fleiss } from './agreement.mjs'
+import { agreement, validate, krippendorff, masi } from './agreement.mjs'
 import { policy, cliError } from './resilience.mjs'
 process.env.ATLAS_DATA = mkdtempSync(tmpdir() + '/atlas-lab-')
 const { db, tx, run, one, book, updateBook, json, get } =
@@ -92,24 +92,73 @@ test('polygon matching uses intersection rather than bounding boxes', () => {
   }
   assert.equal(agreement([[a], [b], [a]]).n, 2)
 })
-test('Fleiss is 1 for perfect multi-class agreement and undefined for a constant category', () => {
+test('Krippendorff’s α handles nominal data, missing values, MASI set distance, and 2-of-3 dimensions', () => {
   assert.equal(
-    fleiss([
+    krippendorff([
       ['a', 'a', 'a'],
       ['b', 'b', 'b'],
-    ]).k,
+    ]).alpha,
     1,
   )
-  assert.equal(fleiss([['a', 'a', 'a']]).k, null)
+  assert.equal(krippendorff([['a', 'a', 'a']]).alpha, null)
   assert.ok(
     Math.abs(
-      fleiss([
+      krippendorff([
         ['a', 'b', 'b'],
         ['b', 'a', 'a'],
-      ]).k +
-        1 / 3,
+      ]).alpha +
+        1 / 9,
     ) < 1e-9,
   )
+  // Krippendorff (2011) nominal benchmark with 4 observers, 12 units (1 singleton dropped)
+  const bench = krippendorff([
+    [1, 1, null, 1],
+    [2, 2, 3, 2],
+    [3, 3, 3, 3],
+    [3, 3, 3, 3],
+    [2, 2, 2, 2],
+    [1, 2, 3, 4],
+    [4, 4, 4, 4],
+    [1, 1, 2, 1],
+    [2, 2, 2, 2],
+    [null, 5, 5, 5],
+    [null, null, 1, 1],
+    [null, 3, null, null],
+  ])
+  assert.equal(bench.n, 11)
+  assert.ok(Math.abs(bench.alpha - 0.743421052631579) < 1e-9)
+
+  // MASI set distance properties
+  assert.equal(masi('["a","b"]', '["a","b"]'), 0)
+  assert.equal(masi('[]', '[]'), 0)
+  assert.equal(masi('["a"]', '["b"]'), 1)
+  assert.equal(masi('["a"]', '[]'), 1)
+  assert.ok(Math.abs(masi('["a","b"]', '["a","b","c"]') - 5 / 9) < 1e-9)
+  assert.ok(Math.abs(masi('["a","b"]', '["b","c"]') - 8 / 9) < 1e-9)
+
+  // Multi-select MASI partial credit vs exact nominal matching
+  const setRows = [
+    ['["a","b"]', '["a","b","c"]', '["a","b"]'],
+    ['["d"]', '["d"]', '["d"]'],
+  ]
+  const masiRes = krippendorff(setRows, masi)
+  const nomRes = krippendorff(setRows)
+  assert.ok(masiRes.observed > nomRes.observed)
+  assert.ok(masiRes.alpha > nomRes.alpha)
+
+  // 2-of-3 consensus regions are retained in sub-dimension α
+  const r1 = { ...square('form'), attrs: { multi: ['a', 'b'] } }
+  const r2 = { ...square('form', 5), attrs: { multi: ['a', 'b', 'c'] } }
+  const r3 = { ...square('form', 300), attrs: { multi: ['d'] } }
+  const r4 = { ...square('form', 305), attrs: { multi: ['d'] } }
+  const ag = agreement([[r1, r3], [r2, r4], []])
+  const dim = ag.dimensions['form/multi']
+  assert.equal(dim.n, 2)
+  assert.deepEqual(dim.rows, [
+    ['["a","b"]', '["a","b","c"]'],
+    ['["d"]', '["d"]'],
+  ])
+  assert.ok(dim.alpha > 0)
 })
 test('structured quota failure preserves retry budget and observes provider reset', () => {
   const out = Buffer.from(

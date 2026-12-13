@@ -68,21 +68,67 @@ function overlap(a, b) {
   })
   return hit / (a.area + b.area - hit)
 }
-export function fleiss(rows) {
-  if (!rows.length) return { n: 0, k: null, observed: null }
+export function masi(a, b) {
+  if (a === b) return 0
+  const sa = new Set(typeof a === 'string' ? JSON.parse(a) : a)
+  const sb = new Set(typeof b === 'string' ? JSON.parse(b) : b)
+  if (!sa.size && !sb.size) return 0
+  let inter = 0
+  for (const x of sa) if (sb.has(x)) inter++
+  if (!inter) return 1
+  const union = sa.size + sb.size - inter
+  const m =
+    inter === sa.size && inter === sb.size
+      ? 1
+      : inter === sa.size || inter === sb.size
+        ? 2 / 3
+        : 1 / 3
+  return 1 - (m * inter) / union
+}
+export function krippendorff(rows, distance) {
   const tally = new Map()
-  let equal = 0
-  for (const [a, b, c] of rows) {
-    equal += (a === b) + (a === c) + (b === c)
-    for (const v of [a, b, c]) tally.set(v, (tally.get(v) || 0) + 1)
+  let n = 0,
+    total = 0,
+    disagreement = 0
+  for (const row of rows) {
+    const vals = row.filter((v) => v != null)
+    const m = vals.length
+    if (m < 2) continue
+    n++
+    total += m
+    let unitDis = 0
+    for (let i = 0; i < m; i++) {
+      const a = vals[i]
+      tally.set(a, (tally.get(a) || 0) + 1)
+      for (let j = i + 1; j < m; j++)
+        unitDis += distance ? distance(a, vals[j]) : a === vals[j] ? 0 : 1
+    }
+    disagreement += (2 * unitDis) / (m - 1)
   }
-  const n = rows.length,
-    observed = equal / (3 * n),
-    chance = [...tally.values()].reduce((s, c) => s + (c / (3 * n)) ** 2, 0)
+  if (!n) return { n: 0, alpha: null, observed: null }
+  const doVal = disagreement / total
+  let deVal = 0
+  if (tally.size >= 2) {
+    if (!distance) {
+      let same = 0
+      for (const c of tally.values()) same += c * (c - 1)
+      deVal = (total * (total - 1) - same) / (total * (total - 1))
+    } else {
+      const entries = [...tally.entries()]
+      let exp = 0
+      for (let i = 0; i < entries.length; i++)
+        for (let j = i + 1; j < entries.length; j++)
+          exp +=
+            entries[i][1] *
+            entries[j][1] *
+            distance(entries[i][0], entries[j][0])
+      deVal = (2 * exp) / (total * (total - 1))
+    }
+  }
   return {
     n,
-    observed,
-    k: chance >= 1 ? null : (observed - chance) / (1 - chance),
+    observed: (total - disagreement) / total,
+    alpha: deVal <= 0 ? null : 1 - doVal / deVal,
   }
 }
 export function agreement(sets) {
@@ -135,15 +181,18 @@ export function agreement(sets) {
         (v) => v !== '[]' && vals.filter((w) => w === v).length >= 2,
       )
       if (majority) label.attrs[key] = JSON.parse(majority)
-      if (region.length === 3) (dims[winner + '/' + key] ??= []).push(vals)
+      ;(dims[winner + '/' + key] ??= []).push(vals)
     }
   }
   return {
     units,
     consensus,
-    ...fleiss(units.map((u) => u.votes)),
+    ...krippendorff(units.map((u) => u.votes)),
     dimensions: Object.fromEntries(
-      Object.entries(dims).map(([k, v]) => [k, { ...fleiss(v), rows: v }]),
+      Object.entries(dims).map(([k, v]) => [
+        k,
+        { ...krippendorff(v, masi), rows: v },
+      ]),
     ),
   }
 }

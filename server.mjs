@@ -18,7 +18,7 @@ import {
 import { topics, batch } from './collect.mjs'
 import { start, loop } from './worker.mjs'
 import { rate } from './rate.mjs'
-import { validate, fleiss } from './agreement.mjs'
+import { validate, krippendorff, masi } from './agreement.mjs'
 const port = Number(process.env.PORT || 4317),
   host = '127.0.0.1:' + port,
   loopback = /^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/i
@@ -65,7 +65,7 @@ function state() {
     one('pragma data_version').data_version
   if (cached.key === changes) return cached.value
   const screens =
-    all(`select s.id,repo,route,title,image,topic,batch,(select mocked from setups where repo=s.repo order by id desc limit 1) mocked,(select reason from excluded where repo=s.repo) excluded,report is not null done,json_extract(report,'$.k') k,
+    all(`select s.id,repo,route,title,image,topic,batch,(select mocked from setups where repo=s.repo order by id desc limit 1) mocked,(select reason from excluded where repo=s.repo) excluded,report is not null done,json_extract(report,'$.alpha') alpha,
  (select count(*) from ratings where screen=s.id and labels is not null) raters,
  (select count(*) from proposals where screen=s.id and state='open') gaps,
  (select count(*) from edits where screen=s.id) edits,
@@ -118,13 +118,16 @@ function stats() {
     for (const [k, v] of Object.entries(r.dimensions))
       (dims[k] ??= []).push(...v.rows)
   }
-  const aggregate = (o) =>
-    Object.entries(o).map(([name, v]) => ({ name, ...fleiss(v) }))
+  const aggregate = (o, distance) =>
+    Object.entries(o).map(([name, v]) => ({
+      name,
+      ...krippendorff(v, distance),
+    }))
   return {
-    ...fleiss(rows),
+    ...krippendorff(rows),
     classified,
     unclassified,
-    dimensions: aggregate(dims),
+    dimensions: aggregate(dims, masi),
     versions: aggregate(byVersion),
   }
 }

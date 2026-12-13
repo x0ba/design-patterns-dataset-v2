@@ -190,7 +190,8 @@ function gallery() {
   )
   $('h1 .count').textContent = count(rows.length, 'screen')
   if (order === 'Oldest first') rows.reverse()
-  if (order === 'Lowest agreement') rows.sort((a, b) => (a.k ?? 2) - (b.k ?? 2))
+  if (order === 'Lowest agreement')
+    rows.sort((a, b) => (a.alpha ?? 2) - (b.alpha ?? 2))
   if (order === 'Most proposals') rows.sort((a, b) => b.gaps - a.gaps)
   page = Math.min(
     page,
@@ -214,7 +215,7 @@ function gallery() {
               'Screen and repository',
               'Topic',
               'Labels',
-              'Fleiss’ κ',
+              'Krippendorff’s α',
               'Proposals',
               'Status',
             ],
@@ -222,7 +223,7 @@ function gallery() {
               `<a class="row screen-link" href="#screen/${s.id}">${thumb(s)}<span><strong>${esc(nameOf(s))}</strong><small>${esc(s.repo)}</small></span></a>`,
               esc(s.topic),
               s.labels ?? '—',
-              num(s.k),
+              num(s.alpha),
               s.gaps,
               status(s),
             ]),
@@ -327,14 +328,14 @@ let comparison = 0,
   report
 function comparisonTable() {
   const a = report
-  const score = (k) =>
-    k == null
+  const score = (alpha) =>
+    alpha == null
       ? '—'
-      : `<span class="score ${k < 0 ? 'negative' : ''}">${meter(Math.abs(k), 1)}${num(k)}</span>`
+      : `<span class="score ${alpha < 0 ? 'negative' : ''}">${meter(Math.abs(alpha), 1)}${num(alpha)}</span>`
   const byDimension = comparison === 1
   const rows = state.screens
     .filter((s) => s.done && !s.excluded)
-    .sort((a, b) => (a.k ?? 2) - (b.k ?? 2))
+    .sort((a, b) => (a.alpha ?? 2) - (b.alpha ?? 2))
   $('#comparison').innerHTML =
     switcher(
       ['By screen', 'By sub-dimension', 'By codebook version'],
@@ -343,23 +344,23 @@ function comparisonTable() {
     ) +
     (comparison === 0
       ? table(
-          ['Repository', 'Labels', 'Open proposals', 'Fleiss’ κ ↑'],
+          ['Repository', 'Labels', 'Open proposals', 'Krippendorff’s α ↑'],
           rows.map((s) => [
             `<a class="row" href="#screen/${s.id}">${thumb(s)}${esc(s.repo)} <small>#${s.id}</small></a>`,
             s.labels,
             s.gaps,
-            score(s.k),
+            score(s.alpha),
           ]),
         )
       : (byDimension
-          ? '<p>Only regions with three matching entry IDs and at least one coded value are included. Multiple selections count as a set.</p>'
+          ? '<p>Includes consensus regions (two or three matching entry IDs) where at least one rater coded the dimension. Multi-select values use MASI set distance for partial overlap.</p>'
           : '') +
         table(
           [
             byDimension ? 'Entry and dimension' : 'Codebook version',
             'Regions',
             'Observed agreement',
-            'Fleiss’ κ',
+            'Krippendorff’s α',
           ],
           [...(byDimension ? a.dimensions : a.versions)]
             .sort((x, y) => y.n - x.n)
@@ -376,7 +377,7 @@ function comparisonTable() {
                   : esc(id.slice(0, 10)),
                 d.n,
                 percent(d.observed),
-                score(d.k),
+                score(d.alpha),
               ]
             }),
         ))
@@ -400,8 +401,8 @@ async function agreement() {
     `<details id="method"><summary>How agreement works</summary>
  <p>Regions are matched by strongest overlap first. Each pair must have at least 50% intersection over union, with at most one region per rater. Regions everyone missed are invisible here.</p>
  <p>Misses count as absences. All unclassified votes share a category, regardless of wording. Two matching votes establish consensus.</p>
- <p>Fleiss’ κ adjusts for chance. A dash indicates insufficient data or a constant category. Small samples can be unstable, and raters using the same model can share blind spots.</p></details>
- <div class="blocks">${metric('Fleiss’ κ', num(a.k), 'pooled across regions')}${metric('Observed agreement', percent(a.observed), 'of rating pairs match')}${metric('Regions', a.n.toLocaleString(), 'across ' + count(screens, 'screen'))}</div>
+ <p>Krippendorff’s α adjusts for chance and supports variable raters and partial set overlap (MASI distance) on multi-select dimensions. A dash indicates insufficient data or a constant category. Small samples can be unstable, and raters using the same model can share blind spots.</p></details>
+ <div class="blocks">${metric('Krippendorff’s α', num(a.alpha), 'pooled across regions')}${metric('Observed agreement', percent(a.observed), 'of rating pairs match')}${metric('Regions', a.n.toLocaleString(), 'across ' + count(screens, 'screen'))}</div>
  <div class="row between wrap"><h3>Machine consensus</h3><div class="legend row wrap">${groups.map(([n, x]) => `<span>${n.toLocaleString()} ${x}</span>`).join('')}</div></div>
  <div class="distribution">${groups.map(([n]) => (n ? `<i style="flex:${n}"></i>` : '<i hidden></i>')).join('')}</div><div id="comparison"></div>`
   comparisonTable()
@@ -801,7 +802,7 @@ async function openEditor(id) {
   main.className = 'compact'
   main.innerHTML = `<div class="row between review-head"><div class="row grow">${button('back', 'ArrowLeft', '', '', fromBook ? 'Back to codebook' : 'Back to screens')}<div class="grow"><h2 class="ellipsis" title="${esc(nameOf(s))}">${esc(nameOf(s))} <small>Screen #${s.id}</small></h2><a class="muted row ellipsis" title="${esc(s.repo)} · ${esc(s.route)}" target="_blank" rel="noopener" href="https://github.com/${esc(s.repo)}/tree/${s.sha}">${esc(s.repo)} · ${esc(s.route)} · ${esc(s.license)} ↗</a></div></div>${button('exclude', '', s.excluded ? 'Restore repository' : 'Exclude repository', 'plain')}${button('save', 'Check', 'Save review', 'primary')}</div>
  ${s.excluded ? '<p class="amber">Excluded · ' + esc(s.excluded) + '</p>' : ''}<div class="editor"><section class="workspace"><div class="row bar"><div class="segments" id="modes"></div>${button('undo', 'Undo2', '', 'plain', 'Undo')}${button('visible', 'Eye', '', 'plain', 'Toggle regions')}<div class="row push">${button('out', 'Minus', '', 'plain', 'Zoom out')}<span id="zoom">Fit</span>${button('in', 'Plus', '', 'plain', 'Zoom in')}</div></div><div class="mat"><svg id="canvas" viewBox="0 0 1280 800" width="100%"><image href="/screens/${s.image}.jpg" width="1280" height="800"/><g id="shapes"></g><polyline id="draft" stroke="#2454d8" stroke-width="3" fill="#2454d833"/></svg></div><div class="hint row between"><span id="hint"></span><span>1280 × 800</span></div></section>
- <section class="inspector"><div class="row between"><h3>Annotations</h3>${pill('κ ' + num(s.report?.k))}</div><div class="stack spaced"><select id="source" aria-label="Annotation source"><option value="current">Current labels</option><option value="consensus">Machine consensus</option>${s.ratings
+ <section class="inspector"><div class="row between"><h3>Annotations</h3>${pill('α ' + num(s.report?.alpha))}</div><div class="stack spaced"><select id="source" aria-label="Annotation source"><option value="current">Current labels</option><option value="consensus">Machine consensus</option>${s.ratings
    .filter((r) => r.labels)
    .map(
      (r) => '<option value="r' + r.rater + '">Rater ' + r.rater + '</option>',

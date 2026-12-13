@@ -873,13 +873,20 @@ hr {
 #breakdown {
   height: 145px;
   overflow: auto;
-  display: grid;
-  grid-auto-rows: minmax(30px, auto);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
 }
 #breakdown > div {
+  flex: none;
   font-size: 14px;
+  line-height: 1.3;
+  min-height: 28px;
   grid-template-columns: minmax(0, 1fr) 34% minmax(20px, auto);
-  padding: 2px 0;
+  padding: 4px 4px 4px 0;
+}
+#breakdown > div > :first-child {
+  overflow-wrap: break-word;
 }
 #breakdown .book-meter {
   height: 8px;
@@ -940,7 +947,7 @@ hr {
     gap: 5px;
   }
   #breakdown > div {
-    grid-template-columns: 1fr 22% auto;
+    grid-template-columns: minmax(0, 1fr) 22% auto;
     gap: 5px;
   }
   .label-cards {
