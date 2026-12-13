@@ -4,7 +4,32 @@ import fs from 'node:fs'
 const { chromium } = createRequire(import.meta.url)('playwright-core')
 const dir = 'out/layout-shift/' + process.argv[2]
 fs.mkdirSync(dir, { recursive: true })
-const browser = await chromium.launch({ channel: 'chrome' })
+async function launchBrowser() {
+  if (process.env.CHROME_PATH)
+    return chromium.launch({ executablePath: process.env.CHROME_PATH })
+  const candidates = [
+    { channel: 'chrome' },
+    { channel: 'chromium' },
+    {},
+    ...[
+      '/usr/bin/chromium',
+      '/usr/bin/chromium-browser',
+      '/usr/bin/google-chrome',
+    ]
+      .filter((p) => fs.existsSync(p))
+      .map((executablePath) => ({ executablePath })),
+  ]
+  let lastError
+  for (const opts of candidates) {
+    try {
+      return await chromium.launch(opts)
+    } catch (e) {
+      lastError = e
+    }
+  }
+  throw lastError
+}
+const browser = await launchBrowser()
 const rows = [],
   details = []
 const { screens } = await (await fetch('http://127.0.0.1:4318/state')).json()

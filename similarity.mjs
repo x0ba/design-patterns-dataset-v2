@@ -1,7 +1,6 @@
 import fs from 'node:fs/promises'
-import os from 'node:os'
-import path from 'node:path'
-import { cmd, dir, all } from './db.mjs'
+import { dir, all } from './db.mjs'
+import { thumbnailJpeg } from './jpeg.mjs'
 
 // Compare downsampled color and layout. High local differences matter even
 // when most of both pages is empty background.
@@ -18,30 +17,10 @@ export function similar(a, b) {
 }
 
 export async function fingerprint(bytes) {
-  const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'atlas-thumb-'))
-  try {
-    const input = path.join(tmp, 'screen.jpg'),
-      output = path.join(tmp, 'thumb.bmp')
-    await fs.writeFile(input, bytes)
-    await cmd('/usr/bin/sips', [
-      '-z',
-      '40',
-      '64',
-      '-s',
-      'format',
-      'bmp',
-      input,
-      '--out',
-      output,
-    ])
-    const bmp = await fs.readFile(output)
-    const pixels = bmp.subarray(bmp.readUInt32LE(10))
-    if (bmp.readUInt16LE(28) !== 24 || pixels.length !== 64 * 40 * 3)
-      throw Error('Unexpected screenshot thumbnail format')
-    return pixels
-  } finally {
-    await fs.rm(tmp, { recursive: true, force: true })
-  }
+  const pixels = thumbnailJpeg(bytes, 64, 40)
+  if (pixels.length !== 64 * 40 * 3)
+    throw Error('Unexpected screenshot thumbnail format')
+  return pixels
 }
 
 const cache = new Map()
