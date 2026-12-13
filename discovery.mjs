@@ -59,7 +59,23 @@ const groups = [
   ],
   ['pricing-table', 'plan-picker comparison-table'],
   ['mind-map graph-visualization', 'node-editor zoomable-canvas'],
-  ['video-chat', 'video-call'],
+  ['video-chat', 'communicate video-call'],
+  ['jupyter-notebook', 'analyze notebook'],
+  ['collaborative-editor', 'collaborate co-editing-presence document-editor'],
+  ['realtime-chat', 'communicate chat-thread reactions'],
+  ['instagram-stories', 'consume-media stories'],
+  ['code-completion', 'inline-suggestion autocomplete'],
+  ['bottom-sheet', 'bottom-sheet'],
+  ['ticket-booking', 'transact seat-map booking-flow'],
+  ['pivot-table', 'analyze pivot-table'],
+  ['product-configurator', 'configure product-configurator'],
+  ['video-editor', 'create timeline-editor'],
+  ['ai-agent', 'delegate-ai agent-run suggestion-chips'],
+  ['image-generator', 'delegate-ai generative-variations prompt-input'],
+  ['gantt', 'schedule gantt-timeline'],
+  ['3d-viewer', 'explore-space object-viewer-3d'],
+  ['onboarding', 'guide onboarding-tour'],
+  ['notification-center', 'monitor notification-center'],
   ['email-client', 'inbox'],
   [
     'quiz-app flashcards language-learning',
@@ -76,41 +92,46 @@ const hints = new Map(
 export function coverage() {
   const counts = new Map(book().map((e) => [e.id, 0]))
   const observed = new Map()
+  const samples = new Map()
   for (const { topic, labels } of retainedLabels()) {
-    if (!observed.has(topic)) observed.set(topic, new Set())
-    for (const id of new Set(JSON.parse(labels).map((l) => l.id))) {
+    const ids = new Set(JSON.parse(labels).map((l) => l.id))
+    if (!ids.size) continue
+    samples.set(topic, (samples.get(topic) || 0) + 1)
+    if (!observed.has(topic)) observed.set(topic, new Map())
+    const hits = observed.get(topic)
+    for (const id of ids) {
       if (!counts.has(id)) continue
       counts.set(id, counts.get(id) + 1)
-      observed.get(topic).add(id)
+      hits.set(id, (hits.get(id) || 0) + 1)
     }
   }
-  return { counts, observed }
+  return { counts, observed, samples }
 }
 
 export function plan(n, terms, random = Math.random) {
   if (!terms.length) throw Error('At least one search term is required')
-  const { counts, observed } = coverage()
+  const { counts, observed, samples } = coverage()
   const attempts = new Map(
     all(`select target,count(*) n from jobs
     where kind='discover' group by target`).map((r) => [r.target, r.n]),
   )
   const unique = [...new Set(terms)]
   const weights = unique.map((term) => {
-    const ids = new Set([
-      term,
-      ...(hints.get(term) || []),
-      ...(observed.get(term) || []),
-    ])
-    const scores = [...ids]
-      .filter((id) => counts.has(id))
-      .map((id) => 1 / Math.sqrt(1 + counts.get(id)))
-    // Keep exploration possible even when there is no prior for this term.
-    const rarity = scores.length
-      ? scores.reduce((a, b) => a + b) / scores.length
-      : 0.5
+    const prior = new Set([term, ...(hints.get(term) || [])])
+    const hits = observed.get(term) || new Map()
+    const total = samples.get(term) || 0
+    // Start hinted entries at two hits in four screens. As data accumulates,
+    // rely on the fraction of this topic's screens containing each entry.
+    let score = 0
+    for (const id of new Set([...prior, ...hits.keys()])) {
+      if (!counts.has(id)) continue
+      const rate = ((hits.get(id) || 0) + (prior.has(id) ? 2 : 0)) / (total + 4)
+      // Common controls on the same screens shouldn't dilute a rare match.
+      score = Math.max(score, rate / Math.sqrt(1 + counts.get(id)))
+    }
     return {
       term,
-      weight: (1 + 4 * rarity) / Math.sqrt(1 + (attempts.get(term) || 0)),
+      weight: (1 + 12 * score) / Math.sqrt(1 + (attempts.get(term) || 0)),
     }
   })
   const order = []
@@ -121,7 +142,9 @@ export function plan(n, terms, random = Math.random) {
       key: -Math.log(1 - random()) / weight,
     }))
     cycle.sort((a, b) => a.key - b.key)
-    for (const { term } of cycle) {
+    // Redraw before exhausting the list so weighting also affects large batches.
+    const size = Math.max(order.length ? 1 : 2, Math.ceil(unique.length / 2))
+    for (const { term } of cycle.slice(0, size)) {
       order.push(term)
       if (order.length === n) break
     }

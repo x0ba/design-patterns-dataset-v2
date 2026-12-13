@@ -1085,7 +1085,7 @@ async function action(a, arg) {
  <label>Max screens per repository<select id="limit">${options([1, 2, 3, 4, 5], 1)}</select></label></div>
  <div><div class="row between"><label for="topics">GitHub topics</label>${button('topics', '', 'Reset to ' + state.topics.length + ' defaults', 'plain link')}</div>
  <textarea id="topics" autocapitalize="none" autocorrect="off" rows="5">${esc(state.topics.join(', '))}</textarea>
- <p>Separate topics with commas or spaces. ${state.coverageAware ? 'Rare patterns get priority.' : 'Topics rotate in order.'}</p></div>
+ <p>Separate topics with commas or spaces. ${state.coverageAware ? 'Topics likely to yield rare patterns get priority and may repeat.' : 'Topics rotate in order.'}</p></div>
  <p class="note">Opus may use public source excerpts and mock data for setup. Claude Code receives screenshots and DOM hints for labeling. Visual duplicates are skipped.</p>`,
         'Queue batch',
         async () => {

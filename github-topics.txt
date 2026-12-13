@@ -6,3 +6,4 @@ food-delivery, point-of-sale, geolocation, qr-code-generator, whiteboard, chatbo
 real-estate, project-management, openstreetmap, password-generator, color-picker, video-chat, habit-tracker, dictionary, icon-pack, chartjs, diff-viewer, periodic-table, travel-website, video-player, physics-simulation, card-game
 storefront, dashboard, route-planner, meme-generator, css-gradient, comments, pomodoro, knowledge-base, pokedex, cryptocurrency, unit-converter, calculator, news-website, metronome, mind-map, memory-game
 wishlist, task-manager, world-clock, login-form, svg-editor, online-chat, countdown-timer, notes-app, bookmark-manager, data-table, base64, math-game, wedding-website, podcast-player, maze-generator, platformer
+jupyter-notebook, collaborative-editor, realtime-chat, instagram-stories, code-completion, bottom-sheet, ticket-booking, pivot-table, product-configurator, video-editor, ai-agent, image-generator, gantt, 3d-viewer, onboarding, notification-center

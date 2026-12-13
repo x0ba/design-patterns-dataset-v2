@@ -348,10 +348,37 @@ test('coverage counts screens once, honors latest review and ignores excluded re
   assert.equal(coverage().observed.has('form'), false)
 })
 
+test('large batches favor unseen entries while staying within custom topics', async () => {
+  const { plan } = await import('./discovery.mjs')
+  const terms = ['unmapped', 'jupyter-notebook', 'ticket-booking', 'other']
+  assert.deepEqual(plan(4, terms, () => 0.5), [
+    'jupyter-notebook', 'ticket-booking', 'jupyter-notebook', 'ticket-booking',
+  ])
+  assert.deepEqual(plan(3, ['only', 'only']), ['only', 'only', 'only'])
+})
+
+test('repeated evidence beats an isolated match for the same rare entry', async () => {
+  const { plan, coverage } = await import('./discovery.mjs')
+  for (const topic of ['occasional', 'reliable']) {
+    run("insert into repos values(?,2,?,'MIT','sha','ready',1)", topic, topic)
+    for (let i = 0; i < 4; i++) {
+      const consensus = [square('card')]
+      if (!i || topic === 'reliable') consensus.push(square('stories'))
+      run("insert into screens(repo,nodes,report) values(?,'[]',?)", topic, json({ consensus }))
+    }
+  }
+  assert.equal(coverage().observed.get('reliable').get('stories'), 4)
+  assert.deepEqual(plan(1, ['occasional', 'reliable'], () => 0.5), ['reliable'])
+  for (const topic of ['occasional', 'reliable']) {
+    run('delete from screens where repo=?', topic)
+    run('delete from repos where name=?', topic)
+  }
+})
+
 test('batch shuffles without replacement, alternates search modes, and falls back to keywords', async () => {
   const { batch, discover, topics } = await import('./collect.mjs')
   const { all } = await import('./db.mjs')
-  assert.equal(new Set(topics).size, 128)
+  assert.equal(new Set(topics).size, 144)
   const id = tx(() => batch(3, ['file-manager', 'map'], 2))
   const jobs = all('select * from jobs where batch=? order by id', id)
   assert.notEqual(jobs[0].target, jobs[1].target)
