@@ -456,3 +456,79 @@ test('cross-platform JPEG fingerprinting works without OS image tools', async ()
   assert.equal(similar(fc, fcProg), true)
   await assert.rejects(() => fingerprint(Buffer.from('not a jpeg')))
 })
+
+test('server accepts forwarded loopback hosts and rejects non-loopback or mismatched origins', async () => {
+  const { spawn } = await import('node:child_process')
+  const { once } = await import('node:events')
+  const { createServer } = await import('node:net')
+  const http = await import('node:http')
+  const listener = createServer()
+  listener.listen(0, '127.0.0.1')
+  await once(listener, 'listening')
+  const port = listener.address().port
+  listener.close()
+  const child = spawn(process.execPath, ['server.mjs'], {
+    env: { ...process.env, UI_ONLY: '1', PORT: port },
+    stdio: ['ignore', 'pipe', 'inherit'],
+  })
+  const request = (method, path, headers, body = '') =>
+    new Promise((resolve, reject) => {
+      const req = http.request(
+        { hostname: '127.0.0.1', port, method, path, headers },
+        (res) => {
+          let data = ''
+          res.setEncoding('utf8')
+          res.on('data', (c) => (data += c))
+          res.on('end', () => resolve({ status: res.statusCode, data }))
+        },
+      )
+      req.on('error', reject)
+      req.end(body)
+    })
+  try {
+    await once(child.stdout, 'data')
+    for (const h of ['localhost:54321', '127.0.0.1:54321', '[::1]:54321']) {
+      assert.equal((await request('GET', '/state', { Host: h })).status, 200)
+      assert.equal(
+        (
+          await request(
+            'POST',
+            '/pause',
+            {
+              Host: h,
+              Origin: 'http://' + h,
+              'Content-Type': 'application/json',
+            },
+            '{"pause":false}',
+          )
+        ).status,
+        200,
+      )
+    }
+    assert.equal(
+      (await request('GET', '/state', { Host: 'evil.example:4317' })).status,
+      400,
+    )
+    assert.equal(
+      (
+        await request(
+          'POST',
+          '/pause',
+          {
+            Host: 'localhost:54321',
+            Origin: 'http://localhost:9999',
+            'Content-Type': 'application/json',
+          },
+          '{"pause":false}',
+        )
+      ).status,
+      400,
+    )
+  } finally {
+    if (child.exitCode === null && child.signalCode === null) {
+      const ended = once(child, 'exit')
+      child.kill()
+      await ended
+    }
+  }
+})

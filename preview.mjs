@@ -73,12 +73,15 @@ function fixtures(path, data, mode) {
   return data
 }
 
+const loopback = /^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/i
+
 http
   .createServer(async (req, res) => {
     try {
-      const origin = 'http://127.0.0.1:4318'
-      if (req.method !== 'GET' || req.headers.host !== '127.0.0.1:4318')
+      const reqHost = req.headers.host?.toLowerCase()
+      if (req.method !== 'GET' || !loopback.test(reqHost || ''))
         throw Error('Read-only preview')
+      const origin = 'http://' + reqHost
       const url = new URL(req.url, origin)
       const path = url.pathname
       if (path === '/') {

@@ -20,7 +20,8 @@ import { start, loop } from './worker.mjs'
 import { rate } from './rate.mjs'
 import { validate, fleiss } from './agreement.mjs'
 const port = Number(process.env.PORT || 4317),
-  host = '127.0.0.1:' + port
+  host = '127.0.0.1:' + port,
+  loopback = /^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/i
 const parse = (s) => (s ? JSON.parse(s) : null)
 function check(test, msg = 'Invalid request') {
   if (!test) throw Error(msg)
@@ -257,8 +258,9 @@ const staticFiles = new Map([
 ])
 const server = http.createServer(async (req, res) => {
   try {
-    check(req.headers.host === host)
-    const u = new URL(req.url, 'http://' + host),
+    const reqHost = req.headers.host?.toLowerCase()
+    check(loopback.test(reqHost || ''))
+    const u = new URL(req.url, 'http://' + reqHost),
       path = u.pathname
     res.setHeader('X-Content-Type-Options', 'nosniff')
     res.setHeader(
@@ -271,7 +273,7 @@ const server = http.createServer(async (req, res) => {
     }
     if (req.method === 'POST') {
       check(
-        req.headers.origin === 'http://' + host &&
+        req.headers.origin?.toLowerCase() === 'http://' + reqHost &&
           req.headers['content-type'] === 'application/json',
       )
       let raw = ''
