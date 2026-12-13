@@ -131,6 +131,9 @@ function heading(name, desc = '', actions = '') {
 }
 function status(s) {
   if (s.excluded) return pill('Excluded', 'amber', 'TriangleAlert')
+  if (s.quality === 'held') return pill('Held · ' + s.score + '/6', 'amber')
+  if (s.quality === 'pending') return pill('Scoring', 'violet')
+  if (s.quality === 'failed') return pill('Scoring failed', 'amber')
   if (s.edits) return pill('Reviewed', 'violet', 'CheckCheck')
   if (s.done) return pill('Labeled', 'green', 'CircleCheck')
   return pill(
@@ -169,7 +172,7 @@ function library() {
       '',
       `<a class="btn" href="/export" download>${icon('Download')}Export</a>${batchButton}`,
     ) +
-    `<div class="tools">${search(query, 'Search screens or repositories…')}<select id="filter" aria-label="Status">${options(['All statuses', 'Labeled', 'Pending', 'Reviewed', 'With proposals', 'Excluded'], filter)}</select><select id="batchView" aria-label="Batch"><option value="">All batches</option>${state.batches.map((b) => '<option value="' + b.batch + '" ' + (batchView == b.batch ? 'selected' : '') + '>' + time(b.batch) + '</option>').join('')}</select><select class="push" id="order"  aria-label="Sort">${options(['Newest first', 'Oldest first', 'Lowest agreement', 'Most proposals'], order)}</select><div class="segments">${button('grid', 'LayoutGrid', '', layout === 'grid' ? 'on' : '', 'Grid view')}${button('list', 'List', '', layout === 'list' ? 'on' : '', 'List view')}</div></div><div id="results"></div>`
+    `<div class="tools">${search(query, 'Search screens or repositories…')}<select id="filter" aria-label="Status">${options(['All statuses', 'Labeled', 'Pending', 'Quality hold', 'Reviewed', 'With proposals', 'Excluded'], filter)}</select><select id="batchView" aria-label="Batch"><option value="">All batches</option>${state.batches.map((b) => '<option value="' + b.batch + '" ' + (batchView == b.batch ? 'selected' : '') + '>' + time(b.batch) + '</option>').join('')}</select><select class="push" id="order"  aria-label="Sort">${options(['Newest first', 'Oldest first', 'Lowest agreement', 'Most proposals'], order)}</select><div class="segments">${button('grid', 'LayoutGrid', '', layout === 'grid' ? 'on' : '', 'Grid view')}${button('list', 'List', '', layout === 'list' ? 'on' : '', 'List view')}</div></div><div id="results"></div>`
   gallery()
 }
 function gallery() {
@@ -182,7 +185,8 @@ function gallery() {
         .includes(query.toLowerCase()) &&
       ({
         Labeled: s.done,
-        Pending: !s.done,
+        Pending: !s.done && s.quality !== 'held',
+        'Quality hold': s.quality === 'held',
         Reviewed: s.edits,
         'With proposals': s.gaps,
       }[filter] ??
@@ -267,7 +271,7 @@ async function pipeline() {
     </div>
     <details class="usage"><summary>Claude usage ${icon('ChevronDown')}</summary>
     <div class="row wrap"><span>${(state.usage.total || 0).toLocaleString()} input tokens</span><span>${percent(state.usage.total ? state.usage.cached / state.usage.total : 0)} cached</span><span>${(state.usage.output || 0).toLocaleString()} output tokens</span></div>
-    <p>Saved responses only. Opus 5.5, medium effort, three independent runs per screen.</p> ${
+    <p>Saved responses only. Opus 5.5, medium effort, one quality check per new screen and three independent ratings per approved screen.</p> ${
       quota
         ? '<p class="spaced">Claude usage · ' +
           Object.entries(quota)
@@ -306,7 +310,9 @@ function jobs() {
           j.kind,
           j.kind === 'rate'
             ? `<a href="#screen/${j.target}">Screen ${j.target} · Rater ${JSON.parse(j.payload).rater}</a>`
-            : esc(j.target),
+            : j.kind === 'quality'
+              ? `<a href="#screen/${j.target}">Screen ${j.target}</a>`
+              : esc(j.target),
           pill(
             j.stage,
             { failed: 'amber', running: 'violet', done: 'green' }[j.stage],
@@ -781,6 +787,21 @@ function proposalList() {
 }
 const entryName = (id) =>
   entries.find((e) => e.id === id)?.name || 'Unclassified'
+function qualityPanel(s) {
+  const q = s.quality
+  if (!q) return ''
+  if (!q.details)
+    return q.stage === 'failed'
+      ? '<p>Quality scoring failed. Retry the job in <a href="#pipeline">Pipeline</a>.</p>'
+      : '<p>Waiting for visual quality scoring…</p>'
+  const { polish, completeness, content, reason } = q.details
+  return `<div class="stack spaced"><strong>Visual quality · ${q.score}/6 · ${esc(q.state)}</strong>
+    <small>Polish ${polish}/2 · Completeness ${completeness}/2 · Content ${content}/2</small>
+    <p>${esc(reason)}</p>
+    ${q.state === 'held' ? '<p>Approval requires at least 4/6 and no zeros. This screen is outside the export.</p>' +
+      (s.excluded ? '' : button('approve-quality', 'Check', 'Approve for rating', 'primary')) : ''}</div>`
+}
+
 async function openEditor(id) {
   const s = await api('screen?id=' + id)
   if (route !== 'screen' || id !== +location.hash.split('/')[1]) return
@@ -799,10 +820,11 @@ async function openEditor(id) {
     source: 'current',
     vote: -1,
   }
+  const blocked = ['pending', 'held'].includes(s.quality?.state)
   main.className = 'compact'
-  main.innerHTML = `<div class="row between review-head"><div class="row grow">${button('back', 'ArrowLeft', '', '', fromBook ? 'Back to codebook' : 'Back to screens')}<div class="grow"><h2 class="ellipsis" title="${esc(nameOf(s))}">${esc(nameOf(s))} <small>Screen #${s.id}</small></h2><a class="muted row ellipsis" title="${esc(s.repo)} · ${esc(s.route)}" target="_blank" rel="noopener" href="https://github.com/${esc(s.repo)}/tree/${s.sha}">${esc(s.repo)} · ${esc(s.route)} · ${esc(s.license)} ↗</a></div></div>${button('exclude', '', s.excluded ? 'Restore repository' : 'Exclude repository', 'plain')}${button('save', 'Check', 'Save review', 'primary')}</div>
+  main.innerHTML = `<div class="row between review-head"><div class="row grow">${button('back', 'ArrowLeft', '', '', fromBook ? 'Back to codebook' : 'Back to screens')}<div class="grow"><h2 class="ellipsis" title="${esc(nameOf(s))}">${esc(nameOf(s))} <small>Screen #${s.id}</small></h2><a class="muted row ellipsis" title="${esc(s.repo)} · ${esc(s.route)}" target="_blank" rel="noopener" href="https://github.com/${esc(s.repo)}/tree/${s.sha}">${esc(s.repo)} · ${esc(s.route)} · ${esc(s.license)} ↗</a></div></div>${button('exclude', '', s.excluded ? 'Restore repository' : 'Exclude repository', 'plain')}${blocked ? '' : button('save', 'Check', 'Save review', 'primary')}</div>
  ${s.excluded ? '<p class="amber">Excluded · ' + esc(s.excluded) + '</p>' : ''}<div class="editor"><section class="workspace"><div class="row bar"><div class="segments" id="modes"></div>${button('undo', 'Undo2', '', 'plain', 'Undo')}${button('visible', 'Eye', '', 'plain', 'Toggle regions')}<div class="row push">${button('out', 'Minus', '', 'plain', 'Zoom out')}<span id="zoom">Fit</span>${button('in', 'Plus', '', 'plain', 'Zoom in')}</div></div><div class="mat"><svg id="canvas" viewBox="0 0 1280 800" width="100%"><image href="/screens/${s.image}.jpg" width="1280" height="800"/><g id="shapes"></g><polyline id="draft" stroke="#2454d8" stroke-width="3" fill="#2454d833"/></svg></div><div class="hint row between"><span id="hint"></span><span>1280 × 800</span></div></section>
- <section class="inspector"><div class="row between"><h3>Annotations</h3>${pill('α ' + num(s.report?.alpha))}</div><div class="stack spaced"><select id="source" aria-label="Annotation source"><option value="current">Current labels</option><option value="consensus">Machine consensus</option>${s.ratings
+ <section class="inspector">${qualityPanel(s)}<div class="row between"><h3>Annotations</h3>${pill('α ' + num(s.report?.alpha))}</div><div class="stack spaced"><select id="source" aria-label="Annotation source"><option value="current">Current labels</option><option value="consensus">Machine consensus</option>${s.ratings
    .filter((r) => r.labels)
    .map(
      (r) => '<option value="r' + r.rater + '">Rater ' + r.rater + '</option>',
@@ -810,6 +832,11 @@ async function openEditor(id) {
    .join(
      '',
    )}${s.history.map((h) => '<option value="h' + h.id + '">Edit ' + h.id + ' · ' + time(h.created) + '</option>').join('')}</select></div><div id="inspector"></div></section></div>`
+  if (blocked) {
+    $('.workspace').innerHTML = `<div class="mat"><img style="margin:auto;max-width:100%;max-height:100%;object-fit:contain" src="/screens/${s.image}.jpg" alt="Captured screen"></div>`
+    $('.inspector').innerHTML = qualityPanel(s)
+    return
+  }
   bindCanvas()
   draw()
 }
@@ -1132,6 +1159,9 @@ async function action(a, arg) {
       if (e.fromBook && history.state?.fromBook) return history.back()
       location.hash = e.fromBook ? 'codebook' : 'screens'
       return
+    case 'approve-quality':
+      await api('approve-quality', { id: e.s.id })
+      return refresh(true)
     case 'exclude':
       if (editing) return toast('Save your edits before changing inclusion.')
       return modal(
@@ -1366,12 +1396,13 @@ async function refresh(force = false) {
   header()
   if (
     force ||
+    (screensChanged && route === 'screen' && editor?.s.quality?.state === 'pending') ||
     (changed &&
       route === 'pipeline' &&
       !document.activeElement.matches('select') &&
       !$('details[open]'))
   ) {
-    if (force || route === 'pipeline')
+    if (force || route === 'pipeline' || route === 'screen')
       await (
         {
           screens: library,

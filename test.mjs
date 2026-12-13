@@ -424,7 +424,11 @@ test('near duplicates require matching roles and are removed before rating', asy
   )
   assert.equal(
     one("select count(*) n from jobs where batch=88 and kind='rate'").n,
-    9,
+    0,
+  )
+  assert.equal(
+    one("select count(*) n from jobs where batch=88 and kind='quality'").n,
+    3,
   )
   run("insert into excluded(repo) values('a')")
   assert.match(save('c', [shot('x', 1)]), /Kept 1/)
@@ -506,6 +510,70 @@ test('cross-platform JPEG fingerprinting works without OS image tools', async ()
   await assert.rejects(() => fingerprint(Buffer.from('not a jpeg')))
 })
 
+test('quality checks gate ratings and handle mixed outcomes and retries', async () => {
+  const { scoreScreen, assess } = await import('./quality.mjs')
+  const { saveScreens } = await import('./collect.mjs')
+  const { job, all, retainedLabels } = await import('./db.mjs')
+  const pass = { polish: 1, completeness: 2, content: 1, reason: 'Clear form' }
+  assert.equal(assess({ ...pass, completeness: 1 }).state, 'held')
+  assert.throws(() => assess({ ...pass, polish: 1.5 }))
+  const name = 'mixed'
+  run("insert into repos values(?,91,'test','MIT','sha','queued',2)", name)
+  saveScreens(
+    { id: job(91, 'capture', name), target: name, batch: 91 },
+    { name },
+    ['first', 'second'].map((image, i) => ({
+      s: { nodes: [[image]], route: '/', title: image },
+      image,
+      bytes: Buffer.from(image),
+      pixels: Buffer.alloc(7680, 80 + i * 50),
+    })),
+  )
+  const [first, second] = all(
+    "select * from jobs where batch=91 and kind='quality' order by id",
+  )
+  const count = () =>
+    one("select count(*) n from jobs where batch=91 and kind='rate'").n
+  const eligible = () =>
+    retainedLabels().filter((s) =>
+      [first.target, second.target].includes(String(s.id)),
+    ).length
+  assert.equal(eligible(), 0)
+  await assert.rejects(
+    scoreScreen(first, async () => ({ answer: {} })),
+    /Invalid visual/,
+  )
+  assert.equal(count(), 0)
+  await scoreScreen(first, async () => ({
+    answer: pass,
+    usage: { inputTokens: 10 },
+  }))
+  await scoreScreen(first, async () => assert.fail('replayed score'))
+  assert.equal(count(), 3)
+  assert.equal(eligible(), 1)
+  run(
+    'update screens set report=? where id=?',
+    json({ consensus: [] }),
+    Number(first.target),
+  )
+  await scoreScreen(second, async () => ({
+    answer: {
+      ...pass,
+      polish: 2,
+      completeness: 0,
+      content: 2,
+      reason: 'Broken rendering',
+    },
+    usage: {},
+  }))
+  assert.equal(count(), 3)
+  assert.equal(eligible(), 1)
+  assert.equal(
+    one("select status from repos where name='mixed'").status,
+    'labeled',
+  )
+})
+
 test('server accepts forwarded loopback hosts and rejects non-loopback or mismatched origins', async () => {
   const { spawn } = await import('node:child_process')
   const { once } = await import('node:events')
@@ -536,6 +604,47 @@ test('server accepts forwarded loopback hosts and rejects non-loopback or mismat
     })
   try {
     await once(child.stdout, 'data')
+    const { scoreScreen } = await import('./quality.mjs')
+    const { job } = await import('./db.mjs')
+    run("insert into repos values('override',92,'test','MIT','sha','ready',1)")
+    const id = Number(
+      run("insert into screens(repo,nodes) values('override','[]')")
+        .lastInsertRowid,
+    )
+    const pending = { id: job(92, 'quality', id) }
+    run(
+      "insert into quality(screen,job,state) values(?,?,'pending')",
+      id,
+      pending.id,
+    )
+    await scoreScreen(pending, async () => ({
+      answer: { polish: 1, completeness: 1, content: 1, reason: 'Incomplete' },
+      usage: {},
+    }))
+    const headers = {
+      Host: 'localhost:54321',
+      Origin: 'http://localhost:54321',
+      'Content-Type': 'application/json',
+    }
+    const approve = () =>
+      request('POST', '/approve-quality', headers, json({ id }))
+    assert.equal(
+      one("select status from repos where name='override'").status,
+      'held',
+    )
+    assert.equal((await approve()).status, 200)
+    assert.equal((await approve()).status, 400)
+    assert.equal(
+      one("select status from repos where name='override'").status,
+      'ready',
+    )
+    assert.equal(
+      one(
+        "select count(*) n from jobs where kind='rate' and target=?",
+        String(id),
+      ).n,
+      3,
+    )
     for (const h of ['localhost:54321', '127.0.0.1:54321', '[::1]:54321']) {
       assert.equal((await request('GET', '/state', { Host: h })).status, 200)
       assert.equal(
@@ -602,7 +711,17 @@ test('both rating passes see the saved DOM and node references resolve to pixel 
       },
     ],
   )
-  const target = one('select id from screens where repo=?', name).id
+  const { scoreScreen } = await import('./quality.mjs')
+  const quality = one("select * from jobs where batch=99 and kind='quality'")
+  const ratings = "select * from jobs where batch=99 and kind='rate' order by id"
+  assert.equal(one(ratings), undefined)
+  await scoreScreen(quality, async () => ({
+    answer: { polish: 2, completeness: 2, content: 2, reason: 'Clear form' },
+    usage: {},
+  }))
+  const rating = one(ratings)
+  const target = Number(rating.target)
+  assert.equal(rating.target, quality.target)
   const key = book().find((e) => e.id === 'form').dims[0].key
   const bin = dir + '/dom-bin'
   mkdirSync(bin)
@@ -621,7 +740,7 @@ console.log(JSON.stringify({type:'result',modelUsage:{'claude-opus-5-5':{}},resu
   const path = process.env.PATH
   try {
     process.env.PATH = bin + ':' + path
-    await rate({ target }, { rater: 1 })
+    await rate(rating, JSON.parse(rating.payload))
     const row = one('select raw,labels from ratings where screen=?', target)
     for (const result of [row.raw, row.labels])
       assert.deepEqual(JSON.parse(result)[0].p, [
