@@ -1,5 +1,5 @@
 import fs from 'node:fs'
-import { all, book } from './db.mjs'
+import { all, book, retainedLabels } from './db.mjs'
 
 export const topics = fs
   .readFileSync(new URL('./github-topics.txt', import.meta.url), 'utf8')
@@ -76,12 +76,7 @@ const hints = new Map(
 export function coverage() {
   const counts = new Map(book().map((e) => [e.id, 0]))
   const observed = new Map()
-  for (const { topic, labels } of all(`
-    select r.topic, coalesce(
-      (select labels from edits where screen=s.id order by id desc limit 1),
-      json_extract(s.report,'$.consensus'), '[]') labels
-    from screens s join repos r on s.repo=r.name
-    where s.repo not in (select repo from excluded)`)) {
+  for (const { topic, labels } of retainedLabels()) {
     if (!observed.has(topic)) observed.set(topic, new Set())
     for (const id of new Set(JSON.parse(labels).map((l) => l.id))) {
       if (!counts.has(id)) continue

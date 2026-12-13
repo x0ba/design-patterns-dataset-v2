@@ -12,6 +12,8 @@ import {
   dir,
   book,
   updateBook,
+  diagrams,
+  retainedLabels,
 } from './db.mjs'
 import { topics, batch } from './collect.mjs'
 import { start, loop } from './worker.mjs'
@@ -280,6 +282,19 @@ const server = http.createServer(async (req, res) => {
     }
     if (path === '/state') return send(state())
     if (path === '/book') return send(book())
+    if (path === '/labels')
+      return send(
+        retainedLabels().map(({ id, labels }) => ({
+          screen: id,
+          labels: parse(labels).map(({ id, p, attrs }) => ({ id, p, attrs })),
+        })),
+      )
+    if (path === '/diagram') {
+      const svg = diagrams.get(u.searchParams.get('id'))
+      check(svg, 'Unknown diagram')
+      res.setHeader('Content-Type', 'image/svg+xml')
+      return res.end(svg)
+    }
     if (path === '/agreement') return send(stats())
     if (path === '/screen')
       return send(screen(Number(u.searchParams.get('id'))))

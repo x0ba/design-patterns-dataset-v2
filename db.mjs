@@ -42,11 +42,30 @@ export const get = (k) =>
   set = (k, v) =>
     run('insert or replace into settings values(?,?)', k, String(v))
 export const json = JSON.stringify
+const source = fs.readFileSync('Pattern Atlas.html', 'utf8')
 const atlas = JSON.parse(
-  fs
-    .readFileSync('Pattern Atlas.html', 'utf8')
-    .match(/id="atlas-json"[^>]*>(.*?)<\/script>/s)[1],
+  source.match(/id="atlas-json"[^>]*>(.*?)<\/script>/s)[1],
 )
+// Keep the reference artwork out of the versioned coding projection.
+export const diagrams = new Map(
+  Array.from(
+    source.matchAll(/<svg data-marble-id="svg-card-([^"]+)"[^>]*>.*?<\/svg>/gs),
+    ([svg, id]) => [
+      id,
+      svg
+        .replaceAll('#0e6a6a', '#5841d9')
+        .replaceAll('#d5e8e6', '#e4defe')
+        .replaceAll('#cfd9d5', '#d9d9e3'),
+    ],
+  ),
+)
+export function retainedLabels() {
+  return all(`select s.id, r.topic, coalesce(
+      (select labels from edits where screen=s.id order by id desc limit 1),
+      json_extract(s.report,'$.consensus'), '[]') labels
+    from screens s join repos r on s.repo=r.name
+    where s.repo not in (select repo from excluded) order by s.id`)
+}
 export function updateBook() {
   const entries = atlas.entries.map(({ id, name, level, def, unit, dims }) => ({
     id,

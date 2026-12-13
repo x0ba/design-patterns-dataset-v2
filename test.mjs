@@ -23,6 +23,14 @@ const square = (id, x = 0) => ({
   ],
   attrs: {},
 })
+test('every original entry has a reference diagram outside the versioned book', async () => {
+  const { diagrams } = await import('./db.mjs')
+  for (const entry of book()) {
+    assert.match(diagrams.get(entry.id), /^<svg .*<\/svg>$/s)
+    assert.equal(entry.diagram, undefined)
+  }
+})
+
 test('imports the full atlas and enforces single-selection dimensions', () => {
   const b = book()
   assert.equal(b.length, 119)
@@ -274,15 +282,20 @@ test('coverage counts screens once, honors latest review and ignores excluded re
     "insert into screens(id,repo,nodes,report) values(20,'sample','[]',?)",
     json({ consensus: [square('form'), square('form')] }),
   )
+  const { retainedLabels } = await import('./db.mjs')
+  const current = () => retainedLabels().find((s) => s.id === 20)
+  assert.equal(JSON.parse(current().labels).length, 2)
   const initial = coverage().counts.get('form')
   assert.deepEqual(
     plan(2, ['form', 'inbox'], () => 0.5),
     ['inbox', 'form'],
   )
   run('insert into edits(screen,labels) values(20,?)', json([square('inbox')]))
+  assert.deepEqual(JSON.parse(current().labels), [square('inbox')])
   assert.equal(coverage().counts.get('form'), initial - 1)
   assert.ok(coverage().observed.get('form').has('inbox'))
   run("insert into excluded(repo) values('sample')")
+  assert.equal(current(), undefined)
   assert.equal(coverage().observed.has('form'), false)
 })
 

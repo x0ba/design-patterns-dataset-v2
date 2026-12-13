@@ -340,34 +340,302 @@ async function agreement() {
      .map((d) => [esc(d.name), d.n, pct(d.observed), num(d.k)]),
  )}`
 }
-function codebook() {
+const labelsPerPage = 3
+let byEntry,
+  dimension,
+  facet,
+  descending,
+  bookRequest = 0
+async function codebook(updating = false) {
+  const request = ++bookRequest
+  const data = await api('labels')
+  if (route !== 'codebook' || request !== bookRequest) return
+  const screens = new Map(state.screens.map((s) => [s.id, s]))
+  byEntry = new Map(entries.map((e) => [e.id, []]))
+  for (const row of data) {
+    const screen = screens.get(row.screen)
+    if (!screen || screen.excluded) continue
+    row.labels.forEach(({ id, p, attrs }, index) =>
+      byEntry.get(id)?.push({ screen, index, p, attrs }),
+    )
+  }
+  if (updating && $('.book')) {
+    const scroll = $('#results').scrollTop
+    const open = $('.entry-title details[open]')
+    const focus = document.activeElement
+    const current = focus.dataset.entry
+    $('h1 + p').textContent = bookSubtitle()
+    books()
+    $('#results').scrollTop = scroll
+    if (open && $('.entry-title details')) $('.entry-title details').open = true
+    if (current) $(`[data-entry="${CSS.escape(current)}"]`)?.focus({ preventScroll: true })
+    else if (focus.id && !focus.isConnected) $('#' + focus.id)?.focus({ preventScroll: true })
+    return
+  }
+  const saved = history.state?.book || {}
+  query = saved.query || ''
+  filter = saved.filter || 'All levels'
+  selected = saved.selected
+  descending = saved.descending ?? true
+  page = saved.page || 0
+  dimension = saved.dimension || 0
+  facet = saved.facet || ''
   main.innerHTML =
-    heading(
-      'Codebook',
-      'Pattern Atlas · ' +
-        count(entries.length, 'entry', 'entries') +
-        ' · Version ' +
-        state.version.slice(0, 10),
-    ) +
-    `<div class="tools">${search(query, 'Find an entry or definition…')}<select id="filter" aria-label="Entry level">${options(['All levels', 'archetype', 'pattern', 'component', 'Additions'], filter)}</select></div><div class="grid book" id="results"></div>`
+    heading('Codebook', bookSubtitle()) +
+    `<div class="book">
+      <section aria-label="Entries" class="book-index">
+        <div class="row book-search">${search(query, 'Find an entry or definition…')}
+          <select id="filter" aria-label="Entry level">${options(['All levels', 'archetype', 'pattern', 'component', 'Additions'], filter)}</select>
+        </div>
+        <div class="row between book-sort">Entry<button class="plain" id="sort-labels"></button></div>
+        <div id="results"></div>
+      </section>
+      <section id="entry-detail" tabindex="-1" aria-label="Entry details"></section>
+    </div>`
+  $('#sort-labels').onclick = () => {
+    descending = !descending
+    books()
+    $('#results').scrollTop = 0
+  }
   books()
+  $('#results').scrollTop = saved.scroll || 0
+}
+function bookSubtitle() {
+  return `Pattern Atlas · ${count(entries.length, 'entry', 'entries')} · Version ${state.version.slice(0, 10)}`
 }
 function books() {
-  const shown = entries.filter(
-    (e) =>
-      (!filter ||
-        filter === 'All levels' ||
-        filter === e.level ||
-        (filter === 'Additions' && e.id.startsWith('addition-'))) &&
-      (e.id + e.name + e.def).toLowerCase().includes(query.toLowerCase()),
+  const size = (e) => byEntry.get(e.id)?.length || 0
+  const shown = entries
+    .filter(
+      (e) =>
+        (filter === 'All levels' ||
+          filter === e.level ||
+          (filter === 'Additions' && e.id.startsWith('addition-'))) &&
+        (e.id + e.name + e.def)
+          .toLowerCase()
+          .includes(query.trim().toLowerCase()),
+    )
+    .sort(
+      (a, b) =>
+        (descending ? 1 : -1) * (size(b) - size(a)) ||
+        a.name.localeCompare(b.name),
+    )
+  const max = Math.max(1, ...entries.map(size))
+  const sort = $('#sort-labels')
+  sort.innerHTML = 'Labels' + icon('ChevronDown')
+  sort.setAttribute(
+    'aria-label',
+    descending ? 'Sort by fewest labels' : 'Sort by most labels',
   )
-  $('#results').innerHTML =
+  sort.classList.toggle('ascending', !descending)
+  const list = $('#results')
+  list.innerHTML =
     shown
       .map(
-        (e) =>
-          `<article class="box"><div class="row between"><h3>${esc(e.name)}</h3>${pill(e.level, e.id.startsWith('addition-') ? 'violet' : '')}</div><p>${esc(e.def)}</p>${e.dims.length ? `<details><summary>${count(e.dims.length, 'dimension')}</summary><p>${esc(e.unit)}</p>${e.dims.map((d) => '<p><b>' + esc(d.name) + '</b> · ' + esc(d.values.join(', ')) + '</p>').join('')}</details>` : ''}</article>`,
+        (e, i) =>
+          `<button class="book-item" data-position="${i}" data-entry="${esc(e.id)}" aria-label="${esc(e.name)} · ${count(size(e), 'label')}">
+      <span>${esc(e.name)}</span>${meter(size(e), max)}<span>${size(e)}</span></button>`,
       )
       .join('') || empty('No matching entries')
+  list.scrollTop = 0
+  list.onclick = (event) => {
+    const item = event.target.closest('.book-item')
+    if (!item) return
+    showEntry(shown[item.dataset.position])
+    if (matchMedia('(max-width: 850px)').matches)
+      $('#entry-detail').scrollIntoView({ block: 'start' })
+  }
+  showEntry(shown.find((e) => e.id === selected) || shown[0])
+}
+function meter(n, max) {
+  return `<span class="book-meter"><span style="width:${max ? (100 * n) / max : 0}%"></span></span>`
+}
+function showEntry(e) {
+  const detail = $('#entry-detail')
+  if (selected !== e?.id) {
+    selected = e?.id
+    dimension = page = 0
+    facet = ''
+  }
+  if (!e) {
+    detail.innerHTML = ''
+    return
+  }
+  const labels = byEntry.get(e.id) || []
+  for (const item of document.querySelectorAll('.book-item'))
+    item.setAttribute('aria-pressed', String(item.dataset.entry === e.id))
+  const added = e.id.startsWith('addition-')
+  detail.innerHTML = `<div class="row entry-title"><h2>${esc(e.name)}</h2>${pill(e.level, added ? 'violet' : '')}
+    ${
+      e.dims.length
+        ? `<details><summary>${count(e.dims.length, 'dimension')}${icon('ChevronDown')}</summary>
+      <div><p>${esc(e.unit)}</p>${e.dims.map((d) => '<p><b>' + esc(d.name) + '</b> · ' + esc(d.values.join(', ')) + '</p>').join('')}</div></details>`
+        : ''
+    }</div>
+    <p class="book-def">${esc(e.def)}</p>
+    <div class="book-visuals">
+      ${added ? '' : `<section><h3>${esc(e.name)}</h3><img class="diagram" src="/diagram?id=${encodeURIComponent(e.id)}" alt="${esc(e.name)} interaction diagram"></section>`}
+      <section><h3>Label locations</h3><div id="locations"></div></section>
+      ${
+        e.dims.length
+          ? `<section><select id="dimension" aria-label="Dimension breakdown">${e.dims
+              .map(
+                (d, i) =>
+                  `<option value="${i}" ${dimension === i ? 'selected' : ''}>${esc(d.name)}</option>`,
+              )
+              .join('')}</select>
+        <div id="breakdown"></div></section>`
+          : ''
+      }
+    </div>
+    <div class="row label-heading"><h2>Dataset labels</h2><span id="label-total"></span>
+      <select id="facet" aria-label="Filter labels by dimension value"></select></div>
+    <div id="matches"></div>`
+  if ($('#dimension'))
+    $('#dimension').onchange = (event) => {
+      dimension = +event.target.value
+      facet = ''
+      page = 0
+      breakdown()
+    }
+  function breakdown() {
+    const d = e.dims[dimension]
+    const select = $('#facet')
+    select.hidden = !d || !labels.length
+    if (d) select.setAttribute('aria-label', 'Filter by ' + d.name)
+    if (d) {
+      const values = d.values.map((name) => ({
+        name,
+        n: labels.filter((l) => l.attrs?.[d.key]?.includes(name)).length,
+      }))
+      const missing = labels.filter((l) => !l.attrs?.[d.key]?.length).length
+      if (missing) values.push({ name: 'Unspecified', n: missing })
+      $('#breakdown').innerHTML = values
+        .map(
+          ({ name, n }) =>
+            `<div><span>${esc(name)}</span>${meter(n, labels.length)}<span>${n}</span></div>`,
+        )
+        .join('')
+      select.innerHTML =
+        `<option value="">${d.name === 'Placement' ? 'All placements' : 'All values'}</option>` +
+        values
+          .map(
+            ({ name, n }, i) =>
+              `<option value="${i}" ${!n ? 'disabled' : ''}>${esc(name)} (${n})</option>`,
+          )
+          .join('')
+      select.value = facet
+      select.onchange = () => {
+        facet = select.value
+        page = 0
+        breakdown()
+      }
+    }
+    const matches =
+      !d || facet === ''
+        ? labels
+        : labels.filter((l) => {
+            const values = l.attrs?.[d.key] || []
+            return +facet === d.values.length
+              ? !values.length
+              : values.includes(d.values[+facet])
+          })
+    $('#locations').innerHTML = matches.length
+      ? `<svg viewBox="0 0 1280 800" role="img" aria-label="Overlapping regions for ${count(matches.length, 'label')}">
+        ${matches.map((l) => `<polygon points="${esc(l.p.join(' '))}"/>`).join('')}</svg>
+        <div class="density">More<i></i>Less</div>`
+      : 'No regions'
+    // Show a range of examples before repeating the same dimension value.
+    const seen = new Set()
+    const first = [],
+      rest = []
+    for (const match of matches) {
+      const key = match.attrs?.[d?.key]?.join(' · ') || match.screen.repo
+      if (seen.has(key)) rest.push(match)
+      else first.push(match)
+      seen.add(key)
+    }
+    labelCards([...first, ...rest], d)
+  }
+  breakdown()
+}
+function labelCards(matches, d) {
+  const total = matches.length
+  const screens = new Set(matches.map((l) => l.screen.id)).size
+  $('#label-total').textContent =
+    count(total, 'label') + ' on ' + count(screens, 'screen')
+  page = Math.max(0, Math.min(page, Math.ceil(total / labelsPerPage) - 1))
+  const start = page * labelsPerPage
+  const cards = matches
+    .slice(start, start + labelsPerPage)
+    .map(({ screen, index, p, attrs }) => {
+      const info = [
+        ...new Set([...(attrs?.[d?.key] || []), ...(attrs?.label || [])]),
+      ]
+      return `<a class="label-card" href="#screen/${screen.id}/${index}/codebook" title="${esc(screen.repo)} · ${esc(screen.route)} · Region ${index + 1}">
+      <svg viewBox="0 0 1280 800" aria-hidden="true">
+        <image href="/screens/${screen.image}.jpg" width="1280" height="800"/>
+        <path fill="#16122526" fill-rule="evenodd" d="M0 0H1280V800H0Z M${esc(p.join(' L'))}Z"/>
+        <polygon points="${esc(p.join(' '))}" fill="none" stroke="white" stroke-width="16"/>
+        <polygon points="${esc(p.join(' '))}" stroke="#7454ff" stroke-width="9" fill="#765fff26"/>
+      </svg><div><div class="row between"><span class="ellipsis">${esc(screen.repo)}</span>${icon('ArrowUpRight')}</div>
+        <p>${esc(['Screen #' + screen.id, ...info].join(' · '))}</p></div></a>`
+    })
+  const box = $('#matches')
+  box.innerHTML = total
+    ? `<div class="label-cards">${cards.join('')}</div>
+    ${
+      total > labelsPerPage
+        ? `<div class="row label-pager"><span aria-live="polite">${start + 1}–${start + cards.length} of ${total} labels</span>
+      <button ${!page ? 'disabled' : ''}>Previous</button>
+      <button ${start + cards.length >= total ? 'disabled' : ''}>Next${icon('ChevronRight')}</button></div>`
+        : ''
+    }`
+    : empty(
+        facet
+          ? 'No labels match this value.'
+          : 'No dataset labels for this entry yet.',
+      )
+  box.querySelectorAll('button').forEach((b, i) => {
+    b.onclick = () => {
+      page += i ? 1 : -1
+      labelCards(matches, d)
+      const buttons = box.querySelectorAll('button')
+      ;(buttons[i].disabled ? buttons[1 - i] : buttons[i]).focus({
+        preventScroll: true,
+      })
+      if (matchMedia('(max-width: 850px)').matches) box.scrollIntoView()
+    }
+  })
+  box.onclick = (event) => {
+    const link = event.target.closest('a')
+    if (
+      !link ||
+      event.ctrlKey ||
+      event.metaKey ||
+      event.shiftKey ||
+      event.altKey
+    )
+      return
+    history.replaceState(
+      {
+        book: {
+          query,
+          filter,
+          selected,
+          descending,
+          page,
+          dimension,
+          facet,
+          scroll: $('#results').scrollTop,
+        },
+      },
+      '',
+    )
+    event.preventDefault()
+    history.pushState({ fromBook: true }, '', link.hash)
+    navigate().catch((err) => toast(err.message))
+  }
 }
 async function proposals() {
   const rows = await api('proposals')
@@ -415,19 +683,22 @@ const entryName = (id) =>
 async function openEditor(id) {
   const s = await api('screen?id=' + id)
   if (route !== 'screen' || id !== +location.hash.split('/')[1]) return
+  const region = Number(location.hash.split('/')[2])
+  const fromBook = location.hash.split('/')[3] === 'codebook'
   editor = {
     s,
     labels: structuredClone(s.labels),
     mode: 'MousePointer2',
     points: [],
-    active: -1,
+    active: s.labels[region] ? region : -1,
+    fromBook,
     undo: [],
     zoom: 1,
     visible: true,
     source: 'current',
   }
   main.className = 'compact'
-  main.innerHTML = `<div class="row between" style="margin-bottom:15px"><div class="row grow">${button('back', 'ArrowLeft', '', '', 'Back to screens')}<div class="grow"><h2 class="ellipsis" title="${esc(nameOf(s))}">${esc(nameOf(s))}</h2><a class="muted row ellipsis" title="${esc(s.repo)} · ${esc(s.route)}" target="_blank" rel="noopener" href="https://github.com/${esc(s.repo)}/tree/${s.sha}">${esc(s.repo)} · ${esc(s.route)} · ${esc(s.license)} ↗</a></div></div>${button('exclude', '', s.excluded ? 'Restore repository' : 'Exclude repository', 'plain')}${button('save', 'Check', 'Save review', 'primary')}</div>
+  main.innerHTML = `<div class="row between" style="margin-bottom:15px"><div class="row grow">${button('back', 'ArrowLeft', '', '', fromBook ? 'Back to codebook' : 'Back to screens')}<div class="grow"><h2 class="ellipsis" title="${esc(nameOf(s))}">${esc(nameOf(s))}</h2><a class="muted row ellipsis" title="${esc(s.repo)} · ${esc(s.route)}" target="_blank" rel="noopener" href="https://github.com/${esc(s.repo)}/tree/${s.sha}">${esc(s.repo)} · ${esc(s.route)} · ${esc(s.license)} ↗</a></div></div>${button('exclude', '', s.excluded ? 'Restore repository' : 'Exclude repository', 'plain')}${button('save', 'Check', 'Save review', 'primary')}</div>
  ${s.excluded ? '<p class="amber">Excluded · ' + esc(s.excluded) + '</p>' : ''}<div class="editor"><section class="workspace"><div class="row bar"><div class="segments" id="modes"></div>${button('undo', 'Undo2', '', 'plain', 'Undo')}${button('visible', 'Eye', '', 'plain', 'Toggle regions')}<div class="row push">${button('out', 'Minus', '', 'plain', 'Zoom out')}<span id="zoom">Fit</span>${button('in', 'Plus', '', 'plain', 'Zoom in')}</div></div><div class="mat"><svg id="canvas" viewBox="0 0 1280 800" width="100%"><image href="/screens/${s.image}.jpg" width="1280" height="800"/><g id="shapes"></g><polyline id="draft" stroke="#6541e8" stroke-width="3" fill="#6848e933"/></svg></div><div class="hint" id="hint"></div></section>
  <section class="inspector"><div class="row between"><h3>Annotations</h3>${pill('κ ' + num(s.report?.k))}</div><div class="stack spaced"><select id="source" aria-label="Annotation source"><option value="current">Current labels</option><option value="consensus">Machine consensus</option>${s.ratings
    .filter((r) => r.labels)
@@ -661,7 +932,8 @@ async function action(a, arg) {
       toast(a === 'accepted' ? 'Codebook updated' : 'Proposal dismissed')
       return refresh(true)
     case 'back':
-      location.hash = 'screens'
+      if (e.fromBook && history.state?.fromBook) return history.back()
+      location.hash = e.fromBook ? 'codebook' : 'screens'
       return
     case 'exclude':
       if (editing) return toast('Save your edits before changing inclusion.')
@@ -870,7 +1142,8 @@ async function refresh(force = false) {
     changed = JSON.stringify(state) !== JSON.stringify(next),
     screensChanged =
       JSON.stringify(state?.screens) !== JSON.stringify(next.screens)
-  if (!entries || state?.version !== next.version) entries = await api('book')
+  const bookChanged = !entries || state?.version !== next.version
+  if (bookChanged) entries = await api('book')
   state = next
   header()
   if (
@@ -908,6 +1181,8 @@ async function refresh(force = false) {
     $('h1 .count').textContent = state.screens
       .filter((s) => !s.excluded)
       .length.toLocaleString()
+  } else if ((bookChanged || screensChanged) && route === 'codebook' && $('.book')) {
+    await codebook(true)
   } else if (changed && route === 'agreement' && !$('details[open]'))
     await agreement()
 }
