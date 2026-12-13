@@ -99,7 +99,7 @@ http
         )
       }
       if (
-        !/^\/(state|jobs|book|labels|diagram|proposals|agreement|screen|screens\/[a-f0-9]{64}\.jpg|app\.js|style\.css|icons\.svg)$/.test(
+        !/^\/(state|jobs|book|labels|diagram|proposals|agreement|screen|screens\/[a-f0-9]{64}\.jpg|app\.js|style\.css|icons\.svg|inter\.woff2)$/.test(
           path,
         )
       )

@@ -248,6 +248,13 @@ function action(path, b) {
       throw Error('Unknown operation')
   }
 }
+const staticFiles = new Map([
+  ['/index.html', 'text/html'],
+  ['/app.js', 'text/javascript'],
+  ['/style.css', 'text/css'],
+  ['/icons.svg', 'image/svg+xml'],
+  ['/inter.woff2', 'font/woff2'],
+])
 const server = http.createServer(async (req, res) => {
   try {
     check(req.headers.host === host)
@@ -342,22 +349,9 @@ const server = http.createServer(async (req, res) => {
     }
     const file = path === '/' ? '/index.html' : path
     const shot = /^\/screens\/[0-9a-f]{64}\.jpg$/.test(file)
-    check(
-      shot ||
-        ['/index.html', '/app.js', '/style.css', '/icons.svg'].includes(file),
-    )
-    res.setHeader(
-      'Content-Type',
-      shot
-        ? 'image/jpeg'
-        : file.endsWith('.css')
-          ? 'text/css'
-          : file.endsWith('.js')
-            ? 'text/javascript'
-            : file.endsWith('.svg')
-              ? 'image/svg+xml'
-              : 'text/html',
-    )
+    const type = shot ? 'image/jpeg' : staticFiles.get(file)
+    check(type)
+    res.setHeader('Content-Type', type)
     res.end(fs.readFileSync((shot ? dir : 'public') + file))
   } catch (e) {
     if (!res.headersSent) res.writeHead(400)
