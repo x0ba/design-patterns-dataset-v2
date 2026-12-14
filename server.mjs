@@ -23,13 +23,14 @@ import {
   diagrams,
   retainedLabels,
 } from './db.mjs'
-import { topics, batch } from './collect.mjs'
+import { webBatch, catalog } from './web.mjs'
+import { batch } from './collect.mjs'
+import { defaultTopics } from './discovery.mjs'
 import { start, loop } from './worker.mjs'
 import { approveScreen } from './quality.mjs'
 import { rate } from './rate.mjs'
 import { validate, krippendorff, masi } from './agreement.mjs'
 const port = Number(process.env.PORT || 4317),
-  host = '127.0.0.1:' + port,
   loopback = /^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/i
 const parse = (s) => (s ? JSON.parse(s) : null)
 function check(test, msg = 'Invalid request') {
@@ -41,6 +42,10 @@ function screen(id) {
     id,
   )
   check(s, 'Unknown screen')
+  const source = one('select metadata from screen_sources where screen=?', id)
+  if (source) s.source = parse(source.metadata)
+  const capture = one('select focus,interaction from capture_context where screen=?', id)
+  if (capture) s.capture = { focus: capture.focus, interaction: parse(capture.interaction) }
   s.quality = one(`select q.state,q.score,q.details,j.stage from quality q
     join jobs j on j.id=q.job where screen=?`, id) || null
   if (s.quality) s.quality.details = parse(s.quality.details)
@@ -96,7 +101,8 @@ function state() {
     one('pragma data_version').data_version
   if (cached.key === changes) return cached.value
   const screens =
-    all(`select s.id,repo,route,title,image,topic,repos.batch,q.score,(select max(id) from assisted where screen=s.id) assisted,
+    all(`select s.id,repo,route,title,image,topic,repos.batch,q.score,
+ (select json_extract(metadata,'$.id') from screen_sources where screen=s.id) sourceId,(select max(id) from assisted where screen=s.id) assisted,
  case when j.stage='failed' then 'failed' else q.state end quality,(select mocked from setups where repo=s.repo order by id desc limit 1) mocked,(select reason from excluded where repo=s.repo) excluded,report is not null done,json_extract(report,'$.alpha') alpha,
  (select count(*) from ratings where screen=s.id and labels is not null) raters,
  (select count(*) from proposals where screen=s.id and state='open') gaps,
@@ -108,7 +114,8 @@ function state() {
   )
   const value = {
     screens,
-    topics,
+    topics: defaultTopics(),
+    catalog,
     coverageAware: true,
     setupReporting: true,
     usage,
@@ -120,9 +127,9 @@ function state() {
     discoveryUntil: Number(get('discoverUntil') || 0),
     jobs: all('select kind,stage,count(*) n from jobs group by kind,stage'),
     batches:
-      all(`select batch,count(*) requests,(select count(*) from repos r where r.batch=j.batch) selected,
+      all(`select batch,coalesce(json_extract(payload,'$.kind'),'github') kind,count(*) requests,(select count(*) from repos r where r.batch=j.batch) selected,
  (select count(*) from repos r where r.batch=j.batch and r.name not in (select repo from excluded) and status in ('ready','labeled')) ready,
- (select count(*) from repos r where r.batch=j.batch and r.name not in (select repo from excluded) and status='labeled') labeled from jobs j where kind='discover' group by batch order by batch desc`),
+ (select count(*) from repos r where r.batch=j.batch and r.name not in (select repo from excluded) and status='labeled') labeled from jobs j where j.kind in ('discover','web') group by batch order by batch desc`),
     open: one(
       "select count(*) n from proposals where state='open' and screen not in (select id from screens where repo in (select repo from excluded))",
     ).n,
@@ -167,7 +174,9 @@ function stats() {
 function action(path, b) {
   switch (path) {
     case '/batch': {
-      const t = b.topics?.length ? b.topics : topics
+      if ((b.kind !== undefined && b.kind !== 'github') || b.sources !== undefined)
+        return { batch: webBatch(b.kind, b.sources, b.limit) }
+      const t = b.topics?.length ? b.topics : defaultTopics()
       check(
         Array.isArray(t) &&
           t.every((v) => /^[a-z0-9-]{1,50}$/.test(v)) &&
@@ -189,7 +198,7 @@ function action(path, b) {
         "update jobs set stage='queued',due=0,tries=0,error='' where id=?",
         b.id,
       )
-      if (['capture', 'setup'].includes(j.kind))
+      if (['capture', 'setup', 'web'].includes(j.kind))
         run("update repos set status='queued' where name=?", j.target)
       return {}
     }
@@ -436,7 +445,7 @@ const server = http.createServer(async (req, res) => {
   }
 })
 server.listen(port, '127.0.0.1', () => {
-  console.log('http://' + host)
+  console.log('http://127.0.0.1:' + server.address().port)
   if (!process.env.UI_ONLY) {
     start(rate)
     loop('rate', rate)

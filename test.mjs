@@ -23,6 +23,87 @@ const square = (id, x = 0) => ({
   ],
   attrs: {},
 })
+test('a cold start targets every Atlas entry once before repeating', async () => {
+  const { planRequests, defaultTopics } = await import('./discovery.mjs')
+  const topics = defaultTopics()
+  assert.ok(topics.every((term) => /^[a-z0-9-]{1,50}$/.test(term)))
+  const entries = book().map((e) => e.id)
+  const planned = planRequests(entries.length * 2, topics, () => 0.5)
+  for (const start of [0, entries.length]) {
+    const round = planned.slice(start, start + entries.length)
+    assert.deepEqual(new Set(round.map((p) => p.focus)), new Set(entries))
+    assert.ok(round.every((p) => topics.includes(p.term)))
+  }
+})
+
+test('newly accepted names participate in default discovery', async () => {
+  const { planRequests, defaultTopics } = await import('./discovery.mjs')
+  db.exec('savepoint accepted_name')
+  try {
+    const entry = { id: 'addition-1', name: 'Copy to clipboard', dims: [] }
+    run("insert into proposals(state,entry) values('accepted',?)", json(entry))
+    updateBook()
+    assert.ok(defaultTopics().includes('copy-to-clipboard'))
+    assert.deepEqual(planRequests(1, ['copy-to-clipboard']), [
+      { term: 'copy-to-clipboard', focus: 'addition-1' },
+    ])
+  } finally {
+    db.exec('rollback to accepted_name; release accepted_name')
+  }
+})
+
+test('pending requests spread effort without counting as labels, then release on failure', async () => {
+  const { planRequests, coverage, nextCapture } =
+    await import('./discovery.mjs')
+  const { job } = await import('./db.mjs')
+  db.exec('savepoint spread')
+  try {
+    const terms = ['snackbar', 'alert-banner']
+    const first = () => planRequests(1, terms, () => 0.5)[0].focus
+    run("insert into repos(name,topic) values('controls','alert-banner')")
+    run(
+      "insert into screens(repo,report) values('controls',?)",
+      json({
+        consensus: [square('banner'), square('banner')],
+      }),
+    )
+    assert.equal(first(), 'toast')
+    const pending = [1, 2].map(() =>
+      job(1, 'discover', 'snackbar', { focus: 'toast' }),
+    )
+    assert.equal(coverage().counts.get('toast'), 0)
+    assert.equal(first(), 'banner')
+    run("update jobs set stage='failed' where id=?", pending[0])
+    assert.equal(first(), 'toast')
+    run("update jobs set stage='done' where id=?", pending[1])
+
+    const legacy = (topic) => ({ topic, payload: '{}' })
+    const queue = [legacy('alert-banner'), legacy('snackbar')]
+    assert.equal(nextCapture(queue).focus, 'toast')
+    assert.equal(
+      nextCapture([{ topic: 'snackbar', payload: json({ focus: 'popover' }) }])
+        .focus,
+      'popover',
+    )
+    // Three pending votes for one screen reserve only one place. Another
+    // repo tips the balance, and excluding it releases that reservation.
+    for (const repo of ['one', 'two']) {
+      run("insert into repos(name,topic) values(?,'snackbar')", repo)
+      const screen = run(
+        'insert into screens(repo) values(?)',
+        repo,
+      ).lastInsertRowid
+      run("insert into capture_context(screen,focus) values(?,'toast')", screen)
+      for (let rater = 1; rater <= 3; rater++) job(1, 'rate', screen, { rater })
+      assert.equal(first(), repo === 'one' ? 'toast' : 'banner')
+    }
+    run("insert into excluded(repo) values('one')")
+    assert.equal(first(), 'toast')
+  } finally {
+    db.exec('rollback to spread; release spread')
+  }
+})
+
 test('every original entry has a reference diagram outside the versioned book', async () => {
   const { diagrams } = await import('./db.mjs')
   for (const entry of book()) {
@@ -386,7 +467,7 @@ test('repeated evidence beats an isolated match for the same rare entry', async 
 test('batch shuffles without replacement, alternates search modes, and falls back to keywords', async () => {
   const { batch, discover, topics } = await import('./collect.mjs')
   const { all } = await import('./db.mjs')
-  assert.equal(new Set(topics).size, 144)
+  assert.equal(new Set(topics).size, topics.length)
   const id = tx(() => batch(3, ['file-manager', 'map'], 2))
   const jobs = all('select * from jobs where batch=? order by id', id)
   assert.notEqual(jobs[0].target, jobs[1].target)
@@ -408,9 +489,14 @@ test('batch shuffles without replacement, alternates search modes, and falls bac
   }
   await discover(
     j,
-    { limit: 2, keyword: false },
+    { ...JSON.parse(j.payload), keyword: false },
     api,
     async () => '<nav></nav>',
+  )
+  assert.ok(JSON.parse(j.payload).focus)
+  assert.equal(
+    JSON.parse(one("select payload from jobs where target='sample/files'").payload).focus,
+    JSON.parse(j.payload).focus,
   )
   assert.match(queries[0], /topic:file-manager/)
   assert.match(queries[1], /"file manager" in:name,description/)
@@ -435,11 +521,11 @@ test('near duplicates require matching roles and are removed before rating', asy
       pixels: Buffer.alloc(7680, value),
     }
   }
-  const save = (name, shots) => {
+  const save = (name, shots, focus) => {
     run("insert into repos values(?,88,'test','MIT','sha','queued',5)", name)
     return saveScreens(
       { batch: 88, id: job(88, 'capture', name), target: name },
-      { name },
+      { name, focus },
       shots,
     )
   }
@@ -466,7 +552,14 @@ test('near duplicates require matching roles and are removed before rating', asy
     3,
   )
   run("insert into excluded(repo) values('a')")
-  assert.match(save('c', [shot('x', 1)]), /Kept 1/)
+  const demo = shot('x', 1)
+  demo.s.interaction = { method: 'click', label: 'Show toast' }
+  assert.match(save('c', [demo], 'toast'), /Kept 1/)
+  const context = one(`select c.* from capture_context c join screens s on s.id=c.screen
+    where s.repo='c'`)
+  assert.equal(context.focus, 'toast')
+  assert.deepEqual(JSON.parse(context.interaction), demo.s.interaction)
+  assert.equal(one('select report from screens where id=?', context.screen).report, null)
 })
 
 test('a nested Next project without root HTML goes straight to Opus setup', async () => {

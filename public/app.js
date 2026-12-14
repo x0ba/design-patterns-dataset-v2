@@ -157,7 +157,18 @@ document.addEventListener(
   true,
 )
 const thumb = (s) =>
-  `<img class="preview" loading="lazy" alt="${esc(s.repo)} screenshot" src="/screens/${s.image}.jpg">`
+  `<img class="preview" loading="lazy" alt="${esc(sourceName(s))} screenshot" src="/screens/${s.image}.jpg">`
+const sourceKinds = {
+  github: 'GitHub repositories',
+  application: 'Public applications',
+  documentation: 'Official documentation',
+}
+function sourceName(s) {
+  const id = s.sourceId || s.repo?.match(/^web\/([^/]+)\/\d+$/)?.[1]
+  const item = s.source || (id && state.catalog?.find(x => x.id === id))
+  return item ? item.company + ' · ' + item.product : s.repo
+}
+const batchName = b => time(b.batch) + (b.kind && b.kind !== 'github' ? ' · ' + sourceKinds[b.kind] : '')
 const nameOf = (s) =>
   (s.mocked || s.setup?.mocked ? 'Mock data · ' : '') +
   (s.title?.trim() || s.repo.split('/')[1])
@@ -174,7 +185,7 @@ function library() {
       '',
       `<a class="btn" href="/export" download>${icon('Download')}Export</a>${batchButton}`,
     ) +
-    `<div class="tools">${search(query, 'Search screens or repositories…')}<select id="filter" aria-label="Status">${options(['All statuses', 'Labeled', 'Pending', 'Quality hold', 'Reviewed', 'Assisted', 'With proposals', 'Excluded'], filter)}</select><select id="batchView" aria-label="Batch"><option value="">All batches</option>${state.batches.map((b) => '<option value="' + b.batch + '" ' + (batchView == b.batch ? 'selected' : '') + '>' + time(b.batch) + '</option>').join('')}</select><select class="push" id="order"  aria-label="Sort">${options(['Newest first', 'Oldest first', 'Lowest agreement', 'Most proposals'], order)}</select><div class="segments">${button('grid', 'LayoutGrid', '', layout === 'grid' ? 'on' : '', 'Grid view')}${button('list', 'List', '', layout === 'list' ? 'on' : '', 'List view')}</div></div><div id="results"></div>`
+    `<div class="tools">${search(query, 'Search screens or sources…')}<select id="filter" aria-label="Status">${options(['All statuses', 'Labeled', 'Pending', 'Quality hold', 'Reviewed', 'Assisted', 'With proposals', 'Excluded'], filter)}</select><select id="batchView" aria-label="Batch"><option value="">All batches</option>${state.batches.map((b) => '<option value="' + b.batch + '" ' + (batchView == b.batch ? 'selected' : '') + '>' + batchName(b) + '</option>').join('')}</select><select class="push" id="order"  aria-label="Sort">${options(['Newest first', 'Oldest first', 'Lowest agreement', 'Most proposals'], order)}</select><div class="segments">${button('grid', 'LayoutGrid', '', layout === 'grid' ? 'on' : '', 'Grid view')}${button('list', 'List', '', layout === 'list' ? 'on' : '', 'List view')}</div></div><div id="results"></div>`
   gallery()
 }
 function gallery() {
@@ -182,7 +193,7 @@ function gallery() {
     (s) =>
       (!batchView || s.batch == batchView) &&
       !!s.excluded === (filter === 'Excluded') &&
-      (s.repo + ' ' + s.title + ' ' + s.topic)
+      (sourceName(s) + ' ' + s.repo + ' ' + s.title + ' ' + s.topic)
         .toLowerCase()
         .includes(query.toLowerCase()) &&
       ({
@@ -212,14 +223,14 @@ function gallery() {
             ? icon('Scan') +
                 '<h2>No matching screens</h2><p>Try a different search or clear the filters.</p>' +
                 button('clear', '', 'Show all screens')
-            : 'Start a batch to discover open-source web apps and capture their screens.' +
+            : 'Start a batch to collect screens from repositories, public apps or documentation.' +
                 batchButton,
         )
       : layout === 'grid'
-        ? `<div class="grid">${part.map((s) => `<a href="#screen/${s.id}" class="card">${thumb(s)}<div class="caption row"><div><strong title="${esc(nameOf(s))}">${esc(nameOf(s))}</strong><small title="${esc(s.repo)}">${esc(s.repo)}</small></div>${status(s)}</div></a>`).join('')}</div>`
+        ? `<div class="grid">${part.map((s) => `<a href="#screen/${s.id}" class="card">${thumb(s)}<div class="caption row"><div><strong title="${esc(nameOf(s))}">${esc(nameOf(s))}</strong><small title="${esc(sourceName(s))}">${esc(sourceName(s))}</small></div>${status(s)}</div></a>`).join('')}</div>`
         : table(
             [
-              'Screen and repository',
+              'Screen and source',
               'Topic',
               'Labels',
               'Krippendorff’s α',
@@ -227,7 +238,7 @@ function gallery() {
               'Status',
             ],
             part.map((s) => [
-              `<a class="row screen-link" href="#screen/${s.id}">${thumb(s)}<span><strong>${esc(nameOf(s))}</strong><small>${esc(s.repo)}</small></span></a>`,
+              `<a class="row screen-link" href="#screen/${s.id}">${thumb(s)}<span><strong>${esc(nameOf(s))}</strong><small>${esc(sourceName(s))}</small></span></a>`,
               esc(s.topic),
               s.labels ?? '—',
               num(s.alpha),
@@ -270,8 +281,8 @@ async function pipeline() {
       ? '<p>GitHub is rate limited until ' + time(state.discoveryUntil) + '</p>'
       : '') +
     `<div class="blocks">
-    ${metric('Repositories selected', sel, 'of ' + total('requests') + ' requests')}
-    ${metric('Set up', ready, 'of ' + sel + ' selected')}
+    ${metric('Sources selected', sel, 'of ' + total('requests') + ' requests')}
+    ${metric('Ready', ready, 'of ' + sel + ' selected')}
     ${metric('Fully labeled', labeled, 'of ' + ready + ' ready')}
     ${metric('Queue', rows.filter((j) => j.stage === 'queued').length, 'waiting, ' + rows.filter((j) => j.stage === 'failed').length + ' failed')}
     </div>
@@ -300,13 +311,19 @@ async function pipeline() {
       esc(r.repo),r.attempts,r.detail ? '<details><summary>'+esc(r.phase)+'</summary>'+esc(r.detail)+'</details>' : esc(r.phase),r.passed?'Yes':'—',r.input.toLocaleString(),r.output.toLocaleString()
     ]))}</details>` : ''}
     <h2>Batches</h2>${table(
-      ['Created', 'Requested', 'Selected', 'Set up', 'Labeled'],
-      b.map((x) => [time(x.batch), x.requests, x.selected, x.ready, x.labeled]),
+      ['Created', 'Source', 'Requested', 'Selected', 'Ready', 'Labeled'],
+      b.map((x) => [time(x.batch), sourceKinds[x.kind || 'github'], x.requests, x.selected, x.ready, x.labeled]),
     )}
  <div class="row between"><h2>Job queue</h2><select id="jobFilter" aria-label="Job status">${options(['All jobs', 'failed', 'running', 'queued', 'done'], jobFilter)}</select></div><div id="results"></div>`
   jobs()
 }
 function jobs() {
+  const names = new Map(entries.map((e) => [e.id, e.name]))
+  function target(j) {
+    if (j.kind === 'web') return esc(sourceName({sourceId: JSON.parse(j.payload).id, repo: j.target}))
+    const focus = names.get(JSON.parse(j.payload)?.focus)
+    return esc(j.target) + (focus ? '<br><small>Seeking ' + esc(focus) + '</small>' : '')
+  }
   const list = records.filter(
     (j) => jobFilter === 'All jobs' || j.stage === jobFilter,
   )
@@ -323,7 +340,7 @@ function jobs() {
             ? `<a href="#screen/${j.target}">Screen ${j.target} · Rater ${JSON.parse(j.payload).rater}</a>`
             : ['quality','assist'].includes(j.kind)
               ? `<a href="#screen/${j.target}">Screen ${j.target}</a>`
-              : esc(j.target),
+              : target(j),
           pill(
             j.stage,
             { failed: 'amber', running: 'violet', done: 'green' }[j.stage],
@@ -363,7 +380,7 @@ function comparisonTable() {
       ? table(
           ['Repository', 'Labels', 'Open proposals', 'Krippendorff’s α ↑'],
           rows.map((s) => [
-            `<a class="row" href="#screen/${s.id}">${thumb(s)}${esc(s.repo)} <small>#${s.id}</small></a>`,
+            `<a class="row" href="#screen/${s.id}">${thumb(s)}${esc(sourceName(s))} <small>#${s.id}</small></a>`,
             s.labels,
             s.gaps,
             score(s.alpha),
@@ -587,12 +604,12 @@ async function codebook(updating = false) {
     heading(
       'Codebook',
       bookSubtitle(),
-      '<small id="version">Version ' + state.version.slice(0, 10) + '</small>',
+      '<small id="version">Version ' + state.version.slice(0, 10) + '</small>' + batchButton,
     ) +
     `<div class="book">
       <section aria-label="Entries" class="book-index">
         <div class="row book-search">${search(query, 'Find an entry or definition…')}
-          <select id="filter" aria-label="Entry level">${options(['All levels', 'archetype', 'pattern', 'component', 'Additions'], filter)}</select>
+          <select id="filter" aria-label="Entry level or coverage">${options(['All levels', 'archetype', 'pattern', 'component', 'Additions', 'No labels', '1–2 screens'], filter)}</select>
         </div>
         <div class="row between book-sort">Entry<button class="plain" id="sort-labels"></button></div>
         <div id="results"></div>
@@ -608,7 +625,8 @@ async function codebook(updating = false) {
   $('#results').scrollTop = saved.scroll || 0
 }
 function bookSubtitle() {
-  return count(entries.length, 'entry', 'entries')
+  const missing = entries.filter((e) => !byEntry.get(e.id)?.length).length
+  return count(entries.length, 'entry', 'entries') + ' · ' + missing + ' without labels'
 }
 function books() {
   const size = (e) => byEntry.get(e.id)?.length || 0
@@ -617,6 +635,9 @@ function books() {
       (e) =>
         (filter === 'All levels' ||
           filter === e.level ||
+          (filter === 'No labels' && !size(e)) ||
+          (filter === '1–2 screens' && size(e) &&
+            new Set(byEntry.get(e.id).map((l) => l.screen.id)).size <= 2) ||
           (filter === 'Additions' && e.id.startsWith('addition-'))) &&
         (e.id + e.name + e.def)
           .toLowerCase()
@@ -757,7 +778,7 @@ function showEntry(e) {
     const first = [],
       rest = []
     for (const match of matches) {
-      const key = match.attrs?.[d?.key]?.join(' · ') || match.screen.repo
+      const key = match.attrs?.[d?.key]?.join(' · ') || sourceName(match.screen)
       if (seen.has(key)) rest.push(match)
       else first.push(match)
       seen.add(key)
@@ -779,13 +800,13 @@ function labelCards(matches, d) {
       const info = [
         ...new Set([...(attrs?.[d?.key] || []), ...(attrs?.label || [])]),
       ]
-      return `<a class="label-card" href="#screen/${screen.id}/${index}/codebook" title="${esc(screen.repo)} · ${esc(screen.route)} · Region ${index + 1}">
+      return `<a class="label-card" href="#screen/${screen.id}/${index}/codebook" title="${esc(sourceName(screen))} · ${esc(screen.route)} · Region ${index + 1}">
       <svg viewBox="0 0 1280 800" aria-hidden="true">
         <image href="/screens/${screen.image}.jpg" width="1280" height="800"/>
         <path fill="#16122526" fill-rule="evenodd" d="M0 0H1280V800H0Z M${esc(p.join(' L'))}Z"/>
         <polygon points="${esc(p.join(' '))}" fill="none" stroke="white" stroke-width="16"/>
         <polygon points="${esc(p.join(' '))}" stroke="#2454d8" stroke-width="9" fill="#2454d826"/>
-      </svg><div><div class="row between"><span class="ellipsis">${esc(screen.repo)}</span>${icon('ArrowUpRight')}</div>
+      </svg><div><div class="row between"><span class="ellipsis">${esc(sourceName(screen))}</span>${icon('ArrowUpRight')}</div>
         <p>${esc(['Screen #' + screen.id, ...info].join(' · '))}</p></div></a>`
     })
   const box = $('#matches')
@@ -873,7 +894,7 @@ function proposalList() {
   const items = records.filter(
     (p) =>
       p.state === filter &&
-      (p.name + p.repo + p.reason + JSON.stringify(p.related))
+      (p.name + sourceName(p) + p.reason + JSON.stringify(p.related))
         .toLowerCase()
         .includes(query.toLowerCase()),
   )
@@ -885,7 +906,7 @@ function proposalList() {
     (part
       .map(
         (p) =>
-          `<button class="row between ${p.id === selected ? 'selected' : ''}" data-act="pick:${p.id}"><span class="grow"><strong>${esc(p.name)}</strong><small class="ellipsis">${esc(p.repo)} / #${p.screen}</small></span>${1 + p.related.length}</button>`,
+          `<button class="row between ${p.id === selected ? 'selected' : ''}" data-act="pick:${p.id}"><span class="grow"><strong>${esc(p.name)}</strong><small class="ellipsis">${esc(sourceName(p))} / #${p.screen}</small></span>${1 + p.related.length}</button>`,
       )
       .join('') || empty('No proposals in this view.')) +
     pagination(items.length, 15)
@@ -896,7 +917,7 @@ function proposalList() {
   }
   const reports = [p, ...p.related]
   $('#proposal').innerHTML = `<section>
-   <div class="row between"><h3 class="ellipsis" title="${esc(p.repo)}">${esc(p.repo.split('/').pop())}</h3><a class="link row" href="#screen/${p.screen}">Open screen ${icon('ArrowUpRight')}</a></div>
+   <div class="row between"><h3 class="ellipsis" title="${esc(sourceName(p))}">${esc(sourceName(p).split('/').pop())}</h3><a class="link row" href="#screen/${p.screen}">Open screen ${icon('ArrowUpRight')}</a></div>
    <svg viewBox="0 0 1280 800" width="100%"><image href="/screens/${p.image}.jpg" width="1280" height="800"/><polygon stroke="#2454d8" stroke-width="5" fill="#2454d819" points="${JSON.parse(p.region).join(' ')}"/></svg>
    <div class="row between"><h3>Rater reports</h3><small>${reports.length} on this region</small></div>
    ${reports.map((r) => `<article><div class="row between"><strong>${esc(r.name)}</strong><small>${r.rater ? 'Rater ' + r.rater : 'Human'}</small></div><p>${esc(r.reason)}</p></article>`).join('')}
@@ -925,8 +946,20 @@ function qualityPanel(s) {
   return `<div class="stack spaced"><strong>Visual quality · ${q.score}/6 · ${esc(q.state)}</strong>
     <small>Polish ${polish}/2 · Completeness ${completeness}/2 · Content ${content}/2</small>
     <p>${esc(reason)}</p>
-    ${q.state === 'held' ? '<p>Approval requires at least 4/6 and no zeros. This screen is outside the export.</p>' +
+    ${q.state === 'held' ? (s.source ? '<p>Web captures need a clear product interface, full marks for polish and at least 5/6 overall. This screen is outside the export.</p>' : '<p>Approval requires at least 4/6 and no zeros. This screen is outside the export.</p>') +
       (s.excluded ? '' : button('approve-quality', 'Check', 'Approve for rating', 'primary')) : ''}</div>`
+}
+
+function sourceLink(s) {
+  if (!s.source) return `<a class="muted row ellipsis" title="${esc(sourceName(s))} · ${esc(s.route)}" target="_blank" rel="noopener" href="https://github.com/${esc(s.repo)}/tree/${s.sha}">${esc(sourceName(s))} · ${esc(s.route)} · ${esc(s.license)} ↗</a>`
+  const {url, kind, originalUrl, capturedAt, interaction} = s.source
+  const caption = [sourceName(s), sourceKinds[kind], time(capturedAt),
+    interaction?.button || interaction?.key || interaction?.input].filter(Boolean).join(' · ')
+  return `<div class="row"><a class="muted ellipsis" href="${esc(url)}" target="_blank" rel="noreferrer" title="${esc(url)}">${esc(caption)} ↗</a>
+    ${originalUrl ? `<a class="link" target="_blank" rel="noreferrer" href="${esc(originalUrl)}">Original ↗</a>` : ''}</div>`
+}
+function exclusionLabel(s) {
+  return (s.excluded ? 'Restore ' : 'Exclude ') + (s.source ? 'source' : 'repository')
 }
 
 async function openEditor(id) {
@@ -949,7 +982,7 @@ async function openEditor(id) {
   }
   const blocked = ['pending', 'held'].includes(s.quality?.state)
   main.className = 'compact'
-  main.innerHTML = `<div class="row between review-head"><div class="row grow">${button('back', 'ArrowLeft', '', '', fromBook ? 'Back to codebook' : 'Back to screens')}<div class="grow"><h2 class="ellipsis" title="${esc(nameOf(s))}">${esc(nameOf(s))} <small>Screen #${s.id}</small></h2><a class="muted row ellipsis" title="${esc(s.repo)} · ${esc(s.route)}" target="_blank" rel="noopener" href="https://github.com/${esc(s.repo)}/tree/${s.sha}">${esc(s.repo)} · ${esc(s.route)} · ${esc(s.license)} ↗</a></div></div>${button('exclude', '', s.excluded ? 'Restore repository' : 'Exclude repository', 'plain')}${blocked ? '' : button('save', 'Check', 'Save review', 'primary')}</div>
+  main.innerHTML = `<div class="row between review-head"><div class="row grow">${button('back', 'ArrowLeft', '', '', fromBook ? 'Back to codebook' : 'Back to screens')}<div class="grow"><h2 class="ellipsis" title="${esc(nameOf(s))}">${esc(nameOf(s))} <small>Screen #${s.id}</small></h2>${sourceLink(s)}</div></div>${button('exclude', '', exclusionLabel(s), 'plain')}${blocked ? '' : button('save', 'Check', 'Save review', 'primary')}</div>
  ${s.excluded ? '<p class="amber">Excluded · ' + esc(s.excluded) + '</p>' : ''}<div class="editor"><section class="workspace"><div class="row bar"><div class="segments" id="modes"></div>${button('undo', 'Undo2', '', 'plain', 'Undo')}${button('visible', 'Eye', '', 'plain', 'Toggle regions')}<div class="row push">${button('out', 'Minus', '', 'plain', 'Zoom out')}<span id="zoom">Fit</span>${button('in', 'Plus', '', 'plain', 'Zoom in')}</div></div><div class="mat"><svg id="canvas" viewBox="0 0 1280 800" width="100%"><image href="/screens/${s.image}.jpg" width="1280" height="800"/><g id="shapes"></g><polyline id="draft" stroke="#2454d8" stroke-width="3" fill="#2454d833"/></svg></div><div class="hint row between"><span id="hint"></span><span>1280 × 800</span></div></section>
  <section class="inspector">${qualityPanel(s)}<div class="row between"><h3>Annotations</h3>${pill('α ' + num(s.report?.alpha))}</div><div class="stack spaced"><select id="source" aria-label="Annotation source"><option value="current">Current · ${s.history.length?'Human':s.assisted?.length?'Assisted':'Consensus'}</option>${(s.assisted||[]).map(r=>'<option value="a'+r.id+'">Assisted review '+r.id+'</option>').join('')}<option value="consensus">Machine consensus</option>${s.ratings
    .filter((r) => r.labels)
@@ -1225,6 +1258,90 @@ function modal(name, body, submit, fn, destructive = false) {
     }
   }
 }
+function matchingSources() {
+  return [...dialog.querySelectorAll('.source-list > :not([hidden]) [name="webSource"]')]
+}
+
+function updateSelection() {
+  const n = dialog.querySelectorAll('[name="webSource"]:checked').length
+  const visible = matchingSources()
+  const filtered = !!$('#sourceSearch').value.trim()
+  $('#selectedCount').textContent = count(n, 'source') + ' selected'
+  const control = $('[data-act="select-sources"]')
+  control.disabled = !visible.length
+  control.textContent = (visible.length && visible.every(box => box.checked) ? 'Clear ' : 'Select ') +
+    (filtered ? count(visible.length, 'match', 'matches') : 'all')
+  control.title = control.textContent
+  control.setAttribute('aria-label', control.textContent)
+  $('dialog .primary').disabled = !n
+}
+
+function filterSources() {
+  const term = $('#sourceSearch').value.toLowerCase().trim()
+  const list = $('.source-list')
+  for (const row of list.children)
+    row.hidden = !row.textContent.toLowerCase().includes(term)
+  list.scrollTop = 0
+  $('#noSources').hidden = !!matchingSources().length
+  updateSelection()
+}
+
+function batchFields() {
+  const kind = $('#batchKind').value
+  $('#error').textContent = ''
+  $('#batchFields').onchange = null
+  $('dialog .primary').disabled = false
+  if (kind === 'github') {
+    $('#batchFields').innerHTML = `<p>Search public GitHub projects with recognized open-source licenses. Each request can select one new repository.</p>
+ <div class="batch-fields"><label>Repository requests<input id="amount" type="number" inputmode="numeric" value="16" required min="1" max="2000"></label>
+ <label>Max screens per repository<select id="limit">${options([1, 2, 3, 4, 5], 1)}</select></label></div>
+ <div><div class="row between"><label for="topics">GitHub topics</label>${button('topics', '', 'Reset to ' + state.topics.length + ' defaults', 'plain link')}</div>
+ <textarea id="topics" autocapitalize="none" autocorrect="off" rows="5">${esc(state.topics.join(', '))}</textarea>
+ <p>Separate topics with commas or spaces. ${state.coverageAware ? 'Requests target entries on the fewest screens first. Topics can repeat. Custom lists limit which entries can be targeted.' : 'Topics rotate in order.'}</p></div>
+ <p class="note">Opus may use public source excerpts and mock data for setup. Claude Code receives screenshots and DOM hints for labeling. Visual duplicates are skipped.</p>`
+    return
+  }
+  const docs = kind === 'documentation'
+  if (!state.catalog) {
+    $('#batchFields').innerHTML = '<p>Restart Atlas Lab to enable web collection.</p>'
+    $('dialog .primary').disabled = true
+    return
+  }
+  const list = state.catalog
+    .filter(item => item.kind === kind)
+    .sort((a, b) => a.company.localeCompare(b.company, 'en'))
+  $('#batchFields').innerHTML = `
+    <p>${docs ? 'Find product screenshots in help articles. Atlas keeps the original images and rates a fitted copy without DOM hints.' : 'Capture public views in a fresh browser without signing in. Atlas saves the visible DOM alongside each screenshot.'}</p>
+    <div><input type="search" id="sourceSearch" aria-label="Find a company or product" placeholder="Search ${list.length} sources by company or product…">
+    <div class="row between"><strong id="selectedCount" aria-live="polite"></strong>${button('select-sources', '', 'Select all', 'plain link')}</div>
+    <div class="source-list">${list.map(item => `<div class="row between">
+      <label class="check grow"><input name="webSource" type="checkbox" value="${esc(item.id)}"><span>${esc(item.company)} <small>${esc(item.product)}</small></span></label>
+      <a href="${esc(item.url)}" title="Open ${esc(item.product)}" aria-label="Open ${esc(item.product)}" target="_blank" rel="noreferrer">${icon('ArrowUpRight')}</a></div>`).join('')}</div>
+    <p id="noSources" hidden>No matching companies or products.</p></div>
+    <label>Max screens per source<select id="limit">${options([1,2,3,4,5], 3)}</select></label>
+    <p class="note">Claude receives screenshots${docs ? '' : ' and visible DOM hints'} for review. Check each source’s terms before collection and reuse. Approved screens enter the export with reuse marked unreviewed.</p>`
+  $('#sourceSearch').oninput = filterSources
+  $('#batchFields').onchange = updateSelection
+  updateSelection()
+}
+
+function newBatch() {
+  modal('New batch', `<label>Collection source<select id="batchKind">${Object.entries(sourceKinds).map(([id,name]) => `<option value="${id}">${name}</option>`).join('')}</select></label>
+    <div id="batchFields" class="stack"></div>`, 'Queue batch', async () => {
+    const kind = $('#batchKind').value
+    const limit = +$('#limit').value
+    if (kind !== 'github' && !state.catalog) throw Error('Restart Atlas Lab to enable web collection.')
+    const request = kind === 'github'
+      ? {n: +$('#amount').value, limit, topics: $('#topics').value.toLowerCase().split(/[,\s]+/).filter(Boolean)}
+      : {kind, limit, sources: [...dialog.querySelectorAll('[name="webSource"]:checked')].map(input => input.value)}
+    await api('batch', request)
+    page = 0
+    location.hash = 'pipeline'
+    await refresh(true)
+  })
+  $('#batchKind').onchange = batchFields
+  batchFields()
+}
 async function action(a, arg) {
   const e = editor
   switch (a) {
@@ -1283,30 +1400,13 @@ async function action(a, arg) {
       $('#topics').value = state.topics.join(', ')
       return
     case 'batch':
-      return modal(
-        'New batch',
-        `<p>Search public GitHub projects with recognized open-source licenses. Each request can select one new repository.</p>
- <div class="batch-fields"><label>Repository requests<input id="amount" type="number" inputmode="numeric" value="16" required min="1" max="2000"></label>
- <label>Max screens per repository<select id="limit">${options([1, 2, 3, 4, 5], 1)}</select></label></div>
- <div><div class="row between"><label for="topics">GitHub topics</label>${button('topics', '', 'Reset to ' + state.topics.length + ' defaults', 'plain link')}</div>
- <textarea id="topics" autocapitalize="none" autocorrect="off" rows="5">${esc(state.topics.join(', '))}</textarea>
- <p>Separate topics with commas or spaces. ${state.coverageAware ? 'Topics likely to yield rare patterns get priority and may repeat.' : 'Topics rotate in order.'}</p></div>
- <p class="note">Opus may use public source excerpts and mock data for setup. Claude Code receives screenshots and DOM hints for labeling. Visual duplicates are skipped.</p>`,
-        'Queue batch',
-        async () => {
-          await api('batch', {
-            n: +$('#amount').value,
-            limit: +$('#limit').value,
-            topics: $('#topics')
-              .value.toLowerCase()
-              .split(/[,\s]+/)
-              .filter(Boolean),
-          })
-          page = 0
-          location.hash = 'pipeline'
-          await refresh(true)
-        },
-      )
+      return newBatch()
+    case 'select-sources': {
+      const boxes = matchingSources()
+      const all = boxes.every(box => box.checked)
+      for (const box of boxes) box.checked = !all
+      return updateSelection()
+    }
     case 'close':
       return dialog.close()
     case 'pause':
@@ -1370,11 +1470,11 @@ async function action(a, arg) {
     case 'exclude':
       if (editing) return toast('Save your edits before changing inclusion.')
       return modal(
-        e.s.excluded ? 'Restore repository' : 'Exclude repository',
+        exclusionLabel(e.s),
         e.s.excluded
-          ? `<p>Include all screens from ${esc(e.s.repo)} in the dataset, agreement report, calibration examples and export again?</p><p class="note">Reason for exclusion<br>${esc(e.s.excluded)}</p>`
-          : `<p>All screens from ${esc(e.s.repo)} will leave the dataset, agreement report, calibration examples and export. You can restore them from Excluded.</p><label>Reason for exclusion<textarea id="reason" maxlength="500" required></textarea></label>`,
-        e.s.excluded ? 'Restore repository' : 'Exclude repository',
+          ? `<p>Include all screens from ${esc(sourceName(e.s))}${e.s.source ? ' in this batch' : ''} in the dataset, agreement report, calibration examples and export again?</p><p class="note">Reason for exclusion<br>${esc(e.s.excluded)}</p>`
+          : `<p>All screens from ${esc(sourceName(e.s))}${e.s.source ? ' in this batch' : ''} will leave the dataset, agreement report, calibration examples and export. You can restore them from Excluded.</p><label>Reason for exclusion<textarea id="reason" maxlength="500" required></textarea></label>`,
+        exclusionLabel(e.s),
         async () => {
           await api('exclude', {
             id: e.s.id,

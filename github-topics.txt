@@ -7,3 +7,13 @@ real-estate, project-management, openstreetmap, password-generator, color-picker
 storefront, dashboard, route-planner, meme-generator, css-gradient, comments, pomodoro, knowledge-base, pokedex, cryptocurrency, unit-converter, calculator, news-website, metronome, mind-map, memory-game
 wishlist, task-manager, world-clock, login-form, svg-editor, online-chat, countdown-timer, notes-app, bookmark-manager, data-table, base64, math-game, wedding-website, podcast-player, maze-generator, platformer
 jupyter-notebook, collaborative-editor, realtime-chat, instagram-stories, code-completion, bottom-sheet, ticket-booking, pivot-table, product-configurator, video-editor, ai-agent, image-generator, gantt, 3d-viewer, onboarding, notification-center
+crossfilter, linked-charts, brushing-and-linking, fisheye-lens, focus-context, image-magnifier, notebook-editor, computational-notebook, product-comparison, comparison-table, file-explorer, web-file-manager
+kanban-board, trello-clone, todo-list, todo-app, collaborative-whiteboard, multiplayer-cursors, pdf-annotation, image-annotation, nested-comments, comment-system, emoji-reactions, reaction-picker
+video-conferencing, meeting-app, music-playlist, audio-player, story-viewer, web-stories, node-editor, workflow-builder, react-flow, ai-image-generator, text-to-image, ai-code-completion
+inline-completion, ai-search, chat-with-pdf, chatgpt-clone, ai-chatbot, form-wizard, step-form, mapbox, leaflet-map, model-viewer, gltf-viewer, seat-selection
+movie-ticket-booking, toast-notification, snackbar, command-palette, command-menu, bottom-drawer, swipeable-drawer, popover, popover-menu, stepper, progress-steps, appointment-scheduler
+meeting-scheduler, gantt-chart-component, project-planner, faceted-search, instantsearch, search-engine, search-ui, approval-workflow, leave-management-system, reservation-system, appointment-booking, confirmation-dialog
+confirm-modal, audit-log, activity-feed, user-management, permissions-manager, revision-history, version-control, notification-inbox, mail-client, guided-tour, product-tour, product-customizer
+3d-configurator, video-editing, timeline-editor, pricing-plans, subscription-plans, spreadsheet-editor, data-grid, pivot-grid, task-automation, ai-assistant, master-detail, product-recommendation
+movie-recommendation, order-tracking, autocomplete, typeahead, tag-input, tags-input, tooltip, tooltips, accordion, faq, image-slider, carousel
+dashboard-template, file-uploader, file-upload, star-rating, undo-redo, settings-page, navigation-menu, pagination, alert-banner

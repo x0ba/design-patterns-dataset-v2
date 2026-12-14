@@ -1,25 +1,46 @@
+import { collectWeb } from './web.mjs'
 import { assist } from './feedback.mjs'
 import { scoreScreen } from './quality.mjs'
 import { ask } from './rate.mjs'
 import { policy } from './resilience.mjs'
-import { get, set, run, one, cmd, tx } from './db.mjs'
+import { nextCapture } from './discovery.mjs'
+import { get, set, run, one, all, cmd, tx } from './db.mjs'
 import { discover, capture, recoverSetups } from './collect.mjs'
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+
+function nextJob(kind) {
+  const now = Date.now()
+  if (kind !== 'setup' && kind !== 'capture')
+    return one(
+      "select * from jobs where stage='queued' and kind=? and due<=? order by id limit 1",
+      kind,
+      now,
+    )
+  const queue = all(
+    `select j.*,r.topic from jobs j join repos r on j.target=r.name
+      where j.stage='queued' and j.kind=? and j.due<=?
+        and r.name not in (select repo from excluded) order by j.id`,
+    kind,
+    now,
+  )
+  const j = nextCapture(queue.filter((row) => row.batch === queue[0].batch))
+  if (j?.focus)
+    j.payload = JSON.stringify({ ...JSON.parse(j.payload), focus: j.focus })
+  return j
+}
+
 export async function loop(kind, handler) {
   while (true) {
     await sleep(kind === 'discover' ? 2200 : 600)
     const quota = ['setup', 'quality', 'assist'].includes(kind) ? 'rate' : kind
     if (get('paused') === '1' || Number(get(quota + 'Until')) > Date.now())
       continue
-    const j = one(
-      "select * from jobs where stage='queued' and kind=? and due<=? order by id limit 1",
-      kind,
-      Date.now(),
-    )
+    const j = nextJob(kind)
     if (!j) continue
     if (
       !run(
-        "update jobs set stage='running' where id=? and stage='queued'",
+        "update jobs set stage='running',payload=? where id=? and stage='queued'",
+        j.payload,
         j.id,
       ).changes
     )
@@ -79,7 +100,7 @@ export async function loop(kind, handler) {
           error,
           j.id,
         )
-        if (!retry && ['capture', 'setup'].includes(kind))
+        if (!retry && ['capture', 'setup', 'web'].includes(kind))
           run("update repos set status='failed' where name=?", j.target)
       })
     }
@@ -89,6 +110,7 @@ export function start(rate) {
   run("update jobs set stage='queued' where stage='running'")
   if (rate) recoverSetups()
   loop('discover', discover)
+  loop('web', collectWeb)
   loop('capture', capture)
   loop('capture', capture)
   if (rate) {

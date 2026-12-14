@@ -2,7 +2,13 @@ import { prepare } from './setup.mjs'
 import { bundle } from './assets.mjs'
 import { all, cmd, run, one, job, tx, json, hash, dir } from './db.mjs'
 import fs from 'node:fs'
-import { topics, plan, searches, shuffle } from './discovery.mjs'
+import {
+  topics,
+  defaultTopics,
+  planRequests,
+  searches,
+  shuffle,
+} from './discovery.mjs'
 import {
   fingerprint,
   signature,
@@ -12,15 +18,18 @@ import {
   remember,
 } from './similarity.mjs'
 export { topics }
-export function batch(n, terms = topics, limit = 1) {
-  const b = Math.max(
+export function nextBatch() {
+  return Math.max(
     Date.now(),
     (one('select max(batch) n from jobs').n || 0) + 1,
   )
-  const order = plan(n, terms)
+}
+export function batch(n, terms = defaultTopics(), limit = 1) {
+  const b = nextBatch()
+  const order = planRequests(n, terms)
   const first = Math.random() < 0.5 ? 0 : 1
-  order.forEach((term, i) =>
-    job(b, 'discover', term, { limit, keyword: (i + first) % 2 === 1 }),
+  order.forEach(({ term, focus }, i) =>
+    job(b, 'discover', term, { limit, focus, keyword: (i + first) % 2 === 1 }),
   )
   return b
 }
@@ -61,7 +70,7 @@ export function hasWebEntry(tree) {
 }
 export async function discover(
   j,
-  { limit, keyword = false },
+  { limit, keyword = false, focus },
   api = gh,
   fetch = cmd,
 ) {
@@ -139,7 +148,7 @@ export async function discover(
           'queued',
           limit,
         )
-        job(j.batch, setup ? 'setup' : 'capture', name)
+        job(j.batch, setup ? 'setup' : 'capture', name, { focus })
         run("update jobs set stage='done',error=? where id=?", message, j.id)
       })
       return message
@@ -151,8 +160,9 @@ export async function discover(
       ' licensed results',
   )
 }
-export async function capture(j) {
+export async function capture(j, { focus } = {}) {
   const repo = one('select * from repos where name=?', j.target)
+  repo.focus = focus
   const archive = await cmd('curl', [
     '-fsSL',
     '--max-filesize',
@@ -181,6 +191,8 @@ export async function capture(j) {
       '--pids-limit=256',
       '-e',
       'SCREENS=' + repo.limitN,
+      '-e',
+      'ATLAS_FOCUS=' + (focus || ''),
     ]
     if (j.kind === 'setup') {
       result = await prepare(
@@ -210,6 +222,10 @@ export async function capture(j) {
     await cmd('docker', ['rm', '-f', name]).catch(() => {})
     throw e
   }
+  return ingest(j, repo, result)
+}
+
+export async function ingest(j, repo, result) {
   if (!Array.isArray(result) || !result.length) throw Error('No screens')
   await indexScreens()
   const shots = []
@@ -246,6 +262,22 @@ export function saveScreens(j, repo, shots) {
           json(s.nodes),
         ).lastInsertRowid,
       )
+      if (j.kind === 'web') {
+        if (s.raw) {
+          const original = Buffer.from(s.raw, 'base64')
+          s.source.originalHash = hash(original)
+          fs.mkdirSync(dir + '/originals', { recursive: true })
+          fs.writeFileSync(dir + '/originals/' + s.source.originalHash, original)
+        }
+        run('insert into screen_sources values(?,?)', id, json(s.source))
+      }
+      if (repo.focus)
+        run(
+          'insert into capture_context(screen,focus,interaction) values(?,?,?)',
+          id,
+          repo.focus,
+          json(s.interaction || null),
+        )
       if (s.dom?.length)
         run(
           'insert into screen_dom(screen,snapshot) values(?,?)',
@@ -276,7 +308,10 @@ export function saveScreens(j, repo, shots) {
 
 function queueSetup(j, diagnostic) {
   return tx(() => {
-    job(j.batch, 'setup', j.target, { diagnostic: diagnostic.slice(0, 800) })
+    job(j.batch, 'setup', j.target, {
+      focus: JSON.parse(j.payload)?.focus,
+      diagnostic: diagnostic.slice(0, 800),
+    })
     const message = 'Queued Opus setup after static capture failed'
     run("update repos set status='queued' where name=?", j.target)
     run("update jobs set stage='done',error=? where id=?", message, j.id)

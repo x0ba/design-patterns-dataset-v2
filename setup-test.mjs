@@ -115,6 +115,7 @@ async function fixture(
   files,
   plan,
   agent = async () => ({ answer: plan, usage: {} }),
+  focus,
 ) {
   const base = dir + '/' + name
   for (const [file, body] of Object.entries(files)) {
@@ -140,7 +141,8 @@ async function fixture(
     '--security-opt=no-new-privileges',
     '--pids-limit=256',
   ]
-  return prepare({ name }, archive, flags, '', agent)
+  if (focus) flags.push('-e', 'ATLAS_FOCUS=' + focus, '-e', 'SCREENS=2')
+  return prepare({ name, focus }, archive, flags, '', agent)
 }
 test('workspace starts using system Node, waits for delayed UI and sets locale', async () => {
   const [screen] = await fixture(
@@ -278,4 +280,25 @@ test('offline installs use compatible lock versions and omit auto-loaded plugins
     )
     assert.equal(screen.text, '7.5.4')
   }
+})
+
+test('capture opens only a matching demo before recording DOM and pixels', async () => {
+  const [demo, form] = await fixture(
+    'reveal',
+    {
+      'index.html': `<button onclick="document.querySelector('output').textContent='Saved'">Show toast</button><output></output>`,
+      'form.html': `<form><button type="button" onclick="this.textContent='Clicked'">Show toast</button></form>`,
+    },
+    {},
+    async (prompt) => {
+      assert.match(prompt, /"preferredView":\{"name":"Toast"/)
+      return { answer: { routes: ['/', '/form.html'] }, usage: {} }
+    },
+    'toast',
+  )
+  assert.deepEqual(demo.interaction, { method: 'click', label: 'Show toast' })
+  assert.match(demo.text, /Saved/)
+  assert.ok(demo.dom.some(([, , , , text]) => text === 'Saved'))
+  assert.equal(form.interaction, undefined)
+  assert.doesNotMatch(form.text, /Clicked/)
 })

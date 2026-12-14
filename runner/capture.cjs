@@ -201,6 +201,8 @@ async function main() {
       }
       if (missing.length >= 3)
         throw Error('Missing ' + missing.length + ' scripts or stylesheets')
+      const interaction = await require('./reveal.cjs')(page, process.env.ATLAS_FOCUS)
+        .catch(() => undefined)
       const info = (last = await page.evaluate((dynamic) => {
         const nodes = [],
           links = []
@@ -297,6 +299,7 @@ async function main() {
       })
       screens.push({
         route,
+        interaction,
         title: info.title,
         nodes: info.nodes,
         dom,

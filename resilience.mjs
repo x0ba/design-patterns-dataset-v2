@@ -23,6 +23,7 @@ export function cliError(stdout, stderr, error) {
 }
 export function policy(kind, tries, e, now) {
   const limited =
+    kind !== 'web' &&
     (kind !== 'setup' || e.fromClaude) &&
     (/rate.limit|too many requests|\b429\b|usage limit|overloaded|hit your limit|login required|not logged in|token expired|invalid api key|out of extra usage/i.test(
       e.message,
@@ -32,6 +33,9 @@ export function policy(kind, tries, e, now) {
     limited ||
     (tries < (kind === 'rate' ? 5 : kind === 'setup' ? 1 : 2) &&
       !/No new browser/.test(e.message) &&
+      !(
+        kind === 'web' && /HTTP (401|403|429)|No new qualifying/.test(e.message)
+      ) &&
       !(
         ['setup', 'capture'].includes(kind) &&
         /^curl: \(63\) Exceeded the maximum allowed file size/.test(e.message)

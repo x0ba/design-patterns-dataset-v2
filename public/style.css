@@ -1612,7 +1612,7 @@ td details[open] summary {
   width: 17px;
   height: 17px;
 }
-dialog:has(#topics) {
+dialog:has(#batchKind) {
   width: min(604px, 94vw);
 }
 dialog h2 {
@@ -1826,3 +1826,34 @@ td .pill {
 .correction { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 16px; margin: 12px 0 }
 .correction svg { display: block; margin-top: 8px; border: 1px solid var(--line); border-radius: 8px }
 @media(max-width:680px){ .correction { grid-template-columns: 1fr } }
+
+.source-list {
+  max-height: clamp(132px, 30dvh, 320px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border-block: 1px solid var(--line);
+}
+.source-list > [hidden] {
+  display: none;
+}
+.source-list > .row + .row {
+  border-top: 1px solid var(--line);
+}
+.source-list .check {
+  padding: 10px 0;
+  cursor: pointer;
+}
+.source-list small {
+  margin-left: 4px;
+  font-weight: 400;
+}
+.source-list a {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  color: var(--muted);
+}
+.source-list a:hover {
+  color: var(--ink);
+}
