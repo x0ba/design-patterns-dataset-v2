@@ -26,20 +26,7 @@ module.exports = async function setup(root, plan) {
     if (target !== cwd && !fs.existsSync(target + '/node_modules'))
       fs.symlinkSync(cwd + '/node_modules', target + '/node_modules')
   }
-  for (const patch of plan.patches) {
-    const file = path.resolve(cwd, patch.file)
-    if (!file.startsWith(root + '/')) throw Error('Invalid patch path')
-    fs.mkdirSync(path.dirname(file), { recursive: true })
-    if (patch.find) {
-      const source = fs.readFileSync(file, 'utf8')
-      if (!source.includes(patch.find))
-        throw Error('Patch target missing: ' + patch.file)
-      fs.writeFileSync(
-        file,
-        source.replace(patch.find, () => patch.text),
-      )
-    } else fs.writeFileSync(file, patch.text, { flag: 'wx' })
-  }
+  applyPatches(root, cwd, plan.patches)
   // Frameworks such as Vue CLI discover plugins by reading package.json.
   // Keep their view of the disposable app in sync with omitted packages.
   const manifest = cwd + '/package.json'
@@ -76,3 +63,21 @@ module.exports = async function setup(root, plan) {
   if (!plan.command) return { root: cwd }
   return require('./services.cjs')(plan, cwd)
 }
+
+function applyPatches(root, cwd, patches) {
+  for (const patch of patches) {
+    const file = path.resolve(cwd, patch.file)
+    if (!file.startsWith(root + '/')) throw Error('Invalid patch path')
+    fs.mkdirSync(path.dirname(file), { recursive: true })
+    if (patch.find) {
+      const source = fs.readFileSync(file, 'utf8')
+      if (!source.includes(patch.find))
+        throw Error('Patch target missing: ' + patch.file)
+      fs.writeFileSync(
+        file,
+        source.replace(patch.find, () => patch.text),
+      )
+    } else fs.writeFileSync(file, patch.text, { flag: 'wx' })
+  }
+}
+module.exports.applyPatches = applyPatches

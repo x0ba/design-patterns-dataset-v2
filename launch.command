@@ -25,6 +25,8 @@ for p in "$HOME/.local/bin" /usr/local/bin /Applications/ChatGPT.app/Contents/Re
 done
 export PATH
 node -e 'require("node:sqlite")'
+[ -x node_modules/.bin/next ] || npm ci
+npm run build
 docker build -t atlas-capture runner
 mkdir -p "${ATLAS_DATA:-data}"
 exec node server.mjs

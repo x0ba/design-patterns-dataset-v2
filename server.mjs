@@ -1,3 +1,9 @@
+import { labelModels } from './label-provenance.mjs'
+import { authorize } from './access.mjs'
+import { evidence, matchEvidence } from './ui/evidence.mjs'
+import * as design from './counterfactual/api.mjs'
+import { preview } from './counterfactual/preview.mjs'
+import { worker as designWorker } from './counterfactual/engine.mjs'
 import {
   dashboard,
   decide,
@@ -29,17 +35,17 @@ import { batch } from './collect.mjs'
 import { defaultTopics } from './discovery.mjs'
 import { start, loop } from './worker.mjs'
 import { approveScreen } from './quality.mjs'
+import { models, selection, chooseModel, authStatus, quotaKey } from './ai.mjs'
 import { rate } from './rate.mjs'
 import { validate, krippendorff, masi } from './agreement.mjs'
-const port = Number(process.env.PORT || 4317),
-  loopback = /^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/i
+const port = Number(process.env.PORT || 4317)
 const parse = (s) => (s ? JSON.parse(s) : null)
 function check(test, msg = 'Invalid request') {
   if (!test) throw Error(msg)
 }
 function screen(id) {
   const s = one(
-    'select s.*,r.topic,r.sha,r.license,(select plan from setups where repo=s.repo order by id desc limit 1) setup,(select reason from excluded where repo=s.repo) excluded from screens s join repos r on r.name=s.repo where s.id=?',
+    'select s.*,r.batch,r.topic,r.sha,r.license,(select plan from setups where id=(select setup from screen_setups where screen=s.id)) setup,(select reason from excluded where repo=s.repo) excluded from screens s join repos r on r.name=s.repo where s.id=?',
     id,
   )
   check(s, 'Unknown screen')
@@ -54,11 +60,17 @@ function screen(id) {
   s.report = parse(s.report)
   s.nodes = parse(s.nodes)
   s.examples = parse(s.examples)
+  const provenance = all(
+    'select * from label_provenance where screen=? order by proposal,assisted,rater,call',
+    id,
+  )
+  s.labelModels = labelModels(provenance)
   s.ratings = all(
     'select * from ratings where screen=? order by rater',
     id,
   ).map((r) => ({
     ...r,
+    labelModels: labelModels(provenance.filter(p => p.rater === r.rater)),
     raw: parse(r.raw),
     labels: parse(r.labels),
     usage: parse(r.usage),
@@ -81,10 +93,12 @@ function screen(id) {
   ).map((r) => ({
     ...r,
     labels: parse(r.labels),
+    labelModels: labelModels(provenance.filter(p => p.assisted === r.id)),
     context: parse(r.context),
     usage: parse(r.usage),
   }))
   s.holdout = !!one('select 1 from holdouts where screen=?', id)
+  s.labelSource = s.history.length ? 'human' : s.assisted.length ? 'assisted' : s.report ? 'consensus' : null
   const rows = codings(id)
   s.codingRevision = rows.map((r) => r.id).join(',')
   s.labels = applyCodings(
@@ -95,7 +109,11 @@ function screen(id) {
   const byReport = new Map(
     rows.map((r) => [
       r.id,
-      { id: 'addition-' + r.root, attrs: parse(r.attrs) },
+      {
+        id: 'addition-' + r.root,
+        attrs: parse(r.attrs),
+        labelModels: labelModels(provenance.filter(p => p.proposal === r.id)),
+      },
     ]),
   )
   s.proposals = all(
@@ -119,40 +137,54 @@ function state() {
   const screens =
     all(`select s.id,repo,route,title,image,topic,repos.batch,q.score,
  (select json_extract(metadata,'$.id') from screen_sources where screen=s.id) sourceId,(select max(id) from assisted where screen=s.id) assisted,
- case when j.stage='failed' then 'failed' else q.state end quality,(select mocked from setups where repo=s.repo order by id desc limit 1) mocked,(select reason from excluded where repo=s.repo) excluded,report is not null done,json_extract(report,'$.alpha') alpha,
+ case when j.stage='failed' then 'failed' else q.state end quality,(select mocked from setups where id=(select setup from screen_setups where screen=s.id)) mocked,(select reason from excluded where repo=s.repo) excluded,report is not null done,json_extract(report,'$.alpha') alpha, json_extract(report,'$.observed') observed,
  (select count(*) from ratings where screen=s.id and labels is not null) raters,
  (select count(distinct l.root) from proposals p join proposal_links l on l.report=p.id
   join proposals parent on parent.id=l.root where p.screen=s.id and p.state='open' and parent.state='open') gaps,
  (select count(*) from reviews where screen=s.id) edits,
- coalesce((select json_array_length(labels) from reviews where screen=s.id order by id desc limit 1),(select json_array_length(labels) from assisted where screen=s.id order by id desc limit 1),json_array_length(report,'$.consensus')) labels
+ coalesce((select labels from reviews where screen=s.id order by id desc limit 1),(select labels from assisted where screen=s.id order by id desc limit 1),json_extract(report,'$.consensus')) labels
  from screens s join repos on repo=name left join quality q on q.screen=s.id left join jobs j on j.id=q.job order by s.id desc`)
-  if (one('select 1 from proposal_links where attrs is not null limit 1')) {
-    const counts = new Map(
-      retainedLabels(true).map((r) => [r.id, parse(r.labels).length]),
-    )
-    for (const s of screens) if (counts.has(s.id)) s.labels = counts.get(s.id)
+  const coded = new Map(retainedLabels(true).map(r => [r.id, r.labels]))
+  for (const screen of screens) {
+    const labels = parse(coded.get(screen.id) ?? screen.labels)
+    screen.labels = labels?.length ?? null
+    screen.unknown = labels?.filter(l => l.id === '?').length ?? null
   }
   const usage = one(
     `select sum(json_extract(u.value,'$.inputTokens')+json_extract(u.value,'$.cacheReadInputTokens')+json_extract(u.value,'$.cacheCreationInputTokens')) total,sum(json_extract(u.value,'$.cacheReadInputTokens')) cached,sum(json_extract(u.value,'$.outputTokens')) output from (select usage from assisted union all select usage from ratings union all select usage from setups union all select usage from setup_attempts where setup is null union all select usage from quality union all select usage from proposal_usage),json_each(usage) u`,
   )
+  const ai = selection()
+  const quota = quotaKey(ai)
   const value = {
+    ai,
+    models,
     screens,
     topics: defaultTopics(),
     catalog,
     coverageAware: true,
+    counterfactuals: true,
     setupReporting: true,
     usage,
     version: get('version'),
     paused: get('paused') === '1',
-    quota: parse(get('quota')),
-    until: Number(get('rateUntil') || 0),
-    reason: get('rateReason'),
+    quota: ai.provider === 'claude' ? parse(get('quota')) : null,
+    until: Number(get(quota + 'Until') || 0),
+    reason: get(quota + 'Reason'),
     discoveryUntil: Number(get('discoverUntil') || 0),
     jobs: all('select kind,stage,count(*) n from jobs group by kind,stage'),
-    batches:
-      all(`select batch,coalesce(json_extract(payload,'$.kind'),'github') kind,count(*) requests,(select count(*) from repos r where r.batch=j.batch) selected,
- (select count(*) from repos r where r.batch=j.batch and r.name not in (select repo from excluded) and status in ('ready','labeled')) ready,
- (select count(*) from repos r where r.batch=j.batch and r.name not in (select repo from excluded) and status='labeled') labeled from jobs j where j.kind in ('discover','web') group by batch order by batch desc`),
+    // Legacy imports have repository batches but no discovery history.
+    batches: all(`with requests as (
+      select batch,coalesce(json_extract(payload,'$.kind'),'github') kind,count(*) requests
+      from jobs where kind in ('discover','web') group by batch
+    ), sources as (
+      select batch,count(*) selected,
+        count(*) filter(where e.repo is null and status in ('ready','labeled')) ready,
+        count(*) filter(where e.repo is null and status='labeled') labeled
+      from repos r left join excluded e on e.repo=r.name where batch is not null group by batch
+    )
+    select batch,coalesce(kind,'legacy') kind,requests,coalesce(selected,0) selected,
+      coalesce(ready,0) ready,coalesce(labeled,0) labeled
+    from requests full outer join sources using(batch) order by batch desc`),
     ...one(`select count(distinct case when parent.state='open' then l.root end) as open,
       count(*) filter(where l.root is null) as matching, count(*) as reports
       from proposals p join screens s on p.screen=s.id
@@ -167,14 +199,16 @@ function state() {
 }
 function stats() {
   const dims = {},
+    regionCounts = {},
     rows = [],
     byVersion = {}
   let classified = 0,
     unclassified = 0
   for (const s of all(
-    'select report,version from screens where report is not null and repo not in (select repo from excluded)',
+    'select id,report,version from screens where report is not null and repo not in (select repo from excluded)',
   )) {
     const r = parse(s.report)
+    regionCounts[s.id] = r.units.length
     for (const l of r.consensus) {
       if (l.id === '?') unclassified++
       else classified++
@@ -193,6 +227,7 @@ function stats() {
     }))
   return {
     ...krippendorff(rows),
+    regionCounts,
     classified,
     unclassified,
     dimensions: aggregate(dims, masi),
@@ -216,6 +251,8 @@ function action(path, b) {
       )
       return { batch: batch(b.n, t, b.limit) }
     }
+    case '/ai/model':
+      return chooseModel(b)
     case '/pause':
       set('paused', b.pause ? 1 : 0)
       return {}
@@ -325,36 +362,39 @@ function action(path, b) {
 const staticFiles = new Map([
   ['/index.html', 'text/html'],
   ['/app.js', 'text/javascript'],
+  ['/design.js', 'text/javascript'],
+  ['/design.css', 'text/css'],
   ['/style.css', 'text/css'],
   ['/icons.svg', 'image/svg+xml'],
   ['/inter.woff2', 'font/woff2'],
 ])
 const server = http.createServer(async (req, res) => {
   try {
-    const reqHost = req.headers.host?.toLowerCase()
-    check(loopback.test(reqHost || ''))
-    const u = new URL(req.url, 'http://' + reqHost),
-      path = u.pathname
+    res.setHeader('Cache-Control', 'private, no-store')
+    res.setHeader('Referrer-Policy', 'same-origin')
     res.setHeader('X-Content-Type-Options', 'nosniff')
     res.setHeader(
       'Content-Security-Policy',
-      "default-src 'self'; style-src 'self' 'unsafe-inline'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'",
+      "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
     )
+    const u = await authorize(req, res)
+    if (!u) return
+    const path = u.pathname
     const send = (data) => {
       res.setHeader('Content-Type', 'application/json')
       res.end(json(data))
     }
     if (req.method === 'POST') {
-      check(
-        req.headers.origin?.toLowerCase() === 'http://' + reqHost &&
-          req.headers['content-type'] === 'application/json',
-      )
+      check(req.headers['content-type'] === 'application/json')
       let raw = ''
       req.setEncoding('utf8')
       for await (const chunk of req) {
         raw += chunk
         check(raw.length < 5000000)
       }
+      if (path === '/ai/status') return send(await authStatus(JSON.parse(raw).provider))
+      if (path === '/cf/preview') return send(await preview(JSON.parse(raw)))
+      if (path.startsWith('/cf/')) return send(tx(() => design.action(path, JSON.parse(raw))))
       return send(tx(() => action(path, JSON.parse(raw))))
     }
     check(req.method === 'GET')
@@ -362,15 +402,23 @@ const server = http.createServer(async (req, res) => {
       res.writeHead(204)
       return res.end()
     }
+    if (path.startsWith('/cf/')) return await design.read(u,res,send)
     if (path === '/state') return send(state())
     if (path === '/book') return send(book())
-    if (path === '/labels')
-      return send(
-        retainedLabels().map(({ id, labels }) => ({
-          screen: id,
-          labels: parse(labels).map(({ id, p, attrs }) => ({ id, p, attrs })),
-        })),
+    if (path === '/labels') {
+      const provenance = Map.groupBy(all('select * from label_provenance order by screen,proposal,assisted,rater,call'), p => p.screen)
+      const withVotes = u.searchParams.has('evidence')
+      const reports = withVotes && new Map(
+        all('select id,report from eligible_screens where report is not null').map(s => [s.id, s.report]),
       )
+      return send(retainedLabels().map(({ id, labels }) => {
+        const regions = parse(labels).map(({ id, p, attrs }) => ({ id, p, attrs }))
+        const row = { screen: id, labelModels: labelModels(provenance.get(id) || []), labels: regions }
+        if (withVotes)
+          row.votes = matchEvidence(regions, evidence(parse(reports.get(id)))).map(u => u?.votes ?? null)
+        return row
+      }))
+    }
     if (path === '/diagram') {
       const svg = diagrams.get(u.searchParams.get('id'))
       check(svg, 'Unknown diagram')
@@ -425,6 +473,12 @@ const server = http.createServer(async (req, res) => {
       return res.end()
     }
     const file = path === '/' ? '/index.html' : path
+    const asset = /^\/_next\/static\/(?:[a-zA-Z0-9_-]+\/)+[a-zA-Z0-9_.-]+\.(js|css|woff2?)$/.exec(file)
+    if (asset || (file === '/index.html' && fs.existsSync('ui/out/index.html'))) {
+      const types = { js: 'text/javascript', css: 'text/css', woff2: 'font/woff2', woff: 'font/woff' }
+      res.setHeader('Content-Type', asset ? types[asset[1]] : 'text/html')
+      return res.end(fs.readFileSync('ui/out' + file))
+    }
     const shot = /^\/screens\/[0-9a-f]{64}\.jpg$/.test(file)
     const type = shot ? 'image/jpeg' : staticFiles.get(file)
     check(type)
@@ -437,7 +491,8 @@ const server = http.createServer(async (req, res) => {
 })
 server.listen(port, '127.0.0.1', () => {
   console.log('http://127.0.0.1:' + server.address().port)
-  if (!process.env.UI_ONLY) {
+  if (!process.env.UI_ONLY) designWorker()
+  if (!process.env.UI_ONLY && !process.env.CF_ONLY) {
     start(rate)
     loop('rate', rate)
     loop('rate', rate)

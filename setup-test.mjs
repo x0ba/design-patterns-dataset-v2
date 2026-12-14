@@ -160,6 +160,183 @@ test('workspace starts using system Node, waits for delayed UI and sets locale',
   )
   assert.equal(screen.text, 'Hydrated en-US')
 })
+
+test('capture and edits keep incompatible nested versions and the original setup', async () => {
+  const { capture } = await import('./collect.mjs')
+  const { job, run } = await import('./db.mjs')
+  const { readInputs } = await import('./preparation.mjs')
+  const { session, folder, baseline } =
+    await import('./counterfactual/render.mjs')
+  const repo = 'test/nested'
+  const sha = 'b'.repeat(40)
+  const root = dir + '/nested/web'
+  fs.mkdirSync(root, { recursive: true })
+  fs.writeFileSync(
+    root + '/package.json',
+    JSON.stringify({
+      dependencies: { 'eslint-scope': '^5.1.0' },
+    }),
+  )
+  // eslint-scope needs estraverse 4 while its child esrecurse needs 5.
+  fs.writeFileSync(
+    root + '/package-lock.json',
+    JSON.stringify({
+      lockfileVersion: 2,
+      packages: {
+        'node_modules/eslint-scope': {
+          version: '5.1.1',
+          dependencies: { estraverse: '^4.1.1', esrecurse: '^4.3.0' },
+        },
+        'node_modules/estraverse': { version: '4.2.0' },
+        'node_modules/esrecurse': { version: '4.3.0' },
+      },
+    }),
+  )
+  fs.writeFileSync(
+    root + '/server.js',
+    `
+    const load = require('node:module').createRequire
+    const outer = load(require.resolve('eslint-scope'))
+    const inner = load(outer.resolve('esrecurse'))
+    const versions = [outer,inner].map(r=>r('estraverse/package.json').version)
+    let cold = true
+    require('http').createServer((req,res)=>{
+      if (cold) { cold = false; res.writeHead(503); return res.end('Building') }
+      res.setHeader('Content-Type','text/html')
+      res.end('<h1>'+versions.join(' ')+'</h1><input placeholder="Search">')
+    }).listen(8000)
+  `,
+  )
+  execFileSync('tar', ['czf', folder + '/' + sha + '.tgz', '-C', dir, 'nested'])
+  run('insert into repos(name,sha,limitN) values(?,?,1)', repo, sha)
+  const id = job(1, 'setup', repo)
+  await capture(one('select * from jobs where id=?', id), {}, async () => ({
+    answer: { root: 'web', install: true, command: ['node', 'server.js'] },
+    usage: {},
+  }))
+  run("insert into setups(repo,plan) values(?, '{}')", repo)
+  const s = one(
+    `select s.*,p.setup from screens s join screen_setups p on p.screen=s.id
+    where s.repo=?`,
+    repo,
+  )
+  s.sha = sha
+  assert.ok(readInputs(s).npmLock.length)
+  await session(
+    s,
+    {
+      id: 'text-field',
+      p: [
+        [0, 0],
+        [400, 200],
+      ],
+    },
+    async ({ render, sources }) => {
+      const before = await render()
+      assert.match(before.text, /^4\.2\.0 5\./)
+      assert.equal((await baseline(s, before)).exact, true)
+      assert.match(sources['server.js'], /Search/)
+      const after = await render([
+        { file: 'server.js', find: 'Search', text: 'Filter' },
+      ])
+      assert.equal(after.evidence.field.placeholder, 'Filter')
+      assert.equal(after.evidence.typed, true)
+    },
+  )
+})
+
+test('static edits preserve generated content and detect a field frame around a clear button', async () => {
+  const { session, folder } = await import('./counterfactual/render.mjs')
+  const sha = 'c'.repeat(40)
+  fs.mkdirSync(dir + '/wrapped')
+  fs.writeFileSync(
+    dir + '/wrapped/index.html',
+    `<style>body{margin:0}div{width:240px;height:40px}input{border:0}</style>
+     <div><input placeholder="Search"><button>Clear</button></div>
+     <output></output><script>document.querySelector("output").innerText=Math.random()</script>`,
+  )
+  execFileSync('tar', [
+    'czf',
+    folder + '/' + sha + '.tgz',
+    '-C',
+    dir,
+    'wrapped',
+  ])
+  await session(
+    { repo: 'test/wrapped', sha, route: '/', dom: [] },
+    {
+      id: 'text-field',
+      p: [
+        [0, 0],
+        [240, 40],
+      ],
+    },
+    async ({ render }) => {
+      const before = await render()
+      const after = await render([
+        {
+          file: 'index.html',
+          find: '<div>',
+          text: '<div style="outline:1px solid">',
+        },
+      ])
+      assert.equal(after.text, before.text)
+      assert.equal(before.evidence.field.outlined, false)
+      assert.equal(after.evidence.field.outlined, true)
+      assert.equal(after.evidence.typed, true)
+    },
+  )
+})
+
+test('server replays wait for a cold bundle and a late-mounted field', async () => {
+  const { session, folder } = await import('./counterfactual/render.mjs')
+  const repo = 'test/cold-start'
+  const sha = 'a'.repeat(40)
+  const setup = db
+    .prepare('insert into setups(repo,plan) values(?,?)')
+    .run(
+      repo,
+      JSON.stringify({ command: ['node', 'server.js'] }),
+    ).lastInsertRowid
+  fs.mkdirSync(dir + '/cold-start')
+  // Cross the old 45s navigation and 95s overall limits, with an empty
+  // document while the client loads the route after DOMContentLoaded.
+  fs.writeFileSync(
+    dir + '/cold-start/server.js',
+    `require('http').createServer((req, res) => {
+      if (req.url === '/bundle.js') {
+        res.setHeader('Content-Type', 'text/javascript')
+        const bundle = 'setTimeout(() => document.body.innerHTML = "<input placeholder=Search>", 36000)'
+        setTimeout(() => res.end(bundle), 60000)
+      } else {
+        res.setHeader('Content-Type', 'text/html')
+        res.end('<div id="root"></div><script defer src="/bundle.js"></script>')
+      }
+    }).listen(8000)`,
+  )
+  execFileSync('tar', [
+    'czf',
+    folder + '/' + sha + '.tgz',
+    '-C',
+    dir,
+    'cold-start',
+  ])
+  const screen = await session(
+    { repo, sha, setup, route: '/menu', dom: [] },
+    {
+      id: 'text-field',
+      p: [
+        [0, 0],
+        [300, 100],
+      ],
+    },
+    ({ render }) => render(),
+  )
+  assert.equal(screen.route, '/menu')
+  assert.equal(screen.evidence.field.placeholder, 'Search')
+  assert.equal(screen.evidence.typed, true)
+})
+
 test('Python wheel service and PHP connect to an ephemeral MariaDB', async () => {
   const [screen] = await fixture(
     'services',

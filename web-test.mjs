@@ -1,4 +1,5 @@
 import test from 'node:test'
+import { localSession } from './local-session.mjs'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -176,14 +177,16 @@ test('web batches preserve provenance, gate exports, and keep repeat runs separa
   })
   try {
     const origin = String((await once(child.stdout, 'data'))[0]).trim()
+    const cookie = await localSession(origin)
+    const read = (path) => fetch(origin + path, { headers: { cookie } })
     const post = async (path, data) =>
       fetch(origin + path, {
         method: 'POST',
-        headers: { Origin: origin, 'Content-Type': 'application/json' },
+        headers: { cookie, Origin: origin, 'Content-Type': 'application/json' },
         body: json(data),
       })
     const exported = async () =>
-      (await (await fetch(origin + '/export')).text())
+      (await (await read('/export')).text())
         .trim()
         .split('\n')
         .map(JSON.parse)
@@ -195,7 +198,7 @@ test('web batches preserve provenance, gate exports, and keep repeat runs separa
     }
     const app = await create('application', 'linear-demo')
     const doc = await create('documentation', 'linear-docs')
-    const state = await (await fetch(origin + '/state')).json()
+    const state = await (await read('/state')).json()
     assert.deepEqual(
       state.batches.map((b) => b.kind),
       ['documentation', 'application'],
@@ -250,6 +253,7 @@ test('web batches preserve provenance, gate exports, and keep repeat runs separa
       })
     }
     const [row] = await exported()
+    assert.equal(row.batch, doc.batch)
     assert.equal(row.source.originalHash, hash('original'))
     assert.equal(row.sha, null)
     assert.equal(row.license, null)
@@ -272,6 +276,17 @@ test('web batches preserve provenance, gate exports, and keep repeat runs separa
       200,
     )
     assert.deepEqual(await exported(), [])
+    db.exec("insert into repos(name,batch,status) values ('legacy/sample',123,'labeled')")
+    const updated = await (await read('/state')).json()
+    assert.deepEqual(updated.batches.at(-1), {
+      batch: 123,
+      kind: 'legacy',
+      requests: null,
+      selected: 1,
+      ready: 1,
+      labeled: 1,
+    })
+    assert.equal(updated.batches.find((b) => b.batch === doc.batch).labeled, 0)
   } finally {
     child.kill()
   }

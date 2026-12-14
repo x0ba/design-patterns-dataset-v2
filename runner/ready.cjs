@@ -1,12 +1,7 @@
 // Poll across page navigations. A persistent socket must not prevent readiness.
-module.exports = async function ready(
-  page,
-  deadline,
-  buildDeadline = deadline,
-) {
+module.exports = async function ready(page, deadline) {
   let previous,
     stable = 0
-  const initialDeadline = deadline
   while (Date.now() < deadline) {
     await page.waitForTimeout(300)
     const state = await page
@@ -37,7 +32,7 @@ module.exports = async function ready(
           text.length < 60 &&
           /^(loading|just a moment|connecting|initializing)/i.test(text)
         )
-          return 'loading'
+          return null
         if (
           document.readyState !== 'complete' ||
           document.fonts.status === 'loading' ||
@@ -79,12 +74,6 @@ module.exports = async function ready(
       })
       .catch(() => null)
     if (state === 'error') return
-    if (state === 'loading') {
-      // A dev server may listen well before its first compilation finishes.
-      deadline = Math.min(buildDeadline, initialDeadline + 30000)
-      stable = 0
-      continue
-    }
     if (state === 'transparent') {
       await page.emulateMedia({ reducedMotion: 'no-preference' })
       continue

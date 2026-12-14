@@ -1,5 +1,15 @@
+let designModule
+async function design() {
+  if (!state.counterfactuals) {
+    main.innerHTML = empty('Restart Atlas Lab to load the design workspace.')
+    return
+  }
+  designModule ??= await import('./design.js')
+  if (route === 'design') return designModule.workspace({main,esc,icon,api,toast,state})
+}
 const $ = (s) => document.querySelector(s),
-  main = $('main'),
+  operations = $('#operations'),
+  main = operations || $('main'),
   dialog = $('dialog')
 const esc = (s) =>
   String(s ?? '').replace(
@@ -49,6 +59,7 @@ const switcher = (items, active, action) =>
   `<div class="switcher">${items.map((x, i) => button(action + ':' + i, '', x, i === active ? 'on' : '')).join('')}</div>`
 const tabs = [
   ['screens', 'Screens', 'PanelsTopLeft'],
+  ['design', 'Design', 'GitBranch'],
   ['pipeline', 'Pipeline', 'Workflow'],
   ['feedback', 'Feedback', 'Undo2'],
   ['agreement', 'Agreement', 'ChartNoAxesColumn'],
@@ -103,6 +114,7 @@ async function api(url, data) {
         }
       : {},
   )
+  if (r.status === 401) location.reload()
   const v = await r.json()
   if (!r.ok) throw Error(v.error)
   return v
@@ -119,7 +131,11 @@ function header() {
   const routeChanged = header.dataset.route !== route
   header.dataset.route = route
   const offset = $('nav')?.scrollLeft || 0
-  header.innerHTML = `<a class="brand" href="#screens"><svg viewBox="0 0 32 32" fill="#2454d8"><path d="M1 8 16 1l15 7-15 7Z"/><path d="m1 15 5-2.4 10 4.7 10-4.7 5 2.4-15 7Z" opacity=".78"/><path d="m1 22 5-2.4 10 4.7 10-4.7 5 2.4-15 7Z" opacity=".52"/></svg>Atlas Lab</a><nav>${tabs.map(([id, name, k]) => `<a class="${route === id || (route === 'screen' && id === 'screens') ? 'on' : ''}" href="#${id}">${icon(k)}${name}</a>`).join('')}</nav><div class="actions"><a href="#pipeline" class="live"><i class="dot ${state.paused || waiting || !running ? 'idle' : ''}"></i>${state.paused ? 'Paused' : waiting ? 'Waiting for Claude' : running ? 'Running' : 'Idle'}</a>${button('pause', state.paused ? 'Play' : 'Pause', '', 'plain', state.paused ? 'Resume pipeline' : 'Pause after active jobs')}</div>`
+  header.innerHTML = `<a class="brand" href="#screens"><svg viewBox="0 0 32 32" fill="#2454d8"><path d="M1 8 16 1l15 7-15 7Z"/><path d="m1 15 5-2.4 10 4.7 10-4.7 5 2.4-15 7Z" opacity=".78"/><path d="m1 22 5-2.4 10 4.7 10-4.7 5 2.4-15 7Z" opacity=".52"/></svg>Atlas Lab</a><nav>${tabs.map(([id, name, k]) => `<a class="${route === id || (route === 'screen' && id === 'screens') ? 'on' : ''}" href="#${id}">${icon(k)}${name}</a>`).join('')}</nav><div class="actions"><a href="#pipeline" class="live"><i class="dot ${state.paused || waiting || !running ? 'idle' : ''}"></i>${state.paused ? 'Paused' : waiting ? 'Waiting for AI' : running ? 'Running' : 'Idle'}</a>${button('pause', state.paused ? 'Play' : 'Pause', '', 'plain', state.paused ? 'Resume pipeline' : 'Pause pipeline after active jobs. Design jobs continue.')}</div>`
+  header.querySelector('.actions').insertAdjacentHTML(
+    'beforeend',
+    '<form method="post" action="/logout"><button class="plain">Sign out</button></form>',
+  )
   $('nav').scrollLeft = offset
   const active = $('nav .on')
   active?.setAttribute('aria-current', 'page')
@@ -168,7 +184,8 @@ function sourceName(s) {
   const item = s.source || (id && state.catalog?.find(x => x.id === id))
   return item ? item.company + ' · ' + item.product : s.repo
 }
-const batchName = b => time(b.batch) + (b.kind && b.kind !== 'github' ? ' · ' + sourceKinds[b.kind] : '')
+const batchSource = b => sourceKinds[b.kind || 'github'] ?? 'Legacy import'
+const batchName = b => time(b.batch) + (b.kind && b.kind !== 'github' ? ' · ' + batchSource(b) : '')
 const nameOf = (s) =>
   (s.mocked || s.setup?.mocked ? 'Mock data · ' : '') +
   (s.title?.trim() || s.repo.split('/')[1])
@@ -281,16 +298,20 @@ async function pipeline() {
       ? '<p>GitHub is rate limited until ' + time(state.discoveryUntil) + '</p>'
       : '') +
     `<div class="blocks">
-    ${metric('Sources selected', sel, 'of ' + total('requests') + ' requests')}
+    ${metric('Sources selected', sel, b.some(x => x.requests == null) ? 'across all batches' : 'of ' + total('requests') + ' requests')}
     ${metric('Ready', ready, 'of ' + sel + ' selected')}
     ${metric('Fully labeled', labeled, 'of ' + ready + ' ready')}
     ${metric('Queue', rows.filter((j) => j.stage === 'queued').length, 'waiting, ' + rows.filter((j) => j.stage === 'failed').length + ' failed')}
     </div>
-    <details class="usage"><summary>Claude usage ${icon('ChevronDown')}</summary>
+    <label class="row">Project AI model
+      <select id="aiModel">${state.models.map(m => `<option value="${esc(m.model)}" ${m.model === state.ai.model ? 'selected' : ''}>${m.provider === 'codex' ? 'Codex' : 'Claude'} · ${esc(m.label)}</option>`).join('')}</select>
+      <small>Applies to new and queued AI jobs.</small>
+    </label>
+    <details class="usage"><summary>AI usage ${icon('ChevronDown')}</summary>
     <div class="row wrap"><span>${(state.usage.total || 0).toLocaleString()} input tokens</span><span>${percent(state.usage.total ? state.usage.cached / state.usage.total : 0)} cached</span><span>${(state.usage.output || 0).toLocaleString()} output tokens</span></div>
-    <p>Saved responses only. Opus 5.5, medium effort, one quality check per new screen and three independent ratings per approved screen, plus proposal processing and assisted reviews when available.</p> ${
+    <p>Saved responses only. Medium effort, one quality check per new screen and three independent ratings per approved screen, plus proposal processing and assisted reviews when available.</p> ${
       quota
-        ? '<p class="spaced">Claude usage · ' +
+        ? '<p class="spaced">AI usage · ' +
           Object.entries(quota)
             .map(
               ([k, v]) =>
@@ -312,7 +333,7 @@ async function pipeline() {
     ]))}</details>` : ''}
     <h2>Batches</h2>${table(
       ['Created', 'Source', 'Requested', 'Selected', 'Ready', 'Labeled'],
-      b.map((x) => [time(x.batch), sourceKinds[x.kind || 'github'], x.requests, x.selected, x.ready, x.labeled]),
+      b.map((x) => [time(x.batch), batchSource(x), x.requests ?? '—', x.selected, x.ready, x.labeled]),
     )}
  <div class="row between"><h2>Job queue</h2><select id="jobFilter" aria-label="Job status">${options(['All jobs', 'failed', 'running', 'queued', 'done'], jobFilter)}</select></div><div id="results"></div>`
   jobs()
@@ -1046,7 +1067,7 @@ async function openEditor(id) {
   }
   const blocked = ['pending', 'held'].includes(s.quality?.state)
   main.className = 'compact'
-  main.innerHTML = `<div class="row between review-head"><div class="row grow">${button('back', 'ArrowLeft', '', '', fromBook ? 'Back to codebook' : 'Back to screens')}<div class="grow"><h2 class="ellipsis" title="${esc(nameOf(s))}">${esc(nameOf(s))} <small>Screen #${s.id}</small></h2>${sourceLink(s)}</div></div>${button('exclude', '', exclusionLabel(s), 'plain')}${blocked ? '' : button('save', 'Check', 'Save review', 'primary')}</div>
+  main.innerHTML = `<div class="row between review-head"><div class="row grow">${button('back', 'ArrowLeft', '', '', fromBook ? 'Back to codebook' : 'Back to screens')}<div class="grow"><h2 class="ellipsis" title="${esc(nameOf(s))}">${esc(nameOf(s))} <small>Screen #${s.id}</small></h2>${sourceLink(s)}</div></div>${!blocked && !s.excluded && s.labels.length ? '<a class="btn" id="designLink" href="#design/'+s.id+'">'+icon('GitBranch')+'Design</a>' : ''}${button('exclude', '', exclusionLabel(s), 'plain')}${blocked ? '' : button('save', 'Check', 'Save review', 'primary')}</div>
  ${s.excluded ? '<p class="amber">Excluded · ' + esc(s.excluded) + '</p>' : ''}<div class="editor"><section class="workspace"><div class="row bar"><div class="segments" id="modes"></div>${button('undo', 'Undo2', '', 'plain', 'Undo')}${button('visible', 'Eye', '', 'plain', 'Toggle regions')}<div class="row push">${button('out', 'Minus', '', 'plain', 'Zoom out')}<span id="zoom">Fit</span>${button('in', 'Plus', '', 'plain', 'Zoom in')}</div></div><div class="mat"><svg id="canvas" viewBox="0 0 1280 800" width="100%"><image href="/screens/${s.image}.jpg" width="1280" height="800"/><g id="shapes"></g><polyline id="draft" stroke="#2454d8" stroke-width="3" fill="#2454d833"/></svg></div><div class="hint row between"><span id="hint"></span><span>1280 × 800</span></div></section>
  <section class="inspector">${qualityPanel(s)}<div class="row between"><h3>Annotations</h3>${pill('α ' + num(s.report?.alpha))}</div><div class="stack spaced"><select id="source" aria-label="Annotation source"><option value="current">Current · ${s.codingRevision?'Updated labels':s.history.length?'Human':s.assisted?.length?'Assisted':'Consensus'}</option>${(s.assisted||[]).map(r=>'<option value="a'+r.id+'">Assisted review '+r.id+'</option>').join('')}<option value="consensus">Machine consensus</option>${s.ratings
    .filter((r) => r.labels)
@@ -1126,6 +1147,7 @@ function regionList(e) {
   )
 }
 function draw() {
+  if ($('#designLink')) $('#designLink').href='#design/'+editor.s.id+'/'+(editor.labels[editor.active]?.origin??'')
   const { labels, active, mode, visible, s } = editor
   $('#modes').innerHTML = Object.keys(modes)
     .map((k) => button('mode:' + k, k, '', mode === k ? 'on' : '', modes[k]))
@@ -1310,7 +1332,7 @@ function confirmChanges(title, message, submit) {
 function modal(name, body, submit, fn, destructive = false) {
   dialog.innerHTML = `<form class="stack"><div class="row between"><h2 id="dialog-title">${name}</h2>${button('close', 'X', '', 'plain', 'Close')}</div>${body}<p class="danger" id="error" role="alert"></p><div class="row footer">${button('close', '', 'Cancel')}<button class="primary ${destructive ? 'destructive' : ''}">${submit}</button></div></form>`
   dialog.showModal()
-  $('form').onsubmit = async (ev) => {
+  dialog.querySelector('form').onsubmit = async (ev) => {
     ev.preventDefault()
     ev.submitter.disabled = true
     try {
@@ -1362,7 +1384,7 @@ function batchFields() {
  <div><div class="row between"><label for="topics">GitHub topics</label>${button('topics', '', 'Reset to ' + state.topics.length + ' defaults', 'plain link')}</div>
  <textarea id="topics" autocapitalize="none" autocorrect="off" rows="5">${esc(state.topics.join(', '))}</textarea>
  <p>Separate topics with commas or spaces. ${state.coverageAware ? 'Requests target entries on the fewest screens first. Topics can repeat. Custom lists limit which entries can be targeted.' : 'Topics rotate in order.'}</p></div>
- <p class="note">Opus may use public source excerpts and mock data for setup. Claude Code receives screenshots and DOM hints for labeling. Visual duplicates are skipped.</p>`
+ <p class="note">AI setup may use public source excerpts and mock data for setup. The selected AI provider receives screenshots and DOM hints for labeling. Visual duplicates are skipped.</p>`
     return
   }
   const docs = kind === 'documentation'
@@ -1383,7 +1405,7 @@ function batchFields() {
       <a href="${esc(item.url)}" title="Open ${esc(item.product)}" aria-label="Open ${esc(item.product)}" target="_blank" rel="noreferrer">${icon('ArrowUpRight')}</a></div>`).join('')}</div>
     <p id="noSources" hidden>No matching companies or products.</p></div>
     <label>Max screens per source<select id="limit">${options([1,2,3,4,5], 3)}</select></label>
-    <p class="note">Claude receives screenshots${docs ? '' : ' and visible DOM hints'} for review. Check each source’s terms before collection and reuse. Approved screens enter the export with reuse marked unreviewed.</p>`
+    <p class="note">The selected AI provider receives screenshots${docs ? '' : ' and visible DOM hints'} for review. Check each source’s terms before collection and reuse. Approved screens enter the export with reuse marked unreviewed.</p>`
   $('#sourceSearch').oninput = filterSources
   $('#batchFields').onchange = updateSelection
   updateSelection()
@@ -1420,7 +1442,7 @@ async function action(a, arg) {
           ? 'Enable automatic evaluation'
           : 'Disable automatic evaluation',
         enabled
-          ? '<p>After every 25 saved revisions with corrections outside the evaluation set, queue a fresh assisted review for each reserved screen. Each screen with relevant feedback uses an additional Claude call.</p>'
+          ? '<p>After every 25 saved revisions with corrections outside the evaluation set, queue a fresh assisted review for each reserved screen. Each screen with relevant feedback uses an additional AI call.</p>'
           : '<p>Already queued reviews will still run.</p>',
         enabled ? 'Enable' : 'Disable',
         async () => {
@@ -1432,7 +1454,7 @@ async function action(a, arg) {
     case 'evaluate':
       return modal(
         'Run evaluation',
-        '<p>Queue a new assisted review for each reserved screen with relevant feedback. Each review uses a Claude call. Human labels stay current.</p>',
+        '<p>Queue a new assisted review for each reserved screen with relevant feedback. Each review uses one AI call. Human labels stay current.</p>',
         'Queue reviews',
         async () => {
           await api('evaluate', {})
@@ -1632,6 +1654,7 @@ document.onclick = (ev) => {
   if (b) action(...b.dataset.act.split(':')).catch((e) => toast(e.message))
 }
 document.onkeydown = (ev) => {
+  if (operations) return
   if (
     dialog.open ||
     route !== 'screen' ||
@@ -1664,6 +1687,7 @@ function results() {
   })[route]?.()
 }
 document.oninput = (ev) => {
+  if (operations && !operations.contains(ev.target)) return
   const t = ev.target
   if (t.id === 'search') {
     query = t.value
@@ -1676,12 +1700,24 @@ document.oninput = (ev) => {
   }
 }
 document.onchange = async (ev) => {
+  if (operations && !operations.contains(ev.target)) return
   const t = ev.target,
     v = t.value
   if (t.id === 'filter') {
     filter = v
     page = 0
     results()
+  }
+  if (t.id === 'aiModel') {
+    const {provider, model} = state.models.find(m => m.model === v)
+    try {
+      await api('ai/model', {provider, model})
+      await refresh(true)
+    } catch(error) {
+      t.value = state.ai.model
+      toast(error.message)
+    }
+    return
   }
   if (t.id === 'jobFilter') {
     jobFilter = v
@@ -1763,7 +1799,41 @@ document.onchange = async (ev) => {
     document.querySelectorAll('#inspector details')[idx].open = true
   }
 }
+// Next owns the hash, state polling and navigation when the research UI is
+// mounted. Keep the existing batch dialog and operational workspaces isolated
+// in their own DOM subtree, including the design preview lifecycle.
+let notifyShell, currentHash
+export async function showOperation(hash, data, book, reload, force = false) {
+  notifyShell = reload
+  const changed = hash !== currentHash
+  const previousState = state
+  state = data
+  entries = book
+  if (changed) {
+    designModule?.dispose()
+    page = 0
+    query = filter = ''
+    selected = null
+    main.replaceChildren()
+    currentHash = hash
+    route = hash.split('/')[0]
+    main.className = route
+  }
+  if (!changed && !force && (route === 'design' || dialog.open ||
+      main.querySelector('details[open]') || main.contains(document.activeElement) ||
+      previousState === state)) return
+  const views = { pipeline, agreement, feedback, proposals, design }
+  if (Object.hasOwn(views, route)) await views[route]()
+}
+export { newBatch }
+
 async function refresh(force = false) {
+  if (operations) {
+    const data = await api('state')
+    const book = data.version === state.version ? entries : await api('book')
+    notifyShell()
+    return showOperation(currentHash, data, book, notifyShell, force)
+  }
   const next = await api('state'),
     changed = JSON.stringify(state) !== JSON.stringify(next),
     screensChanged =
@@ -1805,6 +1875,7 @@ async function refresh(force = false) {
       await (
         {
           screens: library,
+          design,
           codebook,
           agreement,
           feedback,
@@ -1864,6 +1935,7 @@ async function navigate() {
   const saved =
     route === 'screen' && nextRoute === 'screens' ? libraryReturn : null
   if (nextRoute !== 'screen') libraryReturn = null
+  designModule?.dispose()
   previous = location.hash
   editing = false
   route = nextRoute
@@ -1880,14 +1952,16 @@ async function navigate() {
       $('#results .table').scrollLeft = saved.tableScroll
   }
 }
-window.onhashchange = () => navigate().catch((e) => toast(e.message))
-window.onbeforeunload = (ev) => {
-  if (editing) {
-    ev.preventDefault()
-    ev.returnValue = true
+if (!operations) {
+  window.onhashchange = () => navigate().catch((e) => toast(e.message))
+  window.onbeforeunload = (ev) => {
+    if (editing) {
+      ev.preventDefault()
+      ev.returnValue = true
+    }
   }
+  navigate().catch((e) => toast(e.message))
+  setInterval(() => {
+    if (!document.hidden && !dialog.open) refresh().catch((e) => toast(e.message))
+  }, 5000)
 }
-navigate().catch((e) => toast(e.message))
-setInterval(() => {
-  if (!document.hidden && !dialog.open) refresh().catch((e) => toast(e.message))
-}, 5000)

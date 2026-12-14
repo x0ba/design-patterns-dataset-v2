@@ -18,20 +18,16 @@ module.exports = function lockedVersions(files, manifests) {
       if (![1, 2, 3].includes(lock.lockfileVersion)) continue
       const manifest = manifests[dir]
       const direct = { ...manifest.dependencies, ...manifest.devDependencies }
+      // Resolve from the requesting package up to the root, as Node does.
       const get = (name, parent) => {
-        if (lock.packages) {
-          const key = 'node_modules/' + name
-          if (!parent) return lock.packages[key]
-          return (
-            lock.packages['node_modules/' + parent + '/' + key] ??
-            lock.packages[key]
-          )
+        for (let from = parent; ; from = from.parent) {
+          const path = (from ? from.path + '/' : '') + 'node_modules/' + name
+          const item = lock.packages
+            ? lock.packages[path]
+            : (from?.item || lock).dependencies?.[name]
+          if (item) return { item, path, parent: from }
+          if (!from) return
         }
-        if (!parent) return lock.dependencies[name]
-        return (
-          lock.dependencies[parent]?.dependencies?.[name] ??
-          lock.dependencies[name]
-        )
       }
       const matches = (item, range) =>
         typeof range === 'string' &&
@@ -43,18 +39,35 @@ module.exports = function lockedVersions(files, manifests) {
       const pins = Object.create(null)
       let remaining = 1500
       for (const [name, range] of Object.entries(direct)) {
-        const item = get(name)
-        if (!matches(item, range)) continue
-        const children = Object.create(null)
-        // Pin the next level too. Old toolchains frequently depend on a
-        // prerelease plugin via a range that also admits today's stable build.
-        const requires = lock.packages ? item.dependencies : item.requires
+        const root = get(name)
+        if (matches(root?.item, range))
+          pins[name] = {
+            version: root.item.version,
+            children: Object.create(null),
+          }
+      }
+      // Prefer the closest pins first. A framework and its plugins can depend
+      // on matching releases several levels below the project's manifest.
+      const queue = Object.keys(pins).map((name) => ({
+        node: get(name),
+        pin: pins[name],
+        seen: new Set(),
+      }))
+      for (const { node, pin, seen } of queue) {
+        if (remaining <= 0) break
+        if (seen.has(node.path)) continue
+        seen.add(node.path)
+        const requires = lock.packages
+          ? node.item.dependencies
+          : node.item.requires
         for (const [key, spec] of Object.entries(requires || {})) {
           if (--remaining < 0) break
-          const child = get(key, name)
-          if (matches(child, spec)) children[key] = child.version
+          const child = get(key, node)
+          if (!matches(child?.item, spec)) continue
+          if (spec !== child.item.version)
+            pin.children[key] ??= child.item.version
+          queue.push({ node: child, pin, seen })
         }
-        pins[name] = { version: item.version, children }
       }
       locks[dir] = pins
     } catch {

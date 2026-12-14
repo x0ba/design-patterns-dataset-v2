@@ -15,19 +15,24 @@ const failures = original
   where j.kind='setup' and j.stage='failed' and r.status='failed' group by r.name`,
   )
   .all()
-const until = Number(
-  original.prepare("select value from settings where key='rateUntil'").get()
-    ?.value,
-)
+const settings = original
+  .prepare(
+    "select * from settings where key in ('aiModel', 'rateUntil', 'codexUntil')",
+  )
+  .all()
 original.close()
-if (until > Date.now())
-  throw Error('Claude paused until ' + new Date(until).toISOString())
 process.env.ATLAS_DATA = fs.mkdtempSync(path.join(source, 'replay-'))
 console.log('Replay directory', process.env.ATLAS_DATA)
-const { all, run, job } = await import('./db.mjs')
+const { all, run, job, get, set } = await import('./db.mjs')
+for (const { key, value } of settings) set(key, value)
+const { requester, selection, quotaKey } = await import('./ai.mjs')
+const ai = selection()
+const until = Number(get(quotaKey(ai) + 'Until'))
+if (until > Date.now())
+  throw Error(ai.label + ' paused until ' + new Date(until).toISOString())
+const ask = requester(ai)
 const { capture } = await import('./collect.mjs')
 const { scoreScreen } = await import('./quality.mjs')
-const { ask } = await import('./rate.mjs')
 const { policy } = await import('./resilience.mjs')
 const { setupReport } = await import('./setup-report.mjs')
 const batch = Date.now()

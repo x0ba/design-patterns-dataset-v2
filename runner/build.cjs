@@ -2,7 +2,8 @@ const { execFileSync } = require('node:child_process'),
   fs = require('node:fs')
 const input = fs.readFileSync(0)
 let offset = input.indexOf(10) + 1
-const manifest = JSON.parse(input.subarray(0, offset))
+const header = JSON.parse(input.subarray(0, offset))
+const { manifest = header, patches = [] } = header
 fs.mkdirSync('/tmp/site')
 process.chdir('/tmp/site')
 function unpack(path, input) {
@@ -16,6 +17,7 @@ for (const [key, n] of Object.entries(manifest)) {
   offset += n
 }
 unpack('.', input.subarray(offset))
+require('./setup.cjs').applyPatches('/tmp/site', '/tmp/site', patches)
 execFileSync(
   'node',
   [

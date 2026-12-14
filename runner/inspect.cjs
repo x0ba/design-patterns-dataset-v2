@@ -120,6 +120,71 @@ for (const file of files) {
     .match(/["']https:\/\/[^"'\s<>]{1,1024}["']/g)
   if (refs) assetRefs[file] = refs.slice(0, 50)
 }
+// Use the archive's own lock for the dedicated Vite build. This is separate
+// from the sanitized dependency hints sent to the npm installer.
+let viteLock
+if (
+  files.includes('package-lock.json') &&
+  fs.statSync('package-lock.json').size <= 3000000
+) {
+  try {
+    const lock = JSON.parse(fs.readFileSync('package-lock.json', 'utf8'))
+    if (lock.packages?.['node_modules/vite']) viteLock = lock
+  } catch {}
+}
+const sources = {}
+if (process.env.ATLAS_LOCALIZE) {
+  const words = JSON.parse(process.env.ATLAS_LOCALIZE)
+  const root = process.env.ATLAS_ROOT || '.'
+  const prefix = root === '.' ? '' : root + '/'
+  let remaining = 5000000
+  const candidates = []
+  for (const file of files) {
+    if (
+      remaining <= 0 ||
+      !file.startsWith(prefix) ||
+      !/\.(?:[cm]?[jt]sx?|css|s?css|vue|svelte|html?|py|php|astro)$/i.test(
+        file,
+      ) ||
+      /\.min\./.test(file)
+    )
+      continue
+    const size = fs.statSync(file).size
+    if (size > 300000) continue
+    remaining -= size
+    const text = fs.readFileSync(file, 'utf8')
+    const lower = text.toLowerCase()
+    const hits = words.filter((w) => lower.includes(w))
+    const score =
+      hits.length * 5 +
+      words.filter((w) => file.toLowerCase().includes(w)).length * 3 +
+      Number(/index|app|main/i.test(file))
+    candidates.push({
+      file,
+      score,
+      text,
+      at: hits.length ? lower.indexOf(hits[0]) : 0,
+    })
+  }
+  let budget = 80000
+  for (const { file, text, at } of candidates.sort(
+    (a, b) => b.score - a.score,
+  )) {
+    if (budget <= 0) break
+    const start = Math.max(0, at - 6000)
+    sources[file] = text.slice(start, start + Math.min(budget, 18000))
+    budget -= sources[file].length
+  }
+}
 console.log(
-  JSON.stringify({ files, manifests, excerpts, hints, locks, assetRefs }),
+  JSON.stringify({
+    files,
+    manifests,
+    excerpts,
+    hints,
+    locks,
+    viteLock,
+    assetRefs,
+    sources,
+  }),
 )

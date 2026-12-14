@@ -4,7 +4,17 @@ const { chromium } = require('playwright-core'),
   path = require('path')
 let root = '/tmp/app'
 fs.mkdirSync(root)
-const input = fs.readFileSync(0),
+function readBundle() {
+  if (!process.env.ATLAS_INTERACTIVE) return fs.readFileSync(0)
+  const bytes = Buffer.alloc(Number(process.env.ATLAS_INTERACTIVE))
+  for (let offset = 0; offset < bytes.length;) {
+    const n = fs.readSync(0, bytes, offset, bytes.length - offset, null)
+    if (!n) throw Error('Incomplete preview bundle')
+    offset += n
+  }
+  return bytes
+}
+const input = readBundle(),
   split = input.indexOf(10),
   assets = JSON.parse(input.subarray(0, split))
 require('child_process').execFileSync(
@@ -12,9 +22,11 @@ require('child_process').execFileSync(
   ['xfz', '-', '--strip-components=1', '-C', root],
   { input: input.subarray(split + 1) },
 )
-const plan = assets.setup
+const plan = assets.intervention?.static ? null : assets.setup
 async function main() {
-  const service = plan ? await require('./setup.cjs')(root, plan) : {}
+  const service = assets.setup
+    ? await require('./setup.cjs')(root, assets.setup)
+    : {}
   if (service.root) root = service.root
   const types = {
     '.js': 'text/javascript',
@@ -57,7 +69,10 @@ async function main() {
   if (!service.child)
     await new Promise((resolve) => server.listen(8000, '127.0.0.1', resolve))
   const base = 'http://127.0.0.1:' + (service.child ? plan.port : 8000)
-  const browser = await chromium.launch({ args: ['--disable-dev-shm-usage'] })
+  // Keep client-generated demo data stable across fresh offline renders.
+  const browser = await chromium.launch({
+    args: ['--disable-dev-shm-usage', '--js-flags=--random-seed=4317'],
+  })
   const page = await browser.newPage({
     viewport: { width: 1280, height: 800 },
     locale: 'en-US',
@@ -119,13 +134,21 @@ async function main() {
       missing.push(r.url())
   })
   page.on('dialog', (d) => d.dismiss())
-  const queue = plan ? [...plan.routes] : ['/'],
+  const queue = assets.intervention
+      ? [assets.intervention.route]
+      : plan
+        ? [...plan.routes]
+        : ['/'],
     screens = [],
     errors = []
-  const record = (msg) => {
-    if (errors.length < 15) errors.push(msg.slice(0, 350))
+  const record = (msg, important = false) => {
+    const detail = msg.slice(0, 350)
+    if (errors.includes(detail)) return
+    if (important) errors.unshift(detail)
+    else errors.push(detail)
+    if (errors.length > 15) errors.pop()
   }
-  page.on('pageerror', (e) => record(e.stack || e.message))
+  page.on('pageerror', (e) => record(e.stack || e.message, true))
   page.on('console', (m) => {
     if (m.type() === 'error') record(m.text())
   })
@@ -134,7 +157,8 @@ async function main() {
     if (r.status() >= 400) record(r.status() + ' ' + r.url().split('?')[0])
   })
   let last, lastRoute
-  const deadline = Date.now() + 95000
+  // Both setup and replay can pay for the first build and lazy route chunks.
+  const deadline = Date.now() + (service.child ? 150000 : 95000)
   for (
     let i = 0;
     Date.now() < deadline &&
@@ -145,12 +169,24 @@ async function main() {
     try {
       missing = []
       const route = (lastRoute = queue[i])
-      const response = await page.goto(base + route, {
-        waitUntil: 'domcontentloaded',
-        timeout: plan
-          ? Math.min(45000, Math.max(1, deadline - Date.now()))
-          : 9000,
-      })
+      // Some development servers bind immediately and return a temporary
+      // HTTP error while the first bundle compiles (notably Nuxt).
+      const cold = service.child && i === 0
+      const until = Math.min(deadline, Date.now() + (cold ? 105000 : 45000))
+      let response
+      for (let delay = 500; ; delay = Math.min(3000, delay * 2)) {
+        response = await page.goto(base + route, {
+          waitUntil: 'domcontentloaded',
+          timeout: plan ? Math.max(1, until - Date.now()) : 9000,
+        })
+        if (
+          !cold ||
+          ![502, 503, 504].includes(response?.status()) ||
+          Date.now() + delay >= until
+        )
+          break
+        await page.waitForTimeout(delay)
+      }
       if (plan && response?.status() >= 400)
         throw Error('HTTP ' + response.status())
       if (plan)
@@ -163,8 +199,7 @@ async function main() {
       if (plan)
         await require('./ready.cjs')(
           page,
-          Math.min(deadline, Date.now() + 15000),
-          service.child && i === 0 ? deadline : undefined,
+          cold ? deadline : Math.min(deadline, Date.now() + 15000),
         )
       else await page.waitForTimeout(1600)
       if (
@@ -201,8 +236,10 @@ async function main() {
       }
       if (missing.length >= 3)
         throw Error('Missing ' + missing.length + ' scripts or stylesheets')
-      const interaction = await require('./reveal.cjs')(page, process.env.ATLAS_FOCUS)
-        .catch(() => undefined)
+      const interaction = await require('./reveal.cjs')(
+        page,
+        process.env.ATLAS_FOCUS,
+      ).catch(() => undefined)
       const info = (last = await page.evaluate((dynamic) => {
         const nodes = [],
           links = []
@@ -297,7 +334,15 @@ async function main() {
         animations: 'disabled',
         timeout: 5000,
       })
+      if (process.env.ATLAS_INTERACTIVE) {
+        await require('./intervention.cjs').interact(page)
+        return
+      }
+      const evidence =
+        assets.intervention &&
+        (await require('./intervention.cjs').probe(page, assets.intervention))
       screens.push({
+        evidence,
         route,
         interaction,
         title: info.title,
@@ -307,7 +352,7 @@ async function main() {
         image: image.toString('base64'),
       })
     } catch (e) {
-      record(e.message)
+      record(e.message, true)
     }
   }
   if (!screens.length && plan) {

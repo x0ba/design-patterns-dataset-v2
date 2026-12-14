@@ -1,5 +1,6 @@
 // node layout-audit.mjs before | after (requires Playwright Core and preview.mjs)
 import { createRequire } from 'node:module'
+import { localSession } from './local-session.mjs'
 import fs from 'node:fs'
 const { chromium } = createRequire(import.meta.url)('playwright-core')
 const dir = 'out/layout-shift/' + process.argv[2]
@@ -29,10 +30,14 @@ async function launchBrowser() {
   }
   throw lastError
 }
+const cookie = await localSession('http://127.0.0.1:4317')
 const browser = await launchBrowser()
 const rows = [],
   details = []
-const { screens } = await (await fetch('http://127.0.0.1:4318/state')).json()
+const state = await fetch('http://127.0.0.1:4318/state', {
+  headers: { cookie },
+})
+const { screens } = await state.json()
 const screen = screens.find((s) => s.done && !s.excluded)
 async function run(route, width) {
   const mobile = width === 390,
@@ -43,8 +48,12 @@ async function run(route, width) {
     hasTouch: mobile,
     recordVideo: { dir },
   })
+  const [cookieName, value] = cookie.split('=')
+  await context.addCookies([
+    { name: cookieName, value, url: 'http://127.0.0.1:4318', httpOnly: true },
+  ])
   const p = await context.newPage()
-  p.setDefaultTimeout(45000)
+  p.setDefaultTimeout(30000)
   await p.addInitScript(() => {
     window.shifts = []
     new PerformanceObserver((list) => {
@@ -111,7 +120,13 @@ async function run(route, width) {
         (route === 'screen' ? '/' + screen.id : ''),
     )
     await p.waitForSelector('main>*')
-    await p.waitForLoadState('networkidle')
+    if (route === 'design')
+      await p
+        .locator('.stageTools, .design:not(.work) .blank a')
+        .first()
+        .waitFor()
+    if (route === 'pipeline') await p.getByLabel('Job status').waitFor()
+    await p.waitForLoadState('networkidle', { timeout: 12000 }).catch(() => {})
     await p.waitForTimeout(3000)
     await p.evaluate(() => (window.flow = true))
     const click = (label) =>
@@ -120,26 +135,37 @@ async function run(route, width) {
       await click('List view')
       await p.waitForTimeout(1500)
       await click('Grid view')
-      await p.locator('#search').fill('no-such-screen')
-      await p.locator('#search').fill('')
-      if (await p.locator('[data-act=next]').count()) await click('Next')
+      await p.getByRole('searchbox').fill('no-such-screen')
+      await p.getByRole('searchbox').fill('')
+      await p
+        .locator('.library .listing')
+        .evaluate((el) => el.scrollBy(0, el.clientHeight))
       await click('New batch')
       await click('Queue batch')
     }
     if (route === 'screen') {
       await click('Zoom in')
       await click('Polygon')
-      await click('Rectangle')
+      await click('Box')
       await click('Save review')
       await click('Save revision')
     }
-    if (route === 'codebook' || route === 'agreement')
-      await p.locator('summary').first().click()
+    if (route === 'codebook') {
+      if (mobile) await p.locator('.browse button.dataRow').first().click()
+      await click('Entry details')
+    }
+    if (route === 'agreement') await click('How it works')
     if (route === 'pipeline')
-      await p.locator('#jobFilter').selectOption('failed')
-    if (route === 'proposals')
-      await p.locator('[data-act^="pick"]').nth(1).click()
-    await p.waitForLoadState('networkidle')
+      await p.getByLabel('Job status').selectOption('failed')
+    if (route === 'proposals') {
+      const groups = p.locator('.browse button.dataRow')
+      const n = await groups.count()
+      if (n) await groups.nth(Math.min(1, n - 1)).click()
+    }
+    if (route === 'feedback') await click('Evaluation')
+    if (route === 'design' && (await p.getByLabel('Zoom in').count()))
+      await click('Zoom in')
+    await p.waitForLoadState('networkidle', { timeout: 12000 }).catch(() => {})
     await p.waitForTimeout(3000)
     const events = await p.evaluate(() => window.shifts)
     let start = -Infinity,
@@ -163,6 +189,7 @@ async function run(route, width) {
     ]
     console.log(...row)
     rows.push(row.join(' | '))
+    fs.writeFileSync(dir + '/' + name + '.json', JSON.stringify(events))
     details.push('### ' + name + '\n\n    ' + JSON.stringify(events))
   } catch (e) {
     console.error(name, e.message)
@@ -172,15 +199,23 @@ async function run(route, width) {
   await p.video().saveAs(dir + '/' + name + '.webm')
   await p.video().delete()
 }
+const checks = [
+  'screens',
+  'pipeline',
+  'feedback',
+  'design',
+  'agreement',
+  'proposals',
+  'codebook',
+  'screen',
+]
+  .filter((r) => process.argv.length === 3 || process.argv.slice(3).includes(r))
+  .flatMap((r) => [390, 1440].map((w) => () => run(r, w)))
+// Bound video encoding and mobile CPU emulation on small machines.
 await Promise.all(
-  [
-    'screens',
-    'pipeline',
-    'agreement',
-    'proposals',
-    'codebook',
-    'screen',
-  ].flatMap((r) => [390, 1440].map((w) => run(r, w))),
+  Array.from({ length: 6 }, async () => {
+    while (checks.length) await checks.shift()()
+  }),
 )
 await browser.close()
 fs.writeFileSync(

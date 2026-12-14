@@ -1,3 +1,4 @@
+import { installProvenance } from './label-provenance.mjs'
 import { DatabaseSync } from 'node:sqlite'
 import fs from 'node:fs'
 import { createHash } from 'node:crypto'
@@ -43,7 +44,15 @@ create table if not exists setups(id integer primary key,repo text,plan text,usa
 create table if not exists setup_attempts(id integer primary key, repo text, sha text, created int, phase text, plan text, usage text, diagnostic text, screenshot text, setup int);
 create index if not exists attempt_repo on setup_attempts(repo,id);
 create index if not exists setup_repo on setups(repo,id);
+create table if not exists screen_inputs(screen integer primary key,sha text,setup int,assets text,npm text);
+create view if not exists screen_setups as
+ select s.id screen, case when i.screen is not null then i.setup else coalesce(
+   (select a.setup from setup_attempts a where a.repo=s.repo and a.sha=r.sha and a.phase='complete' order by a.id desc limit 1),
+   (select t.id from setups t where t.repo=s.repo and not exists(select 1 from setup_attempts a where a.setup=t.id) order by t.id desc limit 1)
+ ) end setup
+ from screens s join repos r on r.name=s.repo left join screen_inputs i on i.screen=s.id and i.sha=r.sha;
 create table if not exists settings(key text primary key,value text);`)
+installProvenance(db)
 export const all = (q, ...p) => db.prepare(q).all(...p),
   one = (q, ...p) => db.prepare(q).get(...p),
   run = (q, ...p) => db.prepare(q).run(...p)
@@ -141,12 +150,12 @@ export const job = (batch, kind, target, payload = {}) =>
       Date.now(),
     ).lastInsertRowid,
   )
-export async function cmd(bin, args, input, timeout = 60000, cwd) {
+export async function cmd(bin, args, input, timeout = 60000, cwd, signal) {
   const { stdout } = await new Promise((resolve, reject) => {
     const c = execFile(
       bin,
       args,
-      { timeout, maxBuffer: 40 * 1024 ** 2, encoding: 'buffer', cwd },
+      { signal, timeout, maxBuffer: 40 * 1024 ** 2, encoding: 'buffer', cwd },
       (err, stdout, stderr) =>
         err ? reject(cliError(stdout, stderr, err)) : resolve({ stdout }),
     )

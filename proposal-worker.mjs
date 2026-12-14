@@ -238,8 +238,11 @@ Return {"level":"component","dimensions":[{"key":"camelCase","name":"Readable la
 }
 
 export async function processProposal(payload, request) {
+  // Each proposal job is bound to one model, including any second coding pass.
+  let codingModel
   const ask = async (prompt, images = []) => {
     const { answer, usage } = await request(prompt, null, null, images, true)
+    if (images.length) codingModel = usage
     if (usage) run('insert into proposal_usage(usage) values(?)', json([usage]))
     return answer
   }
@@ -287,6 +290,15 @@ export async function processProposal(payload, request) {
         json(coded.get(r.id)),
         r.screen,
       )
+      if (codingModel?.model)
+        run(
+          'insert or replace into proposal_label_models values(?,?,?,?,?)',
+          r.id,
+          r.screen,
+          codingModel.provider,
+          codingModel.model,
+          codingModel.effort,
+        )
       if (r.id !== id)
         run(
           "update proposals set state='merged',entry=? where id=?",

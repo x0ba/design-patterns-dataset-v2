@@ -1,5 +1,6 @@
 import { prepare } from './setup.mjs'
-import { bundle } from './assets.mjs'
+import { projectAssets } from './assets.mjs'
+import { bindInputs, freezeInputs, sourceArchive } from './preparation.mjs'
 import { all, cmd, run, one, job, tx, json, hash, dir } from './db.mjs'
 import fs from 'node:fs'
 import {
@@ -19,10 +20,7 @@ import {
 } from './similarity.mjs'
 export { topics }
 export function nextBatch() {
-  return Math.max(
-    Date.now(),
-    (one('select max(batch) n from jobs').n || 0) + 1,
-  )
+  return Math.max(Date.now(), (one('select max(batch) n from jobs').n || 0) + 1)
 }
 export function batch(n, terms = defaultTopics(), limit = 1) {
   const b = nextBatch()
@@ -160,17 +158,11 @@ export async function discover(
       ' licensed results',
   )
 }
-export async function capture(j, { focus } = {}) {
+export async function capture(j, { focus } = {}, ask) {
   const repo = one('select * from repos where name=?', j.target)
   repo.focus = focus
-  const archive = await cmd('curl', [
-    '-fsSL',
-    '--max-filesize',
-    '40000000',
-    '--max-time',
-    '55',
-    'https://codeload.github.com/' + repo.name + '/tar.gz/' + repo.sha,
-  ])
+  const archive = await sourceArchive(repo)
+  const inputs = {}
   const name = 'atlas-' + process.pid + '-' + j.id
   let result
   try {
@@ -200,19 +192,28 @@ export async function capture(j, { focus } = {}) {
         archive,
         flags,
         j.error || JSON.parse(j.payload).diagnostic || '',
+        ask,
+        inputs,
       )
     } else {
-      const render = async (source) =>
-        JSON.parse(
+      const image = process.env.ATLAS_RUNNER || 'atlas-capture'
+      try {
+        const info = JSON.parse(
           await cmd(
             'docker',
-            [...flags, 'atlas-capture'],
-            await bundle(repo, source),
+            [...flags, image, 'node', 'inspect.cjs'],
+            archive,
+          ),
+        )
+        inputs.assets = await projectAssets(repo, info, '.')
+        result = JSON.parse(
+          await cmd(
+            'docker',
+            [...flags, image],
+            Buffer.concat([Buffer.from(json(inputs.assets) + '\n'), archive]),
             65000,
           ),
         )
-      try {
-        result = await render(archive)
       } catch (error) {
         if (!/No usable local interface/.test(error.message)) throw error
         return queueSetup(j, error.message)
@@ -222,10 +223,10 @@ export async function capture(j, { focus } = {}) {
     await cmd('docker', ['rm', '-f', name]).catch(() => {})
     throw e
   }
-  return ingest(j, repo, result)
+  return ingest(j, repo, result, freezeInputs(inputs))
 }
 
-export async function ingest(j, repo, result) {
+export async function ingest(j, repo, result, inputs) {
   if (!Array.isArray(result) || !result.length) throw Error('No screens')
   await indexScreens()
   const shots = []
@@ -238,10 +239,10 @@ export async function ingest(j, repo, result) {
       pixels: await fingerprint(bytes),
     })
   }
-  return saveScreens(j, repo, shots)
+  return saveScreens(j, repo, shots, inputs)
 }
 
-export function saveScreens(j, repo, shots) {
+export function saveScreens(j, repo, shots, inputs) {
   return tx(() => {
     const known = retained()
     let kept = 0
@@ -262,12 +263,16 @@ export function saveScreens(j, repo, shots) {
           json(s.nodes),
         ).lastInsertRowid,
       )
+      if (inputs) bindInputs(id, repo.sha, inputs)
       if (j.kind === 'web') {
         if (s.raw) {
           const original = Buffer.from(s.raw, 'base64')
           s.source.originalHash = hash(original)
           fs.mkdirSync(dir + '/originals', { recursive: true })
-          fs.writeFileSync(dir + '/originals/' + s.source.originalHash, original)
+          fs.writeFileSync(
+            dir + '/originals/' + s.source.originalHash,
+            original,
+          )
         }
         run('insert into screen_sources values(?,?)', id, json(s.source))
       }
@@ -312,7 +317,7 @@ function queueSetup(j, diagnostic) {
       focus: JSON.parse(j.payload)?.focus,
       diagnostic: diagnostic.slice(0, 800),
     })
-    const message = 'Queued Opus setup after static capture failed'
+    const message = 'Queued AI setup after static capture failed'
     run("update repos set status='queued' where name=?", j.target)
     run("update jobs set stage='done',error=? where id=?", message, j.id)
     return message

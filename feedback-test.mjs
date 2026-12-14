@@ -1,4 +1,5 @@
 import test from 'node:test'
+import { localSession } from './local-session.mjs'
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -31,9 +32,9 @@ test(
           ? {
               method: 'POST',
               body: json(body),
-              headers: { Origin: url, 'Content-Type': 'application/json' },
+              headers: { cookie, Origin: url, 'Content-Type': 'application/json' },
             }
-          : {},
+          : { headers: { cookie } },
       )
       const data = await res.text()
       assert.equal(res.status, 200, data.slice(0, 200))
@@ -114,6 +115,7 @@ console.log(JSON.stringify({type:'result',modelUsage:{'claude-opus-5-5':{inputTo
       }
     })
     await once(child.stdout, 'data')
+    const cookie = await localSession(url)
     for (const id of [1, 2, 3])
       await api('edit', {
         id,

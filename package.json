@@ -1,10 +1,28 @@
 {
   "name": "atlas-lab",
   "private": true,
-  "engines": {"node": ">=24"},
+  "engines": {
+    "node": ">=24"
+  },
   "scripts": {
     "start": "node server.mjs",
-    "test": "node --test test.mjs feedback-test.mjs web-test.mjs proposal-test.mjs",
-    "runner": "docker build -t atlas-capture runner"
+    "test": "node --test test.mjs access-test.mjs ai-test.mjs feedback-test.mjs web-test.mjs proposal-test.mjs counterfactual-test.mjs ui/evidence-test.mjs",
+    "counterfactual": "node counterfactual.mjs",
+    "runner": "docker build -t atlas-capture runner",
+    "build": "next build ui --webpack",
+    "prestart": "npm run build",
+    "test:ui": "npm run build && node --test ui/browser-test.mjs"
+  },
+  "dependencies": {
+    "@fontsource/ibm-plex-mono": "^5.3.2",
+    "@fontsource/ibm-plex-sans": "^5.3.1",
+    "@fontsource/ibm-plex-serif": "^5.3.1",
+    "next": "^16.5.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "playwright-core": "^1.66.0",
+    "prettier": "^3.10.3"
   }
 }

@@ -1,0 +1,564 @@
+import { useState, useEffect, useMemo } from 'react'
+import {
+  Snapshot,
+  count,
+  Icon,
+  Tool,
+  Search,
+  Capture,
+  stamp,
+  shot,
+  useData,
+  labelName,
+  isInput,
+} from './shared'
+import VirtualList from './VirtualList'
+import { evidence, matchEvidence } from './evidence.mjs'
+
+const statuses = {
+  'All statuses': () => true,
+  Rated: (s) => s.done,
+  Pending: (s) => !s.done && s.quality !== 'held',
+  'Quality hold': (s) => s.quality === 'held',
+  Reviewed: (s) => s.edits,
+  Assisted: (s) => s.assisted,
+  'With proposals': (s) => s.gaps,
+  Excluded: (s) => s.excluded,
+}
+const kinds = {
+  application: 'Public apps',
+  documentation: 'Documentation',
+  github: 'GitHub',
+}
+const cols = {
+  id: 'ID',
+  source: 'Source',
+  view: 'Screen',
+  labels: 'Regions',
+  unknown: 'Unknown',
+  observed: 'Agreement',
+  alpha: 'α',
+}
+export function filterScreens(screens, options) {
+  const {
+    query = '',
+    kind,
+    status = 'All statuses',
+    batch,
+    sort = 'id',
+    asc,
+    unreviewed,
+    unknown,
+    low,
+  } = options
+  const q = query.trim().toLowerCase()
+  return screens
+    .filter(
+      (s) =>
+        Boolean(s.excluded) === (status === 'Excluded') &&
+        statuses[status](s) &&
+        (!kind || kind === s.kind) &&
+        (!batch || s.batch == batch) &&
+        (!unreviewed || !s.edits) &&
+        (!unknown || s.unknown > 0) &&
+        (!low || (s.observed != null && s.observed < 0.5)) &&
+        [s.id, '#' + s.id, s.repo, s.source, s.title, s.view, s.topic, s.route]
+          .join(' ')
+          .toLowerCase()
+          .includes(q),
+    )
+    .sort((a, b) => {
+      const x = a[sort],
+        y = b[sort]
+      if (x == null || y == null) return Number(x == null) - Number(y == null)
+      return (
+        (asc ? 1 : -1) * (typeof x === 'string' ? x.localeCompare(y) : x - y)
+      )
+    })
+}
+function statusOf(s) {
+  return s.excluded
+    ? 'Excluded'
+    : s.quality === 'held'
+      ? 'Quality hold'
+      : s.quality === 'pending'
+        ? 'Scoring'
+        : s.quality === 'failed'
+          ? 'Scoring failed'
+          : s.edits
+            ? 'Reviewed'
+            : s.assisted
+              ? 'Assisted'
+              : s.done
+                ? 'Rated'
+                : s.raters
+                  ? s.raters + '/3 rated'
+                  : 'Pending'
+}
+export default function Screens({
+  index: q,
+  setIndex,
+  rows,
+  state,
+  screens,
+  entries,
+  batch,
+}) {
+  const [extra, show] = useState(false),
+    [tab, switchTab] = useState(0),
+    [focus, selectRegion] = useState(0)
+  const [mobile, open] = useState(false)
+  const batchOptions = useMemo(() => {
+    const options = new Map(state.batches.map((b) => [b.batch, kinds[b.kind]]))
+    // Older servers list only batches with discovery jobs. Keep imported
+    // screens selectable and use the original v1 batch name when available.
+    for (const s of screens) {
+      if (s.batch == null || options.get(s.batch)) continue
+      const name = s.route?.match(/\[v1 ([^/ ]+)\//)?.[1]
+      options.set(s.batch, name || 'Legacy import')
+    }
+    return [...options].sort(([a], [b]) => b - a)
+  }, [screens, state.batches])
+  const { id, ...filtersAndSort } = q
+  const cursor = Math.max(
+    0,
+    rows.findIndex((s) => s.id === id),
+  )
+  const screen = rows[cursor]
+  const { data, error } = useData(
+    screen && 'screen?id=' + screen.id,
+    JSON.stringify(screen),
+  )
+  const units = useMemo(() => evidence(data?.report), [data])
+  const current = useMemo(
+    () =>
+      data
+        ? matchEvidence(data.labels, units).map((u, index) => ({
+            ...u,
+            index,
+            label: data.labels[index],
+          }))
+        : [],
+    [data, units],
+  )
+  const disagreements = units.filter((u) => new Set(u.votes).size > 1)
+  const active = tab === 1 ? disagreements : current
+  const selected = active[focus] || active[0]
+  const region =
+    tab === 1
+      ? current.find((l) => l.number === selected?.number)?.index
+      : selected?.index
+  const href = screen
+    ? '#screen/' +
+      screen.id +
+      (region != null
+        ? '/' + region
+        : tab === 1 && selected
+          ? '/vote-' + selected.number
+          : '')
+    : ''
+  const update = (patch) => {
+    setIndex({ ...q, id: null, ...patch })
+    selectRegion(0)
+  }
+  const choose = (i) => {
+    if (rows[i]) update({ id: rows[i].id })
+  }
+  const changeTab = (n) => {
+    switchTab(n)
+    selectRegion(0)
+  }
+  useEffect(() => {
+    const key = (e) => {
+      if (isInput(e)) return
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault()
+        choose(cursor + (e.key === 'ArrowUp' ? -1 : 1))
+        if (e.target.closest('.rowList,.tileList')) e.target.blur()
+      }
+      if (
+        e.key === 'Enter' &&
+        href &&
+        (!e.target.closest('button,a') ||
+          e.target.closest('.rowList,.tileList'))
+      ) {
+        e.preventDefault()
+        location.hash = href
+      }
+      if (e.key.toLowerCase() === 'd') changeTab(tab === 1 ? 0 : 1)
+      if (e.key === 'Escape') open(false)
+    }
+    window.addEventListener('keydown', key)
+    return () => window.removeEventListener('keydown', key)
+  })
+  const filters = ['unreviewed', 'unknown', 'low'].filter((k) => q[k]).length
+  const order = (key) =>
+    update({
+      sort: key,
+      asc: (q.sort || 'id') === key ? !q.asc : ['source', 'view'].includes(key),
+    })
+  const status = q.status || 'All statuses'
+  return (
+    <main className={'research library ' + (mobile ? 'inspecting' : '')}>
+      <section className="indexPane">
+        <div className="indexTitle flex">
+          <h1>Screens</h1>
+          <span>
+            <output
+              style={{
+                minWidth: screens.length.toLocaleString().length + 'ch',
+              }}
+            >
+              {rows.length.toLocaleString()}
+            </output>{' '}
+            of {screens.length.toLocaleString()}
+          </span>
+          <div className="modes flex">
+            {['List', 'LayoutGrid'].map((k, i) => (
+              <Tool
+                key={k}
+                name={k}
+                label={i ? 'Grid view' : 'List view'}
+                aria-pressed={!!q.grid === !!i}
+                onClick={() => setIndex({ ...q, grid: !!i })}
+              />
+            ))}
+          </div>
+        </div>
+        <div className="criteria flex" data-expanded={extra}>
+          <Search
+            value={q.query || ''}
+            set={(query) => update({ query })}
+            placeholder="Search source or screen"
+          />
+          <select
+            value={q.kind || ''}
+            aria-label="Source"
+            onChange={(e) => update({ kind: e.target.value })}
+          >
+            <option value="">All sources</option>
+            {Object.entries(kinds).map(([id, v]) => (
+              <option key={id} value={id}>
+                {v}
+              </option>
+            ))}
+          </select>
+          <select
+            value={status}
+            aria-label="Status"
+            onChange={(e) => update({ status: e.target.value })}
+          >
+            {Object.keys(statuses).map((k) => (
+              <option key={k}>{k}</option>
+            ))}
+          </select>
+          <select
+            aria-label="Batch"
+            value={q.batch || ''}
+            onChange={(e) => update({ batch: e.target.value })}
+          >
+            <option value="">All batches</option>
+            {batchOptions.map(([id, name]) => (
+              <option key={id} value={id}>
+                {stamp(id)} · {name ?? 'Legacy import'}
+              </option>
+            ))}
+          </select>
+          <Tool
+            name="SlidersHorizontal"
+            label="Filters"
+            data-filtered={Boolean(q.kind || q.batch || filters)}
+            aria-expanded={extra}
+            onClick={() => show(!extra)}
+          >
+            Filters{filters ? ' (' + filters + ')' : ''}
+          </Tool>
+        </div>
+        {extra && (
+          <div className="moreFilters flex">
+            {Object.entries({
+              unreviewed: 'Unreviewed',
+              unknown: 'Unknown regions',
+              low: 'Agreement below 50%',
+            }).map(([k, label]) => (
+              <label key={k}>
+                <input
+                  type="checkbox"
+                  checked={!!q[k]}
+                  onChange={(e) => update({ [k]: e.target.checked })}
+                />
+                {label}
+              </label>
+            ))}
+            <button onClick={() => update({ sort: 'gaps', asc: false })}>
+              Most proposals
+            </button>
+            <button onClick={() => setIndex({})}>Reset</button>
+          </div>
+        )}
+        {!rows.length ? (
+          <div className="blank">
+            {screens.length ? (
+              <>
+                No matching screens
+                <button onClick={() => setIndex({})}>Clear filters</button>
+              </>
+            ) : (
+              <>
+                Collect your first screens
+                <button onClick={batch}>New batch</button>
+              </>
+            )}
+          </div>
+        ) : (
+          <VirtualList
+            key={q.grid ? 'grid' : 'list'}
+            className="listing"
+            items={rows}
+            index={cursor}
+            resetKey={JSON.stringify(filtersAndSort)}
+            grid={q.grid}
+            bodyClass={q.grid ? 'tileList' : 'rowList'}
+            unit="screen"
+            header={
+              !q.grid && (
+                <div className="screenRow sortRow">
+                  {Object.entries(cols).map(([k, v]) => (
+                    <button
+                      key={k}
+                      onClick={() => order(k)}
+                      title={
+                        k === 'alpha'
+                          ? 'Krippendorff’s alpha'
+                          : k === 'observed'
+                            ? 'Observed agreement'
+                            : v
+                      }
+                    >
+                      {v}
+                      {(q.sort || 'id') === k ? (q.asc ? ' ↑' : ' ↓') : ''}
+                    </button>
+                  ))}
+                </div>
+              )
+            }
+          >
+            {(s, i) => (
+              <button
+                key={s.id}
+                className={q.grid ? 'tile' : 'screenRow'}
+                aria-pressed={screen.id === s.id}
+                onClick={(e) => {
+                  choose(i)
+                  open(true)
+                  if (e.detail) e.currentTarget.blur()
+                }}
+                onDoubleClick={() => (location.hash = 'screen/' + s.id)}
+                title={s.repo + '  /  ' + s.view + '  /  ' + statusOf(s)}
+              >
+                <span className="mono">{s.id}</span>
+                <span className="sourceCell flex">
+                  <Snapshot loading="lazy" src={shot(s)} />
+                  <strong dir="auto">{s.source}</strong>
+                </span>
+                <span dir="auto">{s.view}</span>
+                {!q.grid && (
+                  <>
+                    <span className="mono">{s.labels ?? '—'}</span>
+                    <span className="mono">{s.unknown ?? '—'}</span>
+                  </>
+                )}
+                <span
+                  className={
+                    'agreementBar flex ' +
+                    (s.observed != null && s.observed < 0.5 ? 'caution' : '')
+                  }
+                >
+                  {s.observed == null ? (
+                    statusOf(s)
+                  ) : (
+                    <>
+                      <i>
+                        <b style={{ width: s.observed * 100 + '%' }} />
+                      </i>
+                      {Math.round(s.observed * 100)}%
+                    </>
+                  )}
+                </span>
+                {!q.grid && (
+                  <span className="mono">{s.alpha?.toFixed(3) ?? '—'}</span>
+                )}
+              </button>
+            )}
+          </VirtualList>
+        )}
+      </section>
+      {screen && (
+        <aside className="evidencePane">
+          <div className="evidenceTitle flex">
+            <Tool
+              name="ArrowLeft"
+              className="mobileBack flat"
+              label="Back to list"
+              onClick={() => open(false)}
+            />
+            <div>
+              <h2 title={screen.source}>
+                <a
+                  target="_blank"
+                  rel="noreferrer"
+                  href={
+                    data?.source?.url ||
+                    screen.href ||
+                    'https://github.com/' + screen.repo
+                  }
+                >
+                  {screen.source} <Icon name="ExternalLink" size={15} />
+                </a>
+              </h2>
+              <p title={screen.title}>
+                <bdi>{screen.view}</bdi> · {statusOf(screen)}
+                {screen.mocked ? ' · Mock data' : ''}
+              </p>
+            </div>
+            <a className="btn primary" href={href}>
+              <Icon name="MousePointer2" />
+              Open editor
+            </a>
+          </div>
+          <a className="overview" href={href}>
+            <Capture
+              screen={screen}
+              polygon={
+                selected?.label?.p ||
+                selected?.indices
+                  ?.map((v, j) => data.ratings[j]?.labels?.[v]?.p)
+                  .find(Boolean)
+              }
+              caption={
+                selected?.label
+                  ? (region != null
+                      ? String(region + 1).padStart(2, '0') + '  '
+                      : '') + labelName(entries, selected.label.id)
+                  : null
+              }
+            />
+          </a>
+          {error ? (
+            <p role="alert">{error}</p>
+          ) : !data ? (
+            <p className="blank">Loading regions…</p>
+          ) : (
+            <>
+              <div className="evidenceTabs flex">
+                {[
+                  'Regions  ' + current.length,
+                  'Disagreements  ' + disagreements.length,
+                  'History',
+                ].map((n, i) => (
+                  <button
+                    key={i}
+                    aria-pressed={tab === i}
+                    onClick={() => changeTab(i)}
+                  >
+                    {n}
+                  </button>
+                ))}
+              </div>
+              <div className="votesPanel" key={screen.id + '-' + tab}>
+                {tab === 2 ? (
+                  <>
+                    <p>
+                      <bdi>{screen.title || screen.view}</bdi>
+                      <br />
+                      Captured from {screen.repo} · {screen.route}
+                    </p>
+                    {data.history.map((r) => (
+                      <p key={r.id}>
+                        <strong>
+                          Review {r.id} · {stamp(r.created)}
+                        </strong>
+                        <br />
+                        {r.note || count(r.labels.length, 'region')}
+                      </p>
+                    ))}
+                    {data.assisted.map((r) => (
+                      <p key={r.id}>
+                        Assisted review {r.id} · {stamp(r.created)}
+                      </p>
+                    ))}
+                    {!data.history.length && <p>No human reviews yet.</p>}
+                  </>
+                ) : (
+                  <>
+                    <div className="voteRow voteHeading">
+                      <span>{tab ? 'Consensus' : 'Current label'}</span>
+                      <span>Rater 1</span>
+                      <span>Rater 2</span>
+                      <span>Rater 3</span>
+                    </div>
+                    {active.map((u, i) => (
+                      <button
+                        className="voteRow"
+                        key={i}
+                        aria-pressed={u === selected}
+                        onClick={(e) => {
+                          selectRegion(i)
+                          if (e.detail) e.currentTarget.blur()
+                        }}
+                      >
+                        {[u.label?.id, ...(u.votes || [null, null, null])].map(
+                          (v, j) => {
+                            const text = j && !v ? '—' : labelName(entries, v)
+                            return (
+                              <span
+                                key={j}
+                                title={text}
+                                className={
+                                  j && v && v !== u.label?.id ? 'caution' : ''
+                                }
+                              >
+                                {text}
+                              </span>
+                            )
+                          },
+                        )}
+                      </button>
+                    ))}
+                    {!active.length && (
+                      <>
+                        <p>
+                          {tab
+                            ? 'No disagreements recorded.'
+                            : !screen.done
+                              ? 'No ratings available yet. ' +
+                                statusOf(screen) +
+                                '.'
+                              : 'No current regions. Open the editor to inspect this capture.'}
+                        </p>
+                        {!tab && data.quality?.details?.reason && (
+                          <p>{data.quality.details.reason}</p>
+                        )}
+                      </>
+                    )}
+                  </>
+                )}
+              </div>
+              <div className="shortcuts flex">
+                <span>
+                  <kbd>↑</kbd> <kbd>↓</kbd> Select screen
+                </span>
+                <span>
+                  <kbd>Enter</kbd> Open editor
+                </span>
+                <span>
+                  <kbd>D</kbd> Disagreements
+                </span>
+              </div>
+            </>
+          )}
+        </aside>
+      )}
+    </main>
+  )
+}

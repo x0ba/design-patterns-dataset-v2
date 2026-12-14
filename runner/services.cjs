@@ -3,7 +3,7 @@ const path = require('node:path')
 const { spawn, execFileSync } = require('node:child_process')
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
-async function launch(command, port, cwd, env, logs) {
+async function launch(command, port, cwd, env, logs, seconds = 40) {
   const [bin, ...args] = command
   const system = {
     node: process.execPath,
@@ -32,10 +32,12 @@ async function launch(command, port, cwd, env, logs) {
   child.on('error', (err) => {
     failure = err
   })
-  for (
-    let i = 0;
-    i < 100 && child.exitCode === null && !child.signalCode && !failure;
-    i++
+  const deadline = Date.now() + seconds * 1000
+  while (
+    Date.now() < deadline &&
+    child.exitCode === null &&
+    !child.signalCode &&
+    !failure
   ) {
     const up = await new Promise((resolve) => {
       const socket = require('node:net').connect(port, '127.0.0.1')
@@ -48,10 +50,15 @@ async function launch(command, port, cwd, env, logs) {
     if (up) return child
     await sleep(400)
   }
+  const reason =
+    failure?.message ||
+    (child.signalCode
+      ? 'terminated by ' + child.signalCode
+      : child.exitCode !== null
+        ? 'exited with code ' + child.exitCode
+        : 'timed out waiting ' + seconds + 's for the port to open')
   child.kill()
-  throw Error(
-    'Server failed: ' + bin + ' on ' + port + ' ' + (failure?.message || ''),
-  )
+  throw Error('Server failed: ' + bin + ' on ' + port + ' ' + reason)
 }
 
 module.exports = async function services(plan, cwd) {
@@ -140,7 +147,8 @@ module.exports = async function services(plan, cwd) {
         ),
       )
     }
-    const child = await launch(plan.command, plan.port, cwd, env, collect)
+    // The main server can compile its entire browser bundle before binding.
+    const child = await launch(plan.command, plan.port, cwd, env, collect, 90)
     return {
       root: cwd,
       child,
@@ -151,6 +159,16 @@ module.exports = async function services(plan, cwd) {
     }
   } catch (e) {
     for (const c of children) c.kill()
-    throw Error(e.message + ' ' + log)
+    // The host keeps the first 1200 characters. Keep the final diagnostic
+    // within that window even if the build emitted pages of warnings.
+    const lines = log.trim().split('\n')
+    const cause = lines.findLastIndex((line) =>
+      /\b(error|exception|fatal)\b/i.test(line),
+    )
+    const detail =
+      cause < 0
+        ? log.trim().slice(-1000)
+        : lines.slice(cause).join('\n').slice(0, 1000)
+    throw Error([e.message, detail].filter(Boolean).join('\n'))
   }
 }

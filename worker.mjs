@@ -1,12 +1,12 @@
 import { collectWeb } from './web.mjs'
 import { assist } from './feedback.mjs'
 import { scoreScreen } from './quality.mjs'
-import { ask } from './rate.mjs'
+import { requester, selection, quotaKey, authStatus } from './ai.mjs'
 import { queueMatching } from './proposals.mjs'
 import { processProposal } from './proposal-worker.mjs'
 import { policy } from './resilience.mjs'
 import { nextCapture } from './discovery.mjs'
-import { get, set, run, one, all, cmd, tx } from './db.mjs'
+import { get, set, run, one, all, tx } from './db.mjs'
 import { discover, capture, recoverSetups } from './collect.mjs'
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
@@ -34,9 +34,10 @@ function nextJob(kind) {
 export async function loop(kind, handler) {
   while (true) {
     await sleep(kind === 'discover' ? 2200 : 600)
-    const quota = ['setup', 'quality', 'assist', 'proposal'].includes(kind)
-      ? 'rate'
-      : kind
+    const ai = ['rate', 'setup', 'quality', 'assist', 'proposal'].includes(kind)
+      ? selection()
+      : null
+    const quota = ai ? quotaKey(ai) : kind
     if (get('paused') === '1' || Number(get(quota + 'Until')) > Date.now())
       continue
     const j = nextJob(kind)
@@ -49,21 +50,22 @@ export async function loop(kind, handler) {
       ).changes
     )
       continue
-    if (quota === 'rate') {
-      try {
-        if (!JSON.parse(await cmd('claude', ['auth', 'status'])).loggedIn)
-          throw Error('Login required')
-      } catch {
+    if (ai) {
+      const status = await authStatus(ai.provider)
+      if (!status.signedIn) {
         run("update jobs set stage='queued' where id=?", j.id)
-        set('rateUntil', Date.now() + 60000)
-        set('rateReason', 'Claude Code needs sign-in')
+        set(
+          quota + 'Until',
+          Math.max(Number(get(quota + 'Until') || 0), Date.now() + 60000),
+        )
+        set(quota + 'Reason', status.message)
         continue
       }
     }
     let payload
     try {
       payload = JSON.parse(j.payload)
-      const msg = await handler(j, payload)
+      const msg = await handler(j, payload, ai ? requester(ai) : undefined)
       run("update jobs set stage='done',error=? where id=?", msg || '', j.id)
     } catch (e) {
       const error = e.message.slice(0, 800)
@@ -119,10 +121,10 @@ export function start(rate) {
   loop('capture', capture)
   if (rate) {
     queueMatching()
-    loop('proposal', (j, payload) => processProposal(payload, ask))
+    loop('proposal', (j, payload, ask) => processProposal(payload, ask))
     loop('setup', capture)
-    loop('assist', (j) => assist(j, ask))
-    loop('quality', (j) => scoreScreen(j, ask))
+    loop('assist', (j, _, ask) => assist(j, ask))
+    loop('quality', (j, _, ask) => scoreScreen(j, ask))
     loop('rate', rate)
   }
 }

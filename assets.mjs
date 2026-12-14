@@ -5,25 +5,15 @@ const allowed = new Set(
     ' ',
   ),
 )
-export async function bundle(repo, archive) {
-  const html = String(
-    await cmd('curl', [
-      '-fsS',
-      '--max-time',
-      '15',
-      '--max-filesize',
-      '2000000',
-      'https://raw.githubusercontent.com/' +
-        repo.name +
-        '/' +
-        repo.sha +
-        '/index.html',
-    ]),
-  )
-  return Buffer.concat([
-    Buffer.from(JSON.stringify(await collectAssets(repo, html)) + '\n'),
-    archive,
-  ])
+export function projectAssets(repo, info, root) {
+  const prefix = root === '.' ? '' : root + '/'
+  const html = ['index.html', 'index.htm', 'public/index.html']
+    .flatMap((file) => [
+      info.excerpts[prefix + file],
+      ...(info.assetRefs?.[prefix + file] || []),
+    ])
+    .join('\n')
+  return repo.sha ? collectAssets(repo, html) : {}
 }
 // A version range on unpkg commonly redirects to a pinned version. Check
 // each hop against the same allowlist before making another request.

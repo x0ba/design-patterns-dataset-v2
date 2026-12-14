@@ -1,0 +1,18 @@
+{
+  "repeats": 1,
+  "tasks": [
+    {"screen":15,"index":1,"changes":{"presentation":["Comparison table"]},"locks":["recommendation","disclosure"]},
+    {"screen":15,"index":1,"changes":{"recommendation":["None"]},"locks":["presentation"]},
+    {"screen":15,"index":1,"changes":{"disclosure":["Full matrix below"]},"locks":["presentation"]},
+    {"screen":9,"index":3,"changes":{"style":["Elevated"]}},
+    {"screen":11,"index":3,"changes":{"shape":["Horizontal"]}},
+    {"screen":30,"index":0,"changes":{"media":["Side thumbnail"]},"allow":["shape"]},
+    {"screen":26,"index":2,"changes":{"style":["Underline only"]}},
+    {"screen":28,"index":3,"changes":{"supporting":["Label","Placeholder","Reveal toggle","Clear button"]}},
+    {"screen":34,"index":2,"changes":{"supporting":["Label","Character counter"]}},
+    {"screen":41,"index":10,"changes":{"style":["Filled"]}},
+    {"screen":45,"index":17,"changes":{"style":["Borderless inline"]}},
+    {"screen":46,"index":7,"changes":{"inputType":["Specialized keyboard"]}},
+    {"screen":54,"index":3,"changes":{"validation":["While typing"]}}
+  ]
+}

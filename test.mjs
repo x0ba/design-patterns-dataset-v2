@@ -563,7 +563,7 @@ test('near duplicates require matching roles and are removed before rating', asy
   assert.equal(one('select report from screens where id=?', context.screen).report, null)
 })
 
-test('a nested Next project without root HTML goes straight to Opus setup', async () => {
+test('a nested Next project without root HTML goes straight to AI setup', async () => {
   const { batch, discover, recoverSetups } = await import('./collect.mjs')
   const batchId = tx(() => batch(1, ['storefront'], 3))
   const j = one('select * from jobs where batch=?', batchId)
@@ -605,7 +605,7 @@ test('setup validation bounds plans and keeps application errors separate from p
   assert.equal(validatePlan({ mocks: { '/api': [] } }, {}).plan.mocked, true)
   assert.equal(policy('setup', 1, Error('429'), 0).retry, false)
   assert.equal(
-    policy('setup', 1, Object.assign(Error('429'), { fromClaude: true }), 0)
+    policy('setup', 1, Object.assign(Error('429'), { fromAI: true }), 0)
       .retry,
     true,
   )
@@ -743,7 +743,7 @@ test('server accepts forwarded loopback hosts and rejects non-loopback or mismat
           let data = ''
           res.setEncoding('utf8')
           res.on('data', (c) => (data += c))
-          res.on('end', () => resolve({ status: res.statusCode, data }))
+          res.on('end', () => resolve({ status: res.statusCode, data, headers: res.headers }))
         },
       )
       req.on('error', reject)
@@ -751,6 +751,16 @@ test('server accepts forwarded loopback hosts and rejects non-loopback or mismat
     })
   try {
     await once(child.stdout, 'data')
+    const { readFileSync } = await import('node:fs')
+    const passcode = readFileSync(process.env.ATLAS_DATA + '/.atlas-passcode', 'utf8').trim()
+    const login = async (host) => {
+      const result = await request('POST', '/', {
+        Host: host, Origin: 'http://' + host,
+        'Content-Type': 'application/x-www-form-urlencoded',
+      }, new URLSearchParams({ passcode }).toString())
+      assert.equal(result.status, 303)
+      return result.headers['set-cookie'][0].split(';')[0]
+    }
     const { scoreScreen } = await import('./quality.mjs')
     const { job } = await import('./db.mjs')
     run("insert into repos values('override',92,'test','MIT','sha','ready',1)")
@@ -769,6 +779,7 @@ test('server accepts forwarded loopback hosts and rejects non-loopback or mismat
       usage: {},
     }))
     const headers = {
+      Cookie: await login('localhost:54321'),
       Host: 'localhost:54321',
       Origin: 'http://localhost:54321',
       'Content-Type': 'application/json',
@@ -818,7 +829,8 @@ test('server accepts forwarded loopback hosts and rejects non-loopback or mismat
     assert.ok(JSON.parse(summary.data).held.some((r) => r.id === id))
     assert.ok(!summary.data.includes('evaluation note'))
     for (const h of ['localhost:54321', '127.0.0.1:54321', '[::1]:54321']) {
-      assert.equal((await request('GET', '/state', { Host: h })).status, 200)
+      const cookie = await login(h)
+      assert.equal((await request('GET', '/state', { Host: h, cookie })).status, 200)
       assert.equal(
         (
           await request(
@@ -826,6 +838,7 @@ test('server accepts forwarded loopback hosts and rejects non-loopback or mismat
             '/pause',
             {
               Host: h,
+              cookie,
               Origin: 'http://' + h,
               'Content-Type': 'application/json',
             },
@@ -1287,6 +1300,54 @@ test('only the exact legacy webpack option is accepted in NODE_OPTIONS', async (
     assert.throws(() => check(value), /env key NODE_OPTIONS/)
   for (const key of ['PATH', 'LD_PRELOAD', 'HOME', 'NPM_CONFIG_PREFIX'])
     assert.throws(() => validatePlan({ env: { [key]: option } }, {}), /env key/)
+})
+
+test('server failures preserve the exit status and final diagnostic after noisy builds', async () => {
+  const { default: services } = await import('./runner/services.cjs')
+  const program = `
+    console.error('postcss.plugin was deprecated\\n'.repeat(200))
+    console.error('An unhandled exception occurred: Invalid options object.')
+    console.error("Unknown property 'transportMode'")
+    process.exitCode = 127
+  `
+  await assert.rejects(
+    services({ command: ['node', '-e', program], port: 0 }, process.env.ATLAS_DATA),
+    (error) => {
+      const message = cliError('', error.message, error).message
+      assert.match(message, /exited with code 127/)
+      assert.match(message, /Invalid options object/)
+      assert.match(message, /transportMode/)
+      assert.doesNotMatch(message, /deprecated/)
+      return true
+    },
+  )
+})
+
+test('lock hints follow hoisted and nested plugin dependencies without looping', async () => {
+  const { default: lockedVersions } = await import('./runner/locks.cjs')
+  const { writeFileSync } = await import('node:fs')
+  const root = process.env.ATLAS_DATA
+  const file = root + '/package-lock.json'
+  const packages = {
+    'node_modules/framework': {
+      version: '3.2.0',
+      dependencies: { plugin: '^1', middleware: '4.1.0' },
+    },
+    'node_modules/plugin': {
+      version: '1.0.25',
+      dependencies: { view: '^1.0.21', middleware: '^3', framework: '^3' },
+    },
+    'node_modules/view': { version: '1.0.21' },
+    'node_modules/middleware': { version: '4.1.0' },
+    'node_modules/plugin/node_modules/middleware': { version: '3.7.3' },
+  }
+  writeFileSync(file, json({ lockfileVersion: 3, packages }))
+  const hints = lockedVersions([file], {
+    [root]: { dependencies: { framework: '^3' } },
+  })
+  const pins = hints[root].framework.children
+  assert.equal(pins.view, '1.0.21')
+  assert.equal(pins.middleware, '3.7.3')
 })
 
 test('setup honors explicit choices and keeps lock URLs out of installer input', async () => {

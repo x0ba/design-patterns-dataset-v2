@@ -3,31 +3,16 @@ import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 const pathPattern =
   /^(?:node_modules\/(?:@[\w.-]+\/)?[\w.-]+\/)*node_modules\/((?:@[\w.-]+\/)?[\w.-]+)$/
-export async function build(repo, archive, flags) {
-  const url =
-    'https://raw.githubusercontent.com/' +
-    repo.name +
-    '/' +
-    repo.sha +
-    '/package-lock.json'
-  const lock = JSON.parse(
-    await cmd('curl', [
-      '-fsS',
-      '--max-time',
-      '15',
-      '--max-filesize',
-      '3000000',
-      url,
-    ]),
-  )
-  if (!lock.packages?.['node_modules/vite'])
+const image = process.env.ATLAS_RUNNER || 'atlas-capture'
+export async function build(lock, archive, flags, patches = []) {
+  if (!lock?.packages?.['node_modules/vite'])
     throw Error('Requires a Vite npm lockfile v2 or v3')
   const cpu =
     String(
       await cmd('docker', [
         'image',
         'inspect',
-        'atlas-capture',
+        image,
         '--format',
         '{{.Architecture}}',
       ]),
@@ -99,12 +84,12 @@ export async function build(repo, archive, flags) {
     'docker',
     [
       ...flags.map((x) => x.replace('rw,nosuid', 'rw,exec,nosuid')),
-      'atlas-capture',
+      image,
       'node',
       'build.cjs',
     ],
     Buffer.concat([
-      Buffer.from(JSON.stringify(manifest) + '\n'),
+      Buffer.from(JSON.stringify({ manifest, patches }) + '\n'),
       ...Object.values(files),
       archive,
     ]),

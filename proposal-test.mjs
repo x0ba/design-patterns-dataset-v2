@@ -1,4 +1,5 @@
 import test from 'node:test'
+import { localSession } from './local-session.mjs'
 import assert from 'node:assert/strict'
 import { mkdtempSync, writeFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -280,6 +281,7 @@ console.log(JSON.stringify({type:'result',modelUsage:{'claude-opus-5-5':{}},resu
     }
   })
   const origin = (await once(child.stdout, 'data'))[0].toString().trim()
+  const cookie = await localSession(origin)
   const api = async (path, data) =>
     (
       await fetch(
@@ -287,10 +289,10 @@ console.log(JSON.stringify({type:'result',modelUsage:{'claude-opus-5-5':{}},resu
         data
           ? {
               method: 'POST',
-              headers: { origin, 'content-type': 'application/json' },
+              headers: { cookie, origin, 'content-type': 'application/json' },
               body: json(data),
             }
-          : {},
+          : { headers: { cookie } },
       )
     ).json()
   for (let i = 0; i < 60 && (await api('state')).matching; i++) await wait(80)
@@ -315,11 +317,14 @@ console.log(JSON.stringify({type:'result',modelUsage:{'claude-opus-5-5':{}},resu
   assert.deepEqual(screen.labels[0].attrs, attrs('Text'))
   assert.equal(screen.ratings[0].labels[0].id, '?')
   assert.equal(screen.proposals[0].coding.id, 'addition-' + a)
+  assert.deepEqual(screen.proposals[0].coding.labelModels, [
+    { provider: 'claude', model: 'claude-opus-5-5', effort: 'medium' },
+  ])
   assert.equal(
     (await api('labels')).find((r) => r.screen === 101).labels[0].id,
     'addition-' + a,
   )
-  const exported = (await (await fetch(origin + '/export')).text())
+  const exported = (await (await fetch(origin + '/export', { headers: { cookie } })).text())
     .trim()
     .split('\n')
     .map(JSON.parse)

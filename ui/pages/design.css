@@ -1,0 +1,411 @@
+.work.design {
+  --split: 65.3%;
+}
+.design .indexTitle select {
+  width: 45%;
+  font-weight: 400;
+}
+.stageTools {
+  padding: 0 var(--g) 16px;
+  flex: none;
+  gap: 5px;
+}
+.stageTools .modes {
+  margin-left: 0;
+}
+.stageTools .flat {
+  padding: 4px 7px;
+  color: var(--muted);
+}
+@media (hover: hover) and (pointer: fine) {
+  .stageTools .flat:hover {
+    background: var(--wash);
+  }
+}
+.stageTools .flat[aria-pressed='true'] {
+  color: var(--ink);
+}
+.stageTools select {
+  max-width: 45%;
+}
+.stageTools .push {
+  min-width: 12ch;
+}
+.stageTools .mono {
+  min-width: 42px;
+  text-align: center;
+  color: var(--muted);
+}
+.designPanes {
+  display: grid;
+  grid-auto-rows: minmax(0, 1fr);
+  gap: 12px;
+  padding: 0 var(--g) 12px;
+  flex: 1;
+  min-height: 300px;
+}
+.designPanes > .blank {
+  grid-row: 1 / -1;
+}
+.designPanes.comparing {
+  min-height: 375px;
+}
+.designPane {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+}
+.designPane > .flex {
+  min-height: 48px;
+}
+.designPane .textButton {
+  margin-left: auto;
+  flex: none;
+}
+.designPane .push + .textButton {
+  margin-left: 10px;
+}
+.designPane strong {
+  font-size: 16px;
+  flex: none;
+}
+.designPane small {
+  flex: none;
+  gap: 6px;
+}
+.designPane .truncate {
+  border-left: 1px solid var(--line);
+  padding-left: 12px;
+}
+.designViewport {
+  min-height: 0;
+  flex: 1;
+  background: #f5f7fa;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  overflow: auto;
+  scrollbar-width: thin;
+}
+.designViewport svg {
+  display: block;
+}
+.targetRegion {
+  fill: transparent;
+  cursor: pointer;
+}
+@media (hover: hover) and (pointer: fine) {
+  .targetRegion:hover {
+    fill: #2456cf18;
+    stroke: var(--ink);
+    stroke-width: 2;
+  }
+}
+.regionLine {
+  fill: #2456cf0a;
+  stroke: var(--ink);
+  stroke-width: 2;
+  vector-effect: non-scaling-stroke;
+  pointer-events: none;
+}
+.exploreTray {
+  border-top: 1px solid var(--line);
+  padding: 0 var(--g) 16px;
+  flex: none;
+  margin-top: auto;
+}
+.exploreTray > .flex {
+  min-height: 47px;
+}
+.branchList {
+  display: flex;
+  gap: 12px;
+  overflow: auto;
+  scrollbar-width: thin;
+  position: relative;
+}
+.branchList button {
+  min-width: 224px;
+  flex: 0 0 calc((100% - 24px) / 3);
+  justify-content: start;
+  text-align: left;
+  gap: 12px;
+  min-height: 57px;
+}
+.branchList small,
+.decisionRow small,
+.designDimension small {
+  display: block;
+  font-weight: 400;
+}
+.branchList button .glyph:last-child {
+  margin-left: auto;
+  color: var(--muted);
+}
+.branchList button[aria-pressed='true'],
+.designDimension button[aria-pressed='true'] {
+  background: var(--soft);
+  border-color: #98b5ec;
+  color: var(--ink);
+}
+.designTitle {
+  min-height: 82px;
+  flex: none;
+}
+.designTitle h2 {
+  margin-bottom: 4px;
+}
+.designTitle > .flex,
+.designTitle > .link {
+  flex: none;
+}
+.designScroll {
+  flex: 1;
+  overflow: auto;
+  min-height: 196px;
+  scrollbar-width: thin;
+}
+.designScroll .sectionHead {
+  min-height: 54px;
+}
+.decisionRow {
+  display: grid;
+  grid-template-columns: 30% 1fr auto;
+  padding: 10px var(--g);
+  gap: 8px;
+  align-items: center;
+  min-height: 43px;
+}
+.decisionRow span:last-child {
+  text-transform: capitalize;
+  font-size: 13px;
+}
+.decisionRow.realized {
+  background: var(--soft);
+}
+.designScroll .checkLine,
+.designScroll summary {
+  min-height: 42px;
+}
+.designScroll summary {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  cursor: pointer;
+}
+.designScroll summary:before {
+  content: '›';
+  font-size: 19px;
+  width: 17px;
+  text-align: center;
+}
+.designScroll summary span:last-child {
+  margin-left: auto;
+}
+.designScroll details[open] summary:before {
+  transform: rotate(90deg);
+}
+.designScroll details .checkLine {
+  background: var(--wash);
+}
+.designScroll .checkLine .push {
+  flex: none;
+}
+.designScroll .checkLine:has(.good) svg {
+  color: var(--green);
+}
+.designScroll .checkLine:has(.caution) svg {
+  color: #a35a08;
+}
+.designDimension {
+  padding: 6px var(--g);
+}
+.designDimension > .flex .flat {
+  flex: 1;
+  text-align: left;
+  justify-content: start;
+  white-space: normal;
+  padding-left: 0;
+}
+.designDimension .choices {
+  padding: 6px 0 10px 24px;
+}
+.designDimension .choices label {
+  padding: 8px 0;
+  cursor: pointer;
+}
+.designDimension .choices label:has(:checked) {
+  color: var(--ink);
+}
+.design .stack label:has([type='checkbox']) {
+  display: flex;
+}
+.design .stack input[type='checkbox'] {
+  width: auto;
+}
+.designScroll > .padded p {
+  margin-top: 10px;
+}
+.design .actionFoot.stack {
+  gap: 6px;
+}
+.designRefs .flex {
+  margin: 12px 0;
+}
+.designRefs .flex > a {
+  width: 90px;
+  flex: none;
+}
+.designRefs svg {
+  max-height: 72px;
+}
+.designRefs input {
+  margin-left: auto;
+}
+.matrixGrid {
+  display: grid;
+  gap: 10px;
+  overflow: auto;
+}
+.matrixGrid button {
+  flex-direction: column;
+  white-space: normal;
+}
+.matrixGrid :is(img, .missingShot) {
+  width: 100%;
+}
+.interactiveShot {
+  width: 100%;
+  cursor: crosshair;
+}
+.design .modal .designPanes {
+  flex: none;
+  height: 65dvh;
+  padding: 0;
+}
+@media (max-width: 1240px) {
+  .work.design {
+    --split: 62%;
+  }
+  .design .actionFoot button {
+    padding-inline: 8px;
+  }
+  .stageTools {
+    gap: 2px;
+  }
+  .stageTools .flat {
+    padding: 4px;
+  }
+  .design .workTabs {
+    gap: 15px;
+  }
+}
+@media (max-width: 1060px) {
+  .stageTools {
+    flex-wrap: wrap;
+  }
+  .design .workTabs {
+    gap: 12px;
+  }
+  .design .actionFoot button {
+    font-size: 13px;
+  }
+  .design .sectionHead .link,
+  .design .sectionHead .textButton {
+    font-size: 13px;
+  }
+  .designPane > .flex {
+    gap: 6px;
+  }
+}
+@media (max-width: 900px) {
+  .work.design {
+    display: block;
+    height: auto;
+  }
+  .work.design > .inspect,
+  .work.design > .browse {
+    display: flex;
+    height: auto;
+  }
+  .design .designPanes {
+    height: clamp(300px, 60vw, 540px);
+    flex: none;
+  }
+  .design .designPanes > .blank {
+    grid-row: 1 / -1;
+  }
+  .designPanes.comparing {
+    height: clamp(450px, 88vw, 660px);
+  }
+  .design .inspect {
+    border-top: 1px solid var(--line);
+  }
+  .design .actionFoot {
+    position: sticky;
+    bottom: 0;
+  }
+}
+@media (max-width: 600px) {
+  .design .indexTitle select {
+    width: 100%;
+    order: 3;
+  }
+  .design .indexTitle .btn {
+    margin-left: auto;
+  }
+  .stageTools .modes {
+    width: 100%;
+    justify-content: center;
+    margin-bottom: 4px;
+  }
+  .stageTools select {
+    max-width: 100%;
+    width: 100%;
+  }
+  .stageTools .push {
+    margin-left: 0;
+    margin-right: auto;
+  }
+  .designPane > .flex {
+    flex-wrap: wrap;
+    min-height: 52px;
+    padding: 5px 0;
+  }
+  .designPane .truncate {
+    width: 100%;
+    order: 4;
+    border: none;
+    padding-left: 0;
+  }
+  .designPane strong {
+    font-size: 14px;
+  }
+  .designPane .push {
+    display: none;
+  }
+  .design .sectionHead .glyph,
+  .design .actionFoot .glyph {
+    display: none;
+  }
+  .design .workTabs {
+    gap: 14px;
+  }
+  .design .workTabs > button[aria-pressed] {
+    font-size: 13px;
+  }
+  .decisionRow {
+    font-size: 13px;
+  }
+  .designTitle > .flex {
+    font-size: 12px;
+  }
+}
+@media (pointer: coarse) and (max-width: 370px) {
+  .stageTools .push {
+    min-width: 0;
+    font-size: 0;
+    gap: 0;
+    width: 44px;
+  }
+}

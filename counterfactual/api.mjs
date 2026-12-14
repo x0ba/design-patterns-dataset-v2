@@ -1,0 +1,153 @@
+import fs from 'node:fs'
+import { once } from 'node:events'
+import { all, run, json } from '../db.mjs'
+import { corpus, check, links, audit } from './corpus.mjs'
+import { specification, readRun } from './spec.mjs'
+import { submit, event, cancel, records } from './engine.mjs'
+import { folder } from './render.mjs'
+
+export function history(screen) {
+  return all(
+    `select c.id,c.parent,c.phase,c.updated,j.stage,j.error,j.created,j.batch,json_extract(c.spec,'$.interventions') changes,json_extract(c.spec,'$.region.entry.name') entry,json_extract(c.spec,'$.engine') engine,json_extract(c.record,'$.result.image') image,json_extract(c.record,'$.verification.status') status from cf_runs c join jobs j on j.id=c.id where c.screen=? order by c.id`,
+    screen,
+  ).map((x) => ({ ...x, changes: JSON.parse(x.changes) }))
+}
+export function design(screen) {
+  const { screens } = corpus(true)
+  const available = screens.filter((s) =>
+    s.labels.some((l) => l.entry?.dims.length),
+  )
+  const s = screen
+    ? available.find((r) => r.id === screen)
+    : available.find((r) => r.repo === 'gergely-nagy/react-pricing-table') ||
+      available.find((r) => r.replay?.match) ||
+      available[0]
+  if (!s) return { screens: [] }
+  const counts = {}
+  for (const row of available)
+    for (const l of row.labels)
+      if (l.entry)
+        for (const [key, vs] of Object.entries(l.attrs))
+          for (const v of vs) {
+            const k = json([l.version, l.id, key, v])
+            counts[k] = (counts[k] || 0) + 1
+          }
+
+  return {
+    screens: available.map(({ id, repo, route, sha, replay }) => ({
+      id,
+      repo,
+      route,
+      pinned: !!sha,
+      match: replay?.match,
+    })),
+    s,
+    counts,
+    links,
+    history: history(s.id),
+  }
+}
+export function action(path, b) {
+  switch (path) {
+    case '/cf/examples':
+      return specification(b, undefined, true)
+    case '/cf/generate':
+      return submit(b)
+    case '/cf/cancel':
+      return cancel(b.id)
+    case '/cf/retry': {
+      const old = readRun(b.id)
+      check(
+        ['failed', 'cancelled'].includes(old.stage),
+        'Select a failed or cancelled job',
+      )
+      run("update jobs set stage='queued',due=0,error='' where id=?", b.id)
+      return {}
+    }
+    case '/cf/event':
+      check(
+        ['select', 'explore', 'compare', 'branch', 'preview'].includes(b.kind),
+        'Invalid event',
+      )
+      event(b.screen, b.branch, b.kind, b.detail)
+      return {}
+    case '/cf/review': {
+      const row = readRun(b.id)
+      check(
+        row.stage === 'done' &&
+          Number.isInteger(b.quality) &&
+          b.quality >= 1 &&
+          b.quality <= 5 &&
+          ['yes', 'no', 'unsure'].includes(b.fidelity) &&
+          typeof b.note === 'string' &&
+          b.note.length <= 3000 &&
+          typeof b.reviewer === 'string' &&
+          b.reviewer.trim() &&
+          b.reviewer.length < 100,
+        'Provide a reviewer, fidelity rating and quality score',
+      )
+      event(row.screen, row.id, 'review', {
+        quality: b.quality,
+        fidelity: b.fidelity,
+        note: b.note,
+        reviewer: b.reviewer,
+      })
+      return {}
+    }
+    default:
+      throw Error('Unknown design action')
+  }
+}
+export async function read(url, res, send) {
+  const id = Number(url.searchParams.get('id'))
+  switch (url.pathname) {
+    case '/cf/design':
+      return send(design(id))
+    case '/cf/history':
+      return send(history(id))
+    case '/cf/matrices':
+      return send(
+        all(
+          "select id,branch,detail from cf_events where screen=? and kind='matrix' order by id desc",
+          id,
+        ).map((m) => ({ ...JSON.parse(m.detail), parent: m.branch, id: m.id })),
+      )
+    case '/cf/run':
+      return send(readRun(id))
+    case '/cf/audit':
+      return send(audit())
+    case '/cf/patch': {
+      const row = readRun(id)
+      check(row.generation?.patches, 'Missing edits')
+      res.setHeader(
+        'Content-Disposition',
+        'attachment; filename=atlas-' + id + '.json',
+      )
+      return send({
+        repo: row.spec.source.repo,
+        sha: row.spec.source.sha,
+        root: row.generation.plan.root,
+        setup: row.generation.plan,
+        patches: row.generation.patches,
+      })
+    }
+    case '/cf/export': {
+      res.setHeader(
+        'Content-Disposition',
+        'attachment; filename=counterfactuals.jsonl',
+      )
+      res.setHeader('Content-Type', 'application/x-ndjson')
+      for (const row of records(true)) {
+        if (res.destroyed) return
+        if (!res.write(json(row) + '\n')) await once(res, 'drain')
+      }
+      return res.end()
+    }
+    default: {
+      const m = url.pathname.match(/^\/cf\/([a-f0-9]{64})\.jpg$/)
+      check(m, 'Unknown design resource')
+      res.setHeader('Content-Type', 'image/jpeg')
+      res.end(fs.readFileSync(folder + '/' + m[1] + '.jpg'))
+    }
+  }
+}

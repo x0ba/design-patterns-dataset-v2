@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Unlock Atlas Lab</title>
+    <style>
+      body {
+        margin: 0;
+        min-height: 100vh;
+        min-height: 100svh;
+        display: grid;
+        place-items: center;
+        color: #202631;
+        background: white;
+        font:
+          15px/1.45 'IBM Plex Sans',
+          system-ui,
+          sans-serif;
+      }
+      main {
+        width: min(340px, 100% - 48px);
+        padding: 32px 0 10vh;
+      }
+      h1 {
+        display: flex;
+        align-items: center;
+        gap: 11px;
+        margin: 0 0 32px;
+        font-size: 28px;
+        font-weight: 600;
+        letter-spacing: -0.04em;
+      }
+      label {
+        font-weight: 500;
+      }
+      input,
+      button {
+        box-sizing: border-box;
+        width: 100%;
+        border: 1px solid #a4afbd;
+        padding: 10px 12px;
+        border-radius: 6px;
+        font: inherit;
+        font-size: 16px;
+      }
+      input {
+        margin-top: 6px;
+      }
+      :focus-visible {
+        outline: 2px solid #2456cf;
+        outline-offset: 2px;
+      }
+      button {
+        margin-top: 20px;
+        color: white;
+        background: #2456cf;
+        border-color: transparent;
+        cursor: pointer;
+        font-weight: 500;
+      }
+      button:hover {
+        background: #1844ac;
+      }
+      p {
+        margin: 12px 0 0;
+        color: #596574;
+        font-size: 14px;
+      }
+      [role='alert'] {
+        color: #ab3024;
+      }
+      p:empty {
+        display: none;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>
+        <svg
+          width="36"
+          height="36"
+          viewBox="0 0 26 26"
+          fill="#2456cf"
+          aria-hidden="true"
+        >
+          <path d="M1 23 11 3h5L6 23zm8 0L18 5l7 18h-5l-2.5-7-3.5 7z" />
+        </svg>
+        Atlas Lab
+      </h1>
+      <form method="post">
+        <label for="passcode">Passcode</label>
+        <input
+          id="passcode"
+          type="password"
+          name="passcode"
+          autocomplete="current-password"
+          required
+          autofocus
+        />
+        <p role="alert"><!-- error --></p>
+        <button>Unlock</button>
+        <p>
+          This browser will stay signed in until you sign out or clear cookies.
+        </p>
+      </form>
+    </main>
+  </body>
+</html>
