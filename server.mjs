@@ -6,7 +6,8 @@ import {
   saveChanges,
 } from './feedback.mjs'
 import {setupReport} from './setup-report.mjs'
-import { grouped } from './proposals.mjs'
+import { grouped, review, queueMatching, recordReports } from './proposals.mjs'
+import { applyCodings } from './proposal-labels.mjs'
 import http from 'node:http'
 import fs from 'node:fs'
 import {
@@ -19,7 +20,7 @@ import {
   json,
   dir,
   book,
-  updateBook,
+  codings,
   diagrams,
   retainedLabels,
 } from './db.mjs'
@@ -84,11 +85,26 @@ function screen(id) {
     usage: parse(r.usage),
   }))
   s.holdout = !!one('select 1 from holdouts where screen=?', id)
-  s.labels =
-    s.history[0]?.labels || s.assisted[0]?.labels || s.report?.consensus || []
-  s.proposals = all('select * from proposals where screen=?', id).map((p) => ({
+  const rows = codings(id)
+  s.codingRevision = rows.map((r) => r.id).join(',')
+  s.labels = applyCodings(
+    s.history[0]?.labels || s.assisted[0]?.labels || s.report?.consensus || [],
+    rows,
+    s.history[0]?.id,
+  )
+  const byReport = new Map(
+    rows.map((r) => [
+      r.id,
+      { id: 'addition-' + r.root, attrs: parse(r.attrs) },
+    ]),
+  )
+  s.proposals = all(
+    'select p.*, l.root from proposals p left join proposal_links l on l.report=p.id where p.screen=?',
+    id,
+  ).map((p) => ({
     ...p,
     region: parse(p.region),
+    coding: byReport.get(p.id),
     entry: parse(p.entry),
   }))
   return s
@@ -105,12 +121,19 @@ function state() {
  (select json_extract(metadata,'$.id') from screen_sources where screen=s.id) sourceId,(select max(id) from assisted where screen=s.id) assisted,
  case when j.stage='failed' then 'failed' else q.state end quality,(select mocked from setups where repo=s.repo order by id desc limit 1) mocked,(select reason from excluded where repo=s.repo) excluded,report is not null done,json_extract(report,'$.alpha') alpha,
  (select count(*) from ratings where screen=s.id and labels is not null) raters,
- (select count(*) from proposals where screen=s.id and state='open') gaps,
+ (select count(distinct l.root) from proposals p join proposal_links l on l.report=p.id
+  join proposals parent on parent.id=l.root where p.screen=s.id and p.state='open' and parent.state='open') gaps,
  (select count(*) from reviews where screen=s.id) edits,
  coalesce((select json_array_length(labels) from reviews where screen=s.id order by id desc limit 1),(select json_array_length(labels) from assisted where screen=s.id order by id desc limit 1),json_array_length(report,'$.consensus')) labels
  from screens s join repos on repo=name left join quality q on q.screen=s.id left join jobs j on j.id=q.job order by s.id desc`)
+  if (one('select 1 from proposal_links where attrs is not null limit 1')) {
+    const counts = new Map(
+      retainedLabels(true).map((r) => [r.id, parse(r.labels).length]),
+    )
+    for (const s of screens) if (counts.has(s.id)) s.labels = counts.get(s.id)
+  }
   const usage = one(
-    `select sum(json_extract(u.value,'$.inputTokens')+json_extract(u.value,'$.cacheReadInputTokens')+json_extract(u.value,'$.cacheCreationInputTokens')) total,sum(json_extract(u.value,'$.cacheReadInputTokens')) cached,sum(json_extract(u.value,'$.outputTokens')) output from (select usage from assisted union all select usage from ratings union all select usage from setups union all select usage from setup_attempts where setup is null union all select usage from quality),json_each(usage) u`,
+    `select sum(json_extract(u.value,'$.inputTokens')+json_extract(u.value,'$.cacheReadInputTokens')+json_extract(u.value,'$.cacheCreationInputTokens')) total,sum(json_extract(u.value,'$.cacheReadInputTokens')) cached,sum(json_extract(u.value,'$.outputTokens')) output from (select usage from assisted union all select usage from ratings union all select usage from setups union all select usage from setup_attempts where setup is null union all select usage from quality union all select usage from proposal_usage),json_each(usage) u`,
   )
   const value = {
     screens,
@@ -130,9 +153,14 @@ function state() {
       all(`select batch,coalesce(json_extract(payload,'$.kind'),'github') kind,count(*) requests,(select count(*) from repos r where r.batch=j.batch) selected,
  (select count(*) from repos r where r.batch=j.batch and r.name not in (select repo from excluded) and status in ('ready','labeled')) ready,
  (select count(*) from repos r where r.batch=j.batch and r.name not in (select repo from excluded) and status='labeled') labeled from jobs j where j.kind in ('discover','web') group by batch order by batch desc`),
-    open: one(
-      "select count(*) n from proposals where state='open' and screen not in (select id from screens where repo in (select repo from excluded))",
-    ).n,
+    ...one(`select count(distinct case when parent.state='open' then l.root end) as open,
+      count(*) filter(where l.root is null) as matching, count(*) as reports
+      from proposals p join screens s on p.screen=s.id
+      left join proposal_links l on p.id=l.report left join proposals parent on parent.id=l.root
+      where p.state='open' and s.repo not in (select repo from excluded)`),
+    proposalTasks: all(
+      "select id,stage,error from jobs where kind='proposal' and stage!='done'",
+    ),
   }
   cached = { key: changes, value }
   return value
@@ -204,8 +232,10 @@ function action(path, b) {
     }
     case '/exclude': {
       const s = screen(b.id)
-      if (b.restore) run('delete from excluded where repo=?', s.repo)
-      else {
+      if (b.restore) {
+        run('delete from excluded where repo=?', s.repo)
+        queueMatching()
+      } else {
         check(b.reason?.trim(), 'Please give a reason')
         run(
           'insert or replace into excluded values(?,?,?)',
@@ -213,6 +243,16 @@ function action(path, b) {
           b.reason.slice(0, 500),
           Date.now(),
         )
+        // An excluded representative cannot anchor other open reports.
+        run(
+          `delete from proposal_links where attrs is null and report in
+          (select id from proposals where state='open') and (report in
+          (select p.id from proposals p join screens s on p.screen=s.id where s.repo=?)
+          or root in (select p.id from proposals p join screens s on p.screen=s.id where s.repo=?))`,
+          s.repo,
+          s.repo,
+        )
+        queueMatching()
       }
       return {}
     }
@@ -239,6 +279,10 @@ function action(path, b) {
         (s.history[0]?.id || 0) === b.revision,
         'A newer edit exists. Reload before saving.',
       )
+      check(
+        (b.codingRevision ?? '') === s.codingRevision,
+        'Proposal labels changed. Reload before saving.',
+      )
       let base = s.labels
       if (!s.history.length) {
         // An assisted pass can finish during a human review. Diff against
@@ -248,6 +292,7 @@ function action(path, b) {
           : s.report?.consensus || []
         check(base, 'Unknown assisted review')
         if (b.pending) base = []
+        base = applyCodings(base, codings(s.id))
         if (b.holdout) {
           check(
             s.report && !s.examples?.length,
@@ -268,65 +313,11 @@ function action(path, b) {
       )
       saveChanges(edit.lastInsertRowid, base, b.labels, b.origins)
       scheduleEvaluation(edit.lastInsertRowid)
-      for (const l of b.labels)
-        if (
-          l.gap &&
-          !one(
-            'select 1 from proposals where screen=? and region=? and name=?',
-            s.id,
-            json(l.p),
-            l.gap[0],
-          )
-        )
-          run(
-            'insert into proposals(screen,rater,region,name,reason) values(?,?,?,?,?)',
-            s.id,
-            0,
-            json(l.p),
-            ...l.gap,
-          )
+      recordReports(s.id,0,b.labels)
       return {}
     }
-    case '/review': {
-      const p = one("select * from proposals where id=? and state='open'", b.id)
-      check(p, 'Already reviewed')
-      if (b.resolve) {
-        const group = grouped(p.screen).find((x) => x.id === b.id)
-        check(group, 'Refresh the proposal list')
-        for (const x of group.related)
-          run(
-            "update proposals set state='merged',entry=? where id=?",
-            json({ mergedInto: p.id }),
-            x.id,
-          )
-      }
-      const name = b.name?.trim(),
-        def = b.def?.trim()
-      check(['accepted', 'dismissed'].includes(b.state))
-      const entry = {
-        id: 'addition-' + p.id,
-        name,
-        def,
-        level: b.level,
-        dims: [],
-      }
-      if (b.state === 'accepted')
-        check(
-          name &&
-            def &&
-            ['component', 'pattern', 'archetype'].includes(b.level) &&
-            !book().some((e) => e.name.toLowerCase() === name.toLowerCase()),
-          'Use a unique name and definition',
-        )
-      run(
-        'update proposals set state=?,entry=? where id=?',
-        b.state,
-        b.state === 'accepted' ? json(entry) : null,
-        p.id,
-      )
-      if (b.state === 'accepted') updateBook()
-      return {}
-    }
+    case '/review':
+      return review(b)
     default:
       throw Error('Unknown operation')
   }
@@ -397,7 +388,7 @@ const server = http.createServer(async (req, res) => {
           "select j.*,r.status from jobs j left join repos r on j.target=r.name order by case stage when 'failed' then 0 when 'running' then 1 when 'queued' then 2 else 3 end,id desc",
         ),
       )
-    if (path === '/proposals') return send(grouped())
+    if (path === '/proposals') return send(grouped(null,true))
     if (path === '/export') {
       res.setHeader('Content-Type', 'application/x-ndjson')
       res.setHeader('Content-Disposition', 'attachment; filename=atlas.jsonl')

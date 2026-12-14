@@ -282,7 +282,8 @@ test('calibration prioritizes a corrected region beyond the first six', () => {
   assert.equal(ex.after.id, 'navigate')
   assert.equal(ex.before.id, 'form')
 })
-test('matched gaps retain all evidence, accepted proposals version the book atomically', () => {
+test('matched gaps retain all evidence, accepted proposals version the book atomically', (t) => {
+  t.after(() => run("delete from proposals where screen=2 and state='open'"))
   const g = { ...square('?'), gap: ['example', 'missing'] }
   const sets = [[g], [g], [g]]
   run(

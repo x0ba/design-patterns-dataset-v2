@@ -2,6 +2,7 @@ import { DatabaseSync } from 'node:sqlite'
 import fs from 'node:fs'
 import { createHash } from 'node:crypto'
 import { execFile } from 'node:child_process'
+import { applyCodings } from './proposal-labels.mjs'
 import { cliError } from './resilience.mjs'
 export const hash = (b) => createHash('sha256').update(b).digest('hex')
 export const dir = process.env.ATLAS_DATA || 'data'
@@ -31,6 +32,9 @@ create table if not exists guidance(id integer primary key,signature text,patter
 create table if not exists assisted(id integer primary key,screen int,labels text,context text,usage text,created int,version text);
 create index if not exists assisted_screen on assisted(screen,id);
 create table if not exists proposals(id integer primary key,screen int,rater int,region text,name text,reason text,state text default 'open',entry text);
+create table if not exists proposal_links(report integer primary key,root integer not null,attrs text,revision integer);
+create index if not exists proposal_root on proposal_links(root);
+create table if not exists proposal_usage(id integer primary key,usage text);
 create table if not exists books(version text primary key,entries text);
 create index if not exists proposal_screen on proposals(screen);
 create index if not exists repo_screen on screens(repo);
@@ -76,12 +80,28 @@ export const diagrams = new Map(
     ],
   ),
 )
-export function retainedLabels() {
-  return all(`select s.id, r.topic, coalesce(
+export function codings(screen) {
+  return all(
+    `select p.id,p.screen,p.rater,p.region,p.name,l.root,l.attrs,l.revision
+    from proposal_links l join proposals p on p.id=l.report where l.attrs is not null
+    ${screen ? 'and p.screen=?' : ''} order by p.rater,p.id`,
+    ...(screen ? [screen] : []),
+  )
+}
+export function retainedLabels(codedOnly = false) {
+  const byScreen = Map.groupBy(codings(), (r) => r.screen)
+  return all(`select s.id, r.topic, (select max(id) from reviews where screen=s.id) revision, coalesce(
       (select labels from reviews where screen=s.id order by id desc limit 1),
       (select labels from assisted where screen=s.id order by id desc limit 1), json_extract(s.report,'$.consensus'), '[]') labels
     from eligible_screens s join repos r on s.repo=r.name
-    where s.repo not in (select repo from excluded) order by s.id`)
+    where s.repo not in (select repo from excluded)
+    ${codedOnly ? 'and s.id in (select p.screen from proposal_links l join proposals p on p.id=l.report where l.attrs is not null)' : ''}
+    order by s.id`).map(({ revision, ...s }) => {
+    const rows = byScreen.get(s.id)
+    if (rows)
+      s.labels = json(applyCodings(JSON.parse(s.labels), rows, revision || 0))
+    return s
+  })
 }
 export function updateBook() {
   const entries = atlas.entries.map(({ id, name, level, def, unit, dims }) => ({

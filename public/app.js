@@ -288,7 +288,7 @@ async function pipeline() {
     </div>
     <details class="usage"><summary>Claude usage ${icon('ChevronDown')}</summary>
     <div class="row wrap"><span>${(state.usage.total || 0).toLocaleString()} input tokens</span><span>${percent(state.usage.total ? state.usage.cached / state.usage.total : 0)} cached</span><span>${(state.usage.output || 0).toLocaleString()} output tokens</span></div>
-    <p>Saved responses only. Opus 5.5, medium effort, one quality check per new screen and three independent ratings per approved screen, plus assisted reviews when feedback is available.</p> ${
+    <p>Saved responses only. Opus 5.5, medium effort, one quality check per new screen and three independent ratings per approved screen, plus proposal processing and assisted reviews when available.</p> ${
       quota
         ? '<p class="spaced">Claude usage · ' +
           Object.entries(quota)
@@ -865,36 +865,70 @@ function labelCards(matches, d) {
     navigate().catch((err) => toast(err.message))
   }
 }
+let exampleScreen,
+  proposalRefreshPending = false
+const members = (p) => [p, ...p.related]
+const proposalTitle = (p) =>
+  (p.state === 'accepted' && JSON.parse(p.entry).name) || p.name
+
 async function proposals() {
+  proposalRefreshPending = false
   const rows = await api('proposals')
   if (route !== 'proposals') return
+  const prior = selected
+  const draft = $('#pname') && [
+    $('#pname').value,
+    $('#level').value,
+    $('#def').value,
+  ]
+  const scroll = $('#results')?.scrollTop || 0
   records = rows
   filter ||= 'open'
   const target = Number(location.hash.split('/')[1])
   if (target && !selected) {
-    const open = rows.filter((p) => p.state === 'open')
-    const position = open.findIndex(
-      (p) => p.id === target || p.related.some((r) => r.id === target),
-    )
-    if (position >= 0) {
-      selected = open[position].id
-      page = Math.floor(position / 15)
+    const match = rows.find((p) => members(p).some((r) => r.id === target))
+    if (match) {
+      filter = match.state
+      selected = match.id
+      exampleScreen = members(match).find((r) => r.id === target).screen
     }
   }
+  if (selected && !query) {
+    const position = rows
+      .filter((p) => p.state === filter)
+      .findIndex((p) => p.id === selected)
+    if (position >= 0) page = Math.floor(position / 15)
+  }
+  const failed = state.proposalTasks?.some((t) => t.stage === 'failed')
   main.innerHTML =
     heading(
       'Proposals',
-      count(state.open, 'open report'),
+      count(state.open, 'open proposal'),
       `${search(query, 'Search proposals')}<select id="filter" aria-label="Proposal status">${options(['open', 'accepted', 'dismissed'], filter)}</select>`,
     ) +
-    `<div class="review"><div id="results"></div><div id="proposal"></div></div>`
+    (state.matching
+      ? `<p class="match-progress" role="status">${count(state.matching, 'report')} awaiting automatic grouping. <a class="link" href="#pipeline">${state.paused ? 'Pipeline paused' : 'View pipeline'}</a></p>`
+      : '') +
+    (failed
+      ? '<p class="box amber">Some reports could not be processed. <a class="link" href="#pipeline">View failed jobs and retry</a></p>'
+      : '') +
+    '<div class="review"><div id="results"></div><div id="proposal"></div></div>'
   proposalList()
+  if (prior === selected) {
+    $('#results').scrollTop = scroll
+    if (draft && $('#pname'))
+      [$('#pname').value, $('#level').value, $('#def').value] = draft
+  }
 }
 function proposalList() {
   const items = records.filter(
     (p) =>
       p.state === filter &&
-      (p.name + sourceName(p) + p.reason + JSON.stringify(p.related))
+      [
+        proposalTitle(p),
+        ...members(p).flatMap((r) => [r.name, sourceName(r), r.reason]),
+      ]
+        .join(' ')
         .toLowerCase()
         .includes(query.toLowerCase()),
   )
@@ -902,12 +936,17 @@ function proposalList() {
   const part = items.slice(page * 15, page * 15 + 15)
   if (!part.some((p) => p.id === selected)) selected = part[0]?.id
   $('#results').innerHTML =
-    '<div class="row between"><h3>Regions</h3><small>Reports</small></div>' +
+    '<div class="row between"><h3>Proposals</h3><small>Reports</small></div>' +
     (part
-      .map(
-        (p) =>
-          `<button class="row between ${p.id === selected ? 'selected' : ''}" data-act="pick:${p.id}"><span class="grow"><strong>${esc(p.name)}</strong><small class="ellipsis">${esc(sourceName(p))} / #${p.screen}</small></span>${1 + p.related.length}</button>`,
-      )
+      .map((p) => {
+        const screens = new Set(members(p).map((r) => r.screen)).size
+        const hint = p.task
+          ? p.task.stage === 'failed'
+            ? 'Needs attention'
+            : 'Generating dimensions…'
+          : count(screens, 'screen')
+        return `<button class="row between ${p.id === selected ? 'selected' : ''}" data-act="pick:${p.id}"><span class="grow"><strong>${esc(proposalTitle(p))}</strong><small>${hint}</small></span>${1 + p.related.length}</button>`
+      })
       .join('') || empty('No proposals in this view.')) +
     pagination(items.length, 15)
   const p = part.find((item) => item.id === selected)
@@ -915,23 +954,48 @@ function proposalList() {
     $('#proposal').innerHTML = ''
     return
   }
-  const reports = [p, ...p.related]
+  const groups = Map.groupBy(members(p), (r) => r.screen)
+  const entry = p.state === 'accepted' ? JSON.parse(p.entry) : null
+  const task = p.task && JSON.parse(p.task.payload)
+  const busy = p.task && p.task.stage !== 'failed'
+  const form = busy
+    ? `<p role="status">${state.paused ? 'Pipeline paused.' : 'Checking for equivalent proposals and coding each region…'} <a href="#pipeline" class="link">View job</a></p>`
+    : `${p.task ? `<p class="box amber">${esc(p.task.error)}</p>` : ''}
+       <label>Entry name<input id="pname" value="${esc(task?.name || p.name)}"></label>
+       <label>Level<select id="level">${options(['Auto', 'component', 'pattern', 'archetype'], task?.level)}</select></label>
+       <label>Definition<textarea id="def" rows="5">${esc(task?.def || p.reason)}</textarea></label>
+       <p>Acceptance checks for more matches, generates dimensions from the screenshots and updates linked annotations. Original ratings stay intact.</p>
+       <div class="row between decision">${button('dismissed', '', 'Dismiss group')}${button('accepted', 'Check', p.task ? 'Retry acceptance' : 'Add to codebook', 'primary')}</div>`
   $('#proposal').innerHTML = `<section>
-   <div class="row between"><h3 class="ellipsis" title="${esc(sourceName(p))}">${esc(sourceName(p).split('/').pop())}</h3><a class="link row" href="#screen/${p.screen}">Open screen ${icon('ArrowUpRight')}</a></div>
-   <svg viewBox="0 0 1280 800" width="100%"><image href="/screens/${p.image}.jpg" width="1280" height="800"/><polygon stroke="#2454d8" stroke-width="5" fill="#2454d819" points="${JSON.parse(p.region).join(' ')}"/></svg>
-   <div class="row between"><h3>Rater reports</h3><small>${reports.length} on this region</small></div>
-   ${reports.map((r) => `<article><div class="row between"><strong>${esc(r.name)}</strong><small>${r.rater ? 'Rater ' + r.rater : 'Human'}</small></div><p>${esc(r.reason)}</p></article>`).join('')}
-   </section><section class="stack"><h2>Codebook entry</h2>
-   ${
-     filter === 'open'
-       ? `<label>Entry name<input id="pname" value="${esc(p.name)}"></label>
-   <label>Level<select id="level">${options(['pattern', 'component', 'archetype'])}</select></label>
-   <label>Definition<textarea id="def" rows="6">${esc(p.reason)}</textarea></label>
-   ${p.related.length ? `<label class="check"><input type="checkbox" id="resolve">Resolve all ${reports.length} reports together</label>` : ''}
-   <div class="row between decision">${button('dismissed', '', 'Dismiss')}${button('accepted', 'Check', 'Add to codebook', 'primary')}</div>
-   <p>New entries start without dimensions. Existing ratings keep their original codebook.</p>`
-       : esc(JSON.parse(p.entry || 'null')?.name || 'Dismissed')
-   }</section>`
+    <div class="row between"><h3>${count(groups.size, 'screen')}</h3><small>${count(members(p).length, 'report')}</small></div>
+    <select id="evidence" aria-label="Example screen">${[...groups].map(([id, [r]]) => `<option value="${id}">${esc(sourceName(r))} · #${id}</option>`).join('')}</select>
+    <div id="example"></div>
+    </section><section class="stack"><h2>${entry ? esc(entry.name) : 'Codebook entry'}</h2>
+    ${filter === 'open' ? form : entry ? `<div>${pill(entry.level, 'violet')}</div><p>${esc(entry.def)}</p>${entry.dims.map((d) => `<div><strong>${esc(d.name)}</strong> · ${d.sel === 'one' ? 'Single' : 'Multiple'} choice<p>${esc(d.values.join(' · '))}</p></div>`).join('')}` : 'Dismissed'}</section>`
+  const picker = $('#evidence')
+  if (groups.has(exampleScreen)) picker.value = exampleScreen
+  picker.onchange = () => {
+    exampleScreen = Number(picker.value)
+    const rows = groups.get(exampleScreen)
+    const polygons = new Set(rows.map((r) => r.region))
+    $('#example').innerHTML =
+      `<svg viewBox="0 0 1280 800" aria-label="Highlighted proposal regions"><image href="/screens/${esc(rows[0].image)}.jpg" width="1280" height="800"/>${[...polygons].map((region) => `<polygon stroke="#2454d8" stroke-width="5" fill="#2454d822" points="${esc(JSON.parse(region).join(' '))}"/>`).join('')}</svg>
+      <div class="row between"><h3>Reports</h3><a class="link row" href="#screen/${exampleScreen}">Open screen ${icon('ArrowUpRight')}</a></div>
+      ${rows
+        .map(
+          (r) =>
+            `<article><div class="row between"><strong>${esc(r.name)}</strong><small>${r.rater < 0 ? 'Assisted' : r.rater ? 'Rater ' + r.rater : 'Human'}</small></div><p>${esc(r.reason)}</p>${Object.entries(
+              JSON.parse(r.attrs || '{}'),
+            )
+              .map(
+                ([key, values]) =>
+                  `<p><b>${esc(entry?.dims.find((d) => d.key === key)?.name || key)}</b> · ${esc(values.join(', '))}</p>`,
+              )
+              .join('')}</article>`,
+        )
+        .join('')}`
+  }
+  picker.onchange()
 }
 const entryName = (id) =>
   entries.find((e) => e.id === id)?.name || 'Unclassified'
@@ -984,7 +1048,7 @@ async function openEditor(id) {
   main.className = 'compact'
   main.innerHTML = `<div class="row between review-head"><div class="row grow">${button('back', 'ArrowLeft', '', '', fromBook ? 'Back to codebook' : 'Back to screens')}<div class="grow"><h2 class="ellipsis" title="${esc(nameOf(s))}">${esc(nameOf(s))} <small>Screen #${s.id}</small></h2>${sourceLink(s)}</div></div>${button('exclude', '', exclusionLabel(s), 'plain')}${blocked ? '' : button('save', 'Check', 'Save review', 'primary')}</div>
  ${s.excluded ? '<p class="amber">Excluded · ' + esc(s.excluded) + '</p>' : ''}<div class="editor"><section class="workspace"><div class="row bar"><div class="segments" id="modes"></div>${button('undo', 'Undo2', '', 'plain', 'Undo')}${button('visible', 'Eye', '', 'plain', 'Toggle regions')}<div class="row push">${button('out', 'Minus', '', 'plain', 'Zoom out')}<span id="zoom">Fit</span>${button('in', 'Plus', '', 'plain', 'Zoom in')}</div></div><div class="mat"><svg id="canvas" viewBox="0 0 1280 800" width="100%"><image href="/screens/${s.image}.jpg" width="1280" height="800"/><g id="shapes"></g><polyline id="draft" stroke="#2454d8" stroke-width="3" fill="#2454d833"/></svg></div><div class="hint row between"><span id="hint"></span><span>1280 × 800</span></div></section>
- <section class="inspector">${qualityPanel(s)}<div class="row between"><h3>Annotations</h3>${pill('α ' + num(s.report?.alpha))}</div><div class="stack spaced"><select id="source" aria-label="Annotation source"><option value="current">Current · ${s.history.length?'Human':s.assisted?.length?'Assisted':'Consensus'}</option>${(s.assisted||[]).map(r=>'<option value="a'+r.id+'">Assisted review '+r.id+'</option>').join('')}<option value="consensus">Machine consensus</option>${s.ratings
+ <section class="inspector">${qualityPanel(s)}<div class="row between"><h3>Annotations</h3>${pill('α ' + num(s.report?.alpha))}</div><div class="stack spaced"><select id="source" aria-label="Annotation source"><option value="current">Current · ${s.codingRevision?'Updated labels':s.history.length?'Human':s.assisted?.length?'Assisted':'Consensus'}</option>${(s.assisted||[]).map(r=>'<option value="a'+r.id+'">Assisted review '+r.id+'</option>').join('')}<option value="consensus">Machine consensus</option>${s.ratings
    .filter((r) => r.labels)
    .map(
      (r) => '<option value="r' + r.rater + '">Rater ' + r.rater + '</option>',
@@ -1012,7 +1076,7 @@ function votePanel({ s, vote, labels }) {
   const proposal =
     !s.excluded &&
     s.proposals.find((p) => {
-      if (p.state !== 'open' || !p.rater) return false
+      if (p.state !== 'open' || !p.root || p.rater <= 0) return false
       const i = u.indices[p.rater - 1]
       const label = i == null ? null : s.ratings[p.rater - 1].labels[i]
       return (
@@ -1058,7 +1122,7 @@ function regionList(e) {
       ? votePanel(e)
       : `${labels.length ? '' : '<p>Draw a region or select a rater above.</p>'}
  ${labels.map((l, i) => `<button class="region" data-act="select:${i}"><small>${i + 1}</small><span class="grow">${esc(l.gap?.[0] || entryName(l.id))}</span>${l.gap ? '<small class="proposal-tag">Proposal</small>' : icon('ChevronRight')}</button>`).join('')}
- <p class="spaced">${count(s.proposals.length, 'proposal')} · ${count(s.history.length, 'human revision')}</p>`)
+ <p class="spaced">${count(s.proposals.length, 'proposal report')} · ${count(s.history.length, 'human revision')}</p>`)
   )
 }
 function draw() {
@@ -1458,7 +1522,7 @@ async function action(a, arg) {
         level: $('#level').value,
         def: $('#def').value,
       })
-      toast(a === 'accepted' ? 'Codebook updated' : 'Proposal dismissed')
+      toast(a === 'accepted' ? 'Queued for automatic coding' : 'Proposal dismissed')
       return refresh(true)
     case 'back':
       if (e.fromBook && history.state?.fromBook) return history.back()
@@ -1498,6 +1562,7 @@ async function action(a, arg) {
         async () => {
           await api('edit', {
             id: e.s.id,
+            codingRevision: e.s.codingRevision,
             revision: e.s.history[0]?.id || 0,
             note: $('#note').value,
             pending: !e.s.report,
@@ -1709,8 +1774,25 @@ async function refresh(force = false) {
   const arrived = current && current.assisted && current.assisted !== editor.s.assisted?.[0]?.id &&
     current.assisted !== state?.screens.find(s => s.id === current.id)?.assisted
   if (arrived && !force) toast('Assisted review ready. Reopen the screen to inspect it.')
+  const proposalsChanged =
+    route === 'proposals' &&
+    (bookChanged ||
+      state?.reports !== next.reports ||
+      state?.matching !== next.matching ||
+      state?.open !== next.open ||
+      state?.paused !== next.paused ||
+      JSON.stringify(state?.proposalTasks) !==
+        JSON.stringify(next.proposalTasks))
   state = next
   header()
+  if (proposalsChanged) proposalRefreshPending = true
+  if (
+    !force &&
+    route === 'proposals' &&
+    proposalRefreshPending &&
+    !document.activeElement.closest('#proposal, .heading')
+  )
+    return proposals()
   if (
     force ||
     (screensChanged && route === 'screen' && editor?.s.quality?.state === 'pending') ||

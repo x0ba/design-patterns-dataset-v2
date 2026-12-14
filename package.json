@@ -4,7 +4,7 @@
   "engines": {"node": ">=24"},
   "scripts": {
     "start": "node server.mjs",
-    "test": "node --test test.mjs feedback-test.mjs web-test.mjs",
+    "test": "node --test test.mjs feedback-test.mjs web-test.mjs proposal-test.mjs",
     "runner": "docker build -t atlas-capture runner"
   }
 }

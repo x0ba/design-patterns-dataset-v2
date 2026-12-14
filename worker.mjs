@@ -2,6 +2,8 @@ import { collectWeb } from './web.mjs'
 import { assist } from './feedback.mjs'
 import { scoreScreen } from './quality.mjs'
 import { ask } from './rate.mjs'
+import { queueMatching } from './proposals.mjs'
+import { processProposal } from './proposal-worker.mjs'
 import { policy } from './resilience.mjs'
 import { nextCapture } from './discovery.mjs'
 import { get, set, run, one, all, cmd, tx } from './db.mjs'
@@ -32,7 +34,9 @@ function nextJob(kind) {
 export async function loop(kind, handler) {
   while (true) {
     await sleep(kind === 'discover' ? 2200 : 600)
-    const quota = ['setup', 'quality', 'assist'].includes(kind) ? 'rate' : kind
+    const quota = ['setup', 'quality', 'assist', 'proposal'].includes(kind)
+      ? 'rate'
+      : kind
     if (get('paused') === '1' || Number(get(quota + 'Until')) > Date.now())
       continue
     const j = nextJob(kind)
@@ -114,6 +118,8 @@ export function start(rate) {
   loop('capture', capture)
   loop('capture', capture)
   if (rate) {
+    queueMatching()
+    loop('proposal', (j, payload) => processProposal(payload, ask))
     loop('setup', capture)
     loop('assist', (j) => assist(j, ask))
     loop('quality', (j) => scoreScreen(j, ask))

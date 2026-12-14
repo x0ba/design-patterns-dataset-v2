@@ -1,0 +1,382 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdtempSync, writeFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { spawn } from 'node:child_process'
+import { once } from 'node:events'
+import { setTimeout as wait } from 'node:timers/promises'
+
+process.env.ATLAS_DATA = mkdtempSync(tmpdir() + '/proposal-test-')
+const { db, dir, one, run, book, json, get, retainedLabels } =
+  await import('./db.mjs')
+const { grouped, review } = await import('./proposals.mjs')
+const { processProposal } = await import('./proposal-worker.mjs')
+test.after(() => {
+  db.close()
+  rmSync(dir, { recursive: true })
+})
+
+function add(screen, name, x = 10, rater = 1, consensus = true) {
+  const label = {
+    id: '?',
+    p: [
+      [x, 0],
+      [x + 100, 0],
+      [x + 100, 50],
+      [x, 50],
+    ],
+    attrs: {},
+    gap: [name, 'Return to the home page'],
+  }
+  const image = String(screen).padStart(64, '0')
+  run("insert or ignore into repos(name) values('sample')")
+  run(
+    "insert or ignore into screens(id,repo,image,report,version) values(?,'sample',?,?,?)",
+    screen,
+    image,
+    json({ consensus: consensus ? [label] : [], units: [] }),
+    get('version'),
+  )
+  writeFileSync(dir + '/screens/' + image + '.jpg', 'image-' + screen)
+  if (rater)
+    run(
+      'insert or ignore into ratings values(?,?,?,?,?)',
+      screen,
+      rater,
+      json([label]),
+      json([label]),
+      '[]',
+    )
+  return Number(
+    run(
+      'insert into proposals(screen,rater,region,name,reason) values(?,?,?,?,?)',
+      screen,
+      rater,
+      json(label.p),
+      ...label.gap,
+    ).lastInsertRowid,
+  )
+}
+const dim = { key: 'appearance', name: 'Appearance', sel: 'one' }
+const attrs = (value) => ({ appearance: [value] })
+const active = (screen) =>
+  JSON.parse(retainedLabels().find((s) => s.id === screen).labels)
+
+test('cross-screen groups, acceptance sweep, independent values, later matches and human overrides', async () => {
+  const a = add(1, 'Home logo link'),
+    b = add(1, 'Logo home link', 12, 2)
+  const c = add(2, 'Brand link to homepage', 80, 0)
+  run('insert into edits(screen,labels) values(2,?)', json(active(2)))
+  const d = add(3, 'Return via wordmark', 100, 1, false)
+  const other = add(4, 'Logo upload')
+  const initial = get('version')
+  const original = one('select report from screens where id=1').report
+  const match = async (prompt) => {
+    assert.match(prompt, /Incoming reports/)
+    return { answer: { [a]: a, [b]: a, [c]: a, [d]: d, [other]: other } }
+  }
+  assert.equal(grouped(null, true).length, 0)
+  await processProposal({}, match)
+  const groups = grouped()
+  assert.equal(groups.length, 3)
+  assert.deepEqual(
+    groups.find((g) => g.id === a).related.map((r) => r.id),
+    [b, c],
+  )
+  const request = {
+    id: c,
+    state: 'accepted',
+    name: 'Home logo link',
+    level: 'Auto',
+    def: 'A logo linking to home.',
+  }
+  const j = review(request)
+  assert.throws(() => review(request), /processed/)
+  const payload = JSON.parse(
+    one('select payload from jobs where id=?', j.job).payload,
+  )
+  const runAcceptance = (vision) =>
+    processProposal(payload, async (prompt, s, f, shots) => {
+      if (!shots.length) {
+        assert.match(prompt, /Return via wordmark/)
+        return { answer: [d] }
+      }
+      assert.deepEqual(
+        shots.map((s) => Buffer.from(s.data, 'base64').toString()),
+        ['image-1', 'image-2', 'image-3'],
+      )
+      assert.match(shots[0].caption, /Logo home link/)
+      return {
+        answer: {
+          level: 'component',
+          dimensions: [{ ...dim, values: ['Never observed'] }],
+          regions: vision,
+        },
+      }
+    })
+  await assert.rejects(runAcceptance({ [a]: attrs('Symbol') }), /every report/)
+  await assert.rejects(
+    runAcceptance({
+      [a]: { appearance: ['A', 'B'] },
+      [b]: {},
+      [c]: {},
+      [d]: {},
+    }),
+    /Invalid values/,
+  )
+  assert.equal(get('version'), initial)
+  assert.equal(
+    one('select count(*) n from proposal_links where attrs is not null').n,
+    0,
+  )
+  await runAcceptance({
+    [a]: attrs('Symbol'),
+    [b]: attrs('Symbol'),
+    [c]: attrs('Wordmark'),
+    [d]: {},
+  })
+  const entry = book().at(-1)
+  assert.equal(entry.level, 'component')
+  assert.deepEqual(entry.dims, [{ ...dim, values: ['Symbol', 'Wordmark'] }])
+  assert.equal(book(initial).length + 1, book().length)
+  assert.equal(active(1).length, 1)
+  assert.deepEqual(active(1)[0].attrs, attrs('Symbol'))
+  assert.deepEqual(active(2)[0].attrs, attrs('Wordmark'))
+  assert.equal(active(2)[0].gap, undefined)
+  assert.deepEqual(active(3)[0].attrs, {})
+  assert.equal(active(4)[0].id, '?')
+  assert.equal(one('select report from screens where id=1').report, original)
+  assert.equal(
+    JSON.parse(one('select labels from ratings where screen=1').labels)[0].id,
+    '?',
+  )
+  assert.equal(grouped().find((g) => g.state === 'accepted').related.length, 3)
+  run("insert into edits(screen,labels) values(1,'[]')")
+  assert.deepEqual(active(1), [])
+  const later = add(5, 'Clickable home brand')
+  await processProposal({}, async () => ({ answer: { [later]: a } }))
+  const reuse = one("select payload from jobs where target='Code new examples'")
+  await processProposal(JSON.parse(reuse.payload), async () => ({
+    answer: { dimensions: [], regions: { [later]: attrs('Combined') } },
+  }))
+  assert.equal(book().length, book(initial).length + 1)
+  assert.equal(active(5)[0].id, entry.id)
+  assert.deepEqual(book().at(-1).dims[0].values, [
+    'Symbol',
+    'Wordmark',
+    'Combined',
+  ])
+  assert.deepEqual(entry.dims[0].values, ['Symbol', 'Wordmark'])
+  review({ id: other, state: 'dismissed' })
+  assert.equal(
+    grouped().some((g) => g.state === 'open'),
+    false,
+  )
+})
+
+test('late dimensions trigger a second look at earlier screens and failed batches publish nothing', async () => {
+  const ids = Array.from({ length: 9 }, (_, i) =>
+    add(20 + i, 'Bookmark button'),
+  )
+  const [id] = ids
+  await processProposal({}, async () => ({
+    answer: Object.fromEntries(ids.map((i) => [i, id])),
+  }))
+  const payload = {
+    id,
+    level: 'component',
+    name: 'Bookmark',
+    def: 'Save a page',
+  }
+  const placement = { key: 'placement', name: 'Placement', sel: 'many' }
+  let calls = 0
+  const request = async (prompt, s, f, shots) => {
+    if (!shots.length) return { answer: [] }
+    calls++
+    if (calls === 1)
+      return {
+        answer: {
+          dimensions: [dim],
+          regions: Object.fromEntries(
+            ids.slice(0, 8).map((i) => [i, attrs('Icon')]),
+          ),
+        },
+      }
+    if (calls === 2)
+      return {
+        answer: {
+          dimensions: [placement],
+          regions: { [ids[8]]: { placement: ['Sidebar'] } },
+        },
+      }
+    assert.match(prompt, /Use only the listed/)
+    assert.equal(shots.length, 8)
+    return {
+      answer: {
+        dimensions: [],
+        regions: Object.fromEntries(
+          ids
+            .slice(0, 8)
+            .map((i) => [
+              i,
+              { ...attrs('Icon'), placement: ['Header', 'Toolbar'] },
+            ]),
+        ),
+      },
+    }
+  }
+  const version = get('version')
+  await assert.rejects(
+    processProposal(payload, async (...args) => {
+      if (calls === 1) throw Error('interrupted')
+      return request(...args)
+    }),
+    /interrupted/,
+  )
+  assert.equal(get('version'), version)
+  assert.equal(active(20)[0].id, '?')
+  calls = 0
+  await processProposal(payload, request)
+  assert.equal(calls, 3)
+  assert.deepEqual(active(20)[0].attrs.placement, ['Header', 'Toolbar'])
+  assert.deepEqual(active(28)[0].attrs.placement, ['Sidebar'])
+})
+
+test('server imports outstanding reports, runs acceptance, exports codings and rejects stale saves', async (t) => {
+  run('delete from jobs')
+  const a = add(101, 'Copy button'),
+    b = add(102, 'Copy to clipboard')
+  writeFileSync(
+    dir + '/claude-test',
+    `#!/usr/bin/env node
+if(process.argv[2]==='auth'){console.log('{"loggedIn":true}');process.exit(0)}
+const data=JSON.parse(require('fs').readFileSync(0,'utf8')).message.content
+let result
+if(data[0].text.includes('Incoming reports')) result={${a}:${a},${b}:${a}}
+else if(data[0].text.includes('Find every equivalent')) result=[]
+else if(data.length===5 && data[2].source.media_type==='image/jpeg') result={dimensions:[${json(dim)}],regions:{${a}:{appearance:['Icon']},${b}:{appearance:['Text']}}}
+else throw Error('unexpected request')
+console.log(JSON.stringify({type:'result',modelUsage:{'claude-opus-5-5':{}},result:JSON.stringify(result)}))
+`,
+    { mode: 0o755 },
+  )
+  const { mkdirSync, symlinkSync } = await import('node:fs')
+  mkdirSync(dir + '/bin')
+  symlinkSync(dir + '/claude-test', dir + '/bin/claude')
+  const child = spawn(process.execPath, ['server.mjs'], {
+    env: {
+      ...process.env,
+      PORT: '0',
+      UI_ONLY: '',
+      PATH: dir + '/bin:' + process.env.PATH,
+    },
+    stdio: ['ignore', 'pipe', 'inherit'],
+  })
+  t.after(async () => {
+    if (child.exitCode === null) {
+      const exited = once(child, 'exit')
+      child.kill()
+      await exited
+    }
+  })
+  const origin = (await once(child.stdout, 'data'))[0].toString().trim()
+  const api = async (path, data) =>
+    (
+      await fetch(
+        origin + '/' + path,
+        data
+          ? {
+              method: 'POST',
+              headers: { origin, 'content-type': 'application/json' },
+              body: json(data),
+            }
+          : {},
+      )
+    ).json()
+  for (let i = 0; i < 60 && (await api('state')).matching; i++) await wait(80)
+  const groups = await api('proposals')
+  assert.equal((await api('state')).open, 1)
+  assert.equal(groups.find((g) => g.id === a).related[0].id, b)
+  const { job } = await api('review', {
+    state: 'accepted',
+    id: a,
+    name: 'Copy text',
+    level: 'component',
+    def: 'Copy the current value',
+  })
+  assert.ok(job)
+  for (
+    let i = 0;
+    i < 60 && one('select stage from jobs where id=?', job).stage !== 'done';
+    i++
+  )
+    await wait(80)
+  const screen = await api('screen?id=102')
+  assert.deepEqual(screen.labels[0].attrs, attrs('Text'))
+  assert.equal(screen.ratings[0].labels[0].id, '?')
+  assert.equal(screen.proposals[0].coding.id, 'addition-' + a)
+  assert.equal(
+    (await api('labels')).find((r) => r.screen === 101).labels[0].id,
+    'addition-' + a,
+  )
+  const exported = (await (await fetch(origin + '/export')).text())
+    .trim()
+    .split('\n')
+    .map(JSON.parse)
+  assert.deepEqual(exported.find((s) => s.id === 102).labels, screen.labels)
+  const edit = { id: 102, revision: 0, labels: [] }
+  assert.match((await api('edit', edit)).error, /Proposal labels changed/)
+  assert.deepEqual(
+    await api('edit', { ...edit, codingRevision: screen.codingRevision }),
+    {},
+  )
+  assert.deepEqual((await api('screen?id=102')).labels, [])
+})
+
+test('matching never invents a report or uses excluded examples, including during an acceptance', async () => {
+  const first = add(401, 'Save selection')
+  const second = add(402, 'Save current item')
+  run("insert into repos(name) values('excluded-sample')")
+  run("update screens set repo='excluded-sample' where id=402")
+  run("insert into excluded(repo) values('excluded-sample')")
+  await assert.rejects(
+    processProposal({}, async (prompt) => {
+      assert.doesNotMatch(prompt, /Save current item/)
+      return { answer: { [first]: second } }
+    }),
+    /Invalid match/,
+  )
+  assert.equal(
+    one('select * from proposal_links where report=?', first),
+    undefined,
+  )
+  run("delete from excluded where repo='excluded-sample'")
+  await processProposal({}, async () => ({
+    answer: { [first]: first, [second]: first },
+  }))
+  const v = get('version')
+  await assert.rejects(
+    processProposal(
+      {
+        id: first,
+        level: 'component',
+        name: 'Save selection',
+        def: 'Save an item',
+      },
+      async (prompt, s, f, shots) => {
+        if (!shots.length) return { answer: [] }
+        run("insert into excluded(repo) values('excluded-sample')")
+        return {
+          answer: {
+            dimensions: [dim],
+            regions: { [first]: attrs('Star'), [second]: attrs('Star') },
+          },
+        }
+      },
+    ),
+    /membership changed/,
+  )
+  assert.equal(get('version'), v)
+  assert.equal(active(401)[0].id, '?')
+  assert.equal(grouped().find((g) => g.id === first).related.length, 0)
+})

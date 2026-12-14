@@ -1,7 +1,7 @@
 import { all, one, run, json, book, job, tx, get, set } from './db.mjs'
 import { mask, overlap, validate } from './agreement.mjs'
 import { visualScore, illustration } from './illustration.mjs'
-import { proposalGuidance } from './proposals.mjs'
+import { proposalGuidance, recordReports } from './proposals.mjs'
 
 const canonical = (attrs) =>
   json(
@@ -397,6 +397,7 @@ Return JSON array of changes only, [] if no change. Each change is {"index":0,"l
   if (result.length) validate(result, entries)
   tx(() => {
     if (one('select 1 from excluded where repo=?', s.repo)) return
+    if (!one('select 1 from holdouts where screen=?',s.id)) recordReports(s.id,-1,result)
     run(
       'insert into assisted(screen,labels,context,usage,created,version) values(?,?,?,?,?,?)',
       s.id,
