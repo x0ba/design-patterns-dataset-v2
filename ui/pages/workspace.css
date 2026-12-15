@@ -47,6 +47,36 @@ kbd {
   padding: 55px 16px;
   color: var(--muted);
 }
+.launch {
+  height: var(--app-height);
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 12px;
+}
+.launch > span:last-child {
+  color: var(--muted);
+}
+.loadBlock {
+  display: block;
+  height: 12px;
+  border-radius: 4px;
+  background: var(--line);
+}
+/* Never keep a placeholder on screen once the response is ready. */
+.loadSurface {
+  transition: opacity 0s 140ms;
+}
+@starting-style {
+  .loadSurface {
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .loadSurface {
+    transition: opacity 150ms cubic-bezier(0.23, 1, 0.32, 1) 140ms;
+  }
+}
 .failure {
   max-width: calc(100% - 20px);
   overflow-wrap: anywhere;
@@ -110,6 +140,7 @@ kbd {
   scrollbar-width: none;
 }
 .navigation [role='navigation'] a {
+  position: relative;
   font-size: 15px;
   font-weight: 500;
   color: var(--muted);
@@ -124,9 +155,19 @@ kbd {
   }
 }
 .navigation [role='navigation'] a[aria-current] {
-  border-color: var(--ink);
   font-weight: 500;
   color: var(--ink);
+}
+.navLine {
+  position: absolute;
+  inset: auto 0 -3px;
+  border-bottom: 3px solid currentColor;
+  pointer-events: none;
+  transform-origin: left;
+  visibility: hidden;
+}
+[aria-current] > .navLine {
+  visibility: visible;
 }
 .navigation [role='navigation'] svg {
   display: none;

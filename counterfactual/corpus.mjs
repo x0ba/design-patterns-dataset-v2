@@ -52,17 +52,36 @@ function ratings(id, report) {
     ]
   })
 }
-export function corpus(current = false) {
-  const active = current
-    ? new Map(retainedLabels().map((s) => [s.id, JSON.parse(s.labels)]))
-    : null
+// The Design picker only needs votes for its selected screen. Use the same
+// consensus alignment as the full corpus, including accepted proposal labels.
+function labelVotes(s, report) {
+  const votes = ratings(s.id, report)
+  for (const l of s.labels)
+    if (s.origin === 'consensus' && l.id === report?.consensus[l.index]?.id)
+      l.votes = votes[l.index] || []
+  return s
+}
+export function withVotes(s) {
+  const { report } = one('select report from screens where id=?', s.id)
+  return labelVotes(
+    { ...s, labels: s.labels.map((l) => ({ ...l })) },
+    JSON.parse(report),
+  )
+}
+export function corpus(current = false, index) {
+  const active =
+    index ??
+    (current
+      ? new Map(retainedLabels().map((s) => [s.id, JSON.parse(s.labels)]))
+      : null)
+  const latest = get('version')
   const books = new Map()
   const entries = (v) => {
     if (!books.has(v)) books.set(v, new Map(book(v).map((e) => [e.id, e])))
     return books.get(v)
   }
   const screens =
-    all(`select s.id,s.repo,r.sha,r.license,s.image,s.title,s.route,s.version,s.report,q.score,
+    all(`select s.id,s.repo,r.sha,r.license,s.image,s.title,s.route,s.version,${index ? 's.report is not null' : 's.report'} report,q.score,
  (select setup from screen_setups where screen=s.id) setup,
  (select id from reviews where screen=s.id order by id desc limit 1) review,
  (select version from reviews where screen=s.id order by id desc limit 1) reviewedBook,
@@ -72,9 +91,9 @@ export function corpus(current = false) {
  from eligible_screens s join repos r on r.name=s.repo left join quality q on q.screen=s.id
  where s.repo not in (select repo from excluded) order by s.id`)
   for (const s of screens) {
-    const report = JSON.parse(s.report)
+    const report = index ? null : JSON.parse(s.report)
+    s.rated = index ? !!s.report : !!report
     delete s.report
-    s.rated = !!report
     s.replay = JSON.parse(s.replay)
     s.origin =
       current && s.review
@@ -86,16 +105,13 @@ export function corpus(current = false) {
     s.version =
       (current && (s.review ? s.reviewedBook : s.assistedBook)) ||
       s.version ||
-      get('version')
-    const votes = ratings(s.id, report),
-      labels = active?.get(s.id) ?? report?.consensus ?? []
+      latest
+    const labels = active?.get(s.id) ?? report?.consensus ?? []
     s.revision = hash(json([s.image, s.origin, s.version, labels]))
     s.labels = labels.map((l, i) => {
-      const entry =
-        entries(s.version).get(l.id) ||
-        (current ? entries(get('version')).get(l.id) : null)
-      const version = entries(s.version).has(l.id) ? s.version : get('version')
-      const same = s.origin === 'consensus' && l.id === report?.consensus[i]?.id
+      const original = entries(s.version).get(l.id)
+      const entry = original || (current ? entries(latest).get(l.id) : null)
+      const version = original ? s.version : latest
       return {
         ...l,
         index: i,
@@ -103,9 +119,10 @@ export function corpus(current = false) {
         version,
         entry,
         box: bounds(l.p),
-        votes: same ? votes[i] || [] : [],
+        votes: [],
       }
     })
+    if (!index) labelVotes(s, report)
   }
   return { screens, books }
 }

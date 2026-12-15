@@ -186,6 +186,20 @@
   height: var(--rowHeight, 49px);
   outline-offset: -2px;
 }
+.pendingRows .loadBlock {
+  width: 55%;
+  height: 10px;
+}
+.pendingRows .dataRow:nth-child(3n + 1) .loadBlock {
+  width: 72%;
+}
+.pendingRows .dataRow:nth-child(3n) .loadBlock {
+  width: 42%;
+}
+.numbers .pendingRows .dataRow > span:not(:first-child) .loadBlock,
+.rightNumbers .pendingRows .dataRow > span:nth-child(n + 4) .loadBlock {
+  margin-left: auto;
+}
 .dataRow > span {
   min-width: 0;
   white-space: nowrap;

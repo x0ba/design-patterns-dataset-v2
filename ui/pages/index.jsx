@@ -6,8 +6,24 @@ import Agreement from '../Agreement'
 import Design from '../Design'
 import Proposals from '../Proposals'
 import Head from 'next/head'
-import { useState, useMemo, useRef, useEffect, useCallback } from 'react'
-import { api, Icon, Mark, sourceInfo } from '../shared'
+import {
+  useState,
+  useMemo,
+  useRef,
+  useEffect,
+  useLayoutEffect,
+  useCallback,
+} from 'react'
+import {
+  api,
+  readState,
+  clearData,
+  canPreload,
+  preload,
+  Icon,
+  Mark,
+  sourceInfo,
+} from '../shared'
 import Screens, { filterScreens } from '../Screens'
 import Codebook from '../Codebook'
 import Editor from '../Editor'
@@ -21,6 +37,19 @@ const sections = [
   ['feedback', 'Undo2'],
   ['pipeline', 'Workflow'],
 ]
+function prepare(hash, requested) {
+  const [route, id] = hash.split('/')
+  const path = {
+    design: 'cf/design?id=' + (+id || 0),
+    screen: 'screen?id=' + Number(id),
+    codebook: 'labels?evidence=1&compact=1',
+    proposals: 'proposals',
+    agreement: 'agreement',
+    feedback: 'feedback',
+    pipeline: 'jobs',
+  }[route]
+  return preload(path, requested)
+}
 function readHash() {
   const hash = location.hash.slice(1)
   const route = hash.split('/')[0]
@@ -29,6 +58,13 @@ function readHash() {
     : 'screens'
 }
 function Navigation({ route, state, batch, refresh }) {
+  const intent = useRef()
+  const cancel = () => clearTimeout(intent.current)
+  function warm(id) {
+    cancel()
+    if (id !== route) intent.current = setTimeout(() => prepare(id), 80)
+  }
+  useEffect(() => cancel, [route])
   return (
     <div className="navigation">
       <Mark />
@@ -37,10 +73,16 @@ function Navigation({ route, state, batch, refresh }) {
           <a
             key={id}
             href={'#' + id}
+            onPointerEnter={(e) => e.pointerType === 'mouse' && warm(id)}
+            onPointerLeave={cancel}
+            onFocus={() => warm(id)}
+            onBlur={cancel}
+            onPointerDown={() => prepare(id)}
             aria-current={route === id ? 'page' : undefined}
           >
             <Icon name={icon} size={21} />
             {id[0].toUpperCase() + id.slice(1)}
+            <span className="navLine" aria-hidden="true" />
             {id === 'pipeline' &&
               (state.paused || state.until > Date.now()) && (
                 <i
@@ -83,6 +125,62 @@ function Navigation({ route, state, batch, refresh }) {
     </div>
   )
 }
+
+// A new section gets a brief entrance, never an exit delay. Record the actual
+// link activation so shortcuts, history and within-section changes stay instant.
+function useSectionMotion(hash, ready) {
+  const destination = useRef()
+  const indicator = useRef()
+  const section = hash.split('/')[0]
+  useEffect(() => {
+    function click(e) {
+      destination.current =
+        e.detail && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey
+          ? e.target.closest?.('a[href^="#"]')?.hash
+          : null
+    }
+    window.addEventListener('click', click, true)
+    return () => window.removeEventListener('click', click, true)
+  }, [])
+  useLayoutEffect(() => {
+    const active = document.querySelector('.navigation [aria-current]')
+    const line = active?.querySelector('.navLine')
+    const previous = indicator.current
+    indicator.current = line
+    const pointer = destination.current === '#' + hash
+    destination.current = null
+    if (
+      active &&
+      active.parentElement.scrollWidth > active.parentElement.clientWidth
+    )
+      active.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+    if (!pointer || matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      previous?.getAnimations().forEach((animation) => animation.cancel())
+      return
+    }
+
+    const easing = 'cubic-bezier(0.23, 1, 0.32, 1)'
+    if (line && previous?.isConnected) {
+      // Read the moving underline, not its anchor, when a click interrupts it.
+      const from = previous.getBoundingClientRect()
+      const to = active.getBoundingClientRect()
+      previous.getAnimations().forEach((animation) => animation.cancel())
+      line.animate(
+        {
+          transform: [
+            `translateX(${from.left - to.left}px) scaleX(${from.width / to.width})`,
+            'none',
+          ],
+        },
+        { duration: 200, easing },
+      )
+    }
+    document
+      .querySelector('main.research')
+      ?.animate({ opacity: [0.55, 1] }, { duration: 150, easing })
+  }, [section, ready])
+}
+
 export default function Workspace() {
   const [hash, setHash] = useState('screens'),
     [dataset, setDataset] = useState(null),
@@ -93,8 +191,12 @@ export default function Workspace() {
   const dirty = useRef(false),
     current = useRef('screens'),
     [creating, create] = useState(false)
-  const refresh = useCallback(() => setReload((n) => n + 1), [])
+  const refresh = useCallback(() => {
+    clearData()
+    setReload((n) => n + 1)
+  }, [])
   const [route, id, region, origin] = hash.split('/')
+  useSectionMotion(hash, !!dataset)
 
   useEffect(() => {
     function change() {
@@ -109,6 +211,7 @@ export default function Workspace() {
       }
       dirty.current = false
       current.current = next
+      prepare(next, true)
       setHash(next)
       window.scrollTo(0, 0)
     }
@@ -133,25 +236,31 @@ export default function Workspace() {
     async function sync() {
       try {
         if (!document.hidden || !cache.current.state) {
-          const data = await api('state')
+          const last = cache.current
+          const [response, initialBook] = await Promise.all([
+            readState(last.reload === reload ? last.response : undefined),
+            last.entries || api('book'),
+          ])
+          const data = response.data
           // The previous server can serve the rebuilt UI until it restarts.
           data.ai ??= { provider: 'claude', label: 'Claude' }
-          const last = cache.current
           const entries =
-            last.state?.version === data.version
-              ? last.entries
+            !last.state || last.state.version === data.version
+              ? initialBook
               : await api('book')
           if (closed) return
-          const signature = JSON.stringify(data)
-          if (last.signature !== signature || last.reload !== reload) {
+          if (last.response !== response || last.reload !== reload) {
+            if (last.state) clearData()
             const screens =
-              JSON.stringify(last.state?.screens) ===
-              JSON.stringify(data.screens)
+              last.state &&
+              (last.state === data ||
+                JSON.stringify(last.state.screens) ===
+                  JSON.stringify(data.screens))
                 ? last.screens
                 : data.screens.map((s) => sourceInfo(s, data.catalog || []))
             if (!last.state && screens.some((s) => s.done && !s.excluded))
               setIndex({ status: 'Rated' })
-            const next = { state: data, signature, entries, screens, reload }
+            const next = { state: data, response, entries, screens, reload }
             cache.current = next
             setDataset(next)
           }
@@ -168,14 +277,38 @@ export default function Workspace() {
       clearTimeout(timer)
     }
   }, [reload])
+  // Warm the other workspaces once, after the active view has rendered.
+  // Keep speculative work sequential and off metered/slow connections.
   useEffect(() => {
-    const active = document.querySelector('.navigation [aria-current]')
     if (
-      active &&
-      active.parentElement.scrollWidth > active.parentElement.clientWidth
+      !dataset ||
+      !window.requestIdleCallback ||
+      !canPreload() ||
+      !navigator.connection ||
+      navigator.connection.downlink < 2
     )
-      active.scrollIntoView({ block: 'nearest', inline: 'nearest' })
-  }, [route, !!dataset])
+      return
+    let closed = false,
+      idle
+    const queue = sections
+      .map(([name]) => name)
+      .filter((name) => name !== 'screens' && name !== route)
+    function next() {
+      if (closed || !queue.length || document.hidden) return
+      idle = window.requestIdleCallback(async () => {
+        if (document.hidden || current.current.startsWith('screen/')) return
+        await prepare(queue.shift())
+        next()
+      })
+    }
+    // Leave CPU headroom for initial image decoding and the first interaction.
+    const timer = setTimeout(next, 1200)
+    return () => {
+      closed = true
+      clearTimeout(timer)
+      window.cancelIdleCallback(idle)
+    }
+  }, [!!dataset])
   const rows = useMemo(
     () => (dataset ? filterScreens(dataset.screens, index) : []),
     [dataset?.screens, index],
@@ -204,7 +337,12 @@ export default function Workspace() {
           <button onClick={refresh}>Retry</button>
         </div>
       )}
-      {!dataset && !error && <p className="blank">Opening Atlas Lab…</p>}
+      {!dataset && !error && (
+        <div className="launch loadSurface" role="status">
+          <Mark loading />
+          <span>Opening workspace…</span>
+        </div>
+      )}
       {dataset && route !== 'screen' && (
         <Navigation
           route={route}

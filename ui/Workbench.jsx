@@ -10,7 +10,7 @@ export const kinds = {
 export const percent = (v) => (v == null ? '—' : (v * 100).toFixed(1) + '%')
 export { count } from './shared'
 export const matches = (query, ...values) =>
-  values.join(' ').toLowerCase().includes(query.trim().toLowerCase())
+  !query || values.join(' ').toLowerCase().includes(query.trim().toLowerCase())
 export function useAction(refresh) {
   const [pending, setPending] = useState(false),
     [error, setError] = useState('')
@@ -29,6 +29,34 @@ export function useAction(refresh) {
     }
   }
   return { send, pending, error }
+}
+export function Pending({ label, preview = false }) {
+  return (
+    <div className="loadSurface" role="status" aria-label={label}>
+      <div className="flex indexTitle">
+        <span className="loadBlock" style={{ width: '42%', height: 20 }} />
+        <span className="loadBlock push" style={{ width: '21%' }} />
+      </div>
+      {preview && (
+        <div className="inset">
+          <div className="capture" />
+        </div>
+      )}
+      <div className="stack padded line">
+        {[92, 76, 54].map((width) => (
+          <span
+            className="loadBlock"
+            key={width}
+            style={{ width: width + '%' }}
+          />
+        ))}
+      </div>
+      <div className="stack padded">
+        <span className="loadBlock" style={{ width: '38%' }} />
+        <span className="loadBlock" style={{ width: '65%' }} />
+      </div>
+    </div>
+  )
 }
 export function Notice({ error, children }) {
   return error ? (
@@ -175,26 +203,52 @@ export function Records({
   unit,
   resetKey,
   open,
+  pending,
   empty = 'No matching records',
   className = '',
 }) {
   const { items, index, select } = list
+  const header = (
+    <div className="dataRow columnHead">
+      {head.map((h, i) => (
+        <span key={i}>{h}</span>
+      ))}
+    </div>
+  )
+  const layout = {
+    className: 'records ' + className,
+    style: { '--tracks': columns },
+  }
+  if (pending)
+    return (
+      <div {...layout}>
+        {header}
+        <div
+          className="loadSurface pendingRows"
+          role="status"
+          aria-label={pending}
+        >
+          {Array.from({ length: 8 }, (_, i) => (
+            <div className="dataRow" key={i}>
+              {head.map((_, j) => (
+                <span key={j}>
+                  <i className="loadBlock" />
+                </span>
+              ))}
+            </div>
+          ))}
+        </div>
+      </div>
+    )
   return (
     <VirtualList
-      className={'records ' + className}
-      style={{ '--tracks': columns }}
+      {...layout}
       items={items}
       index={index}
       resetKey={resetKey}
       unit={unit}
       empty={empty}
-      header={
-        <div className="dataRow columnHead">
-          {head.map((h, i) => (
-            <span key={i}>{h}</span>
-          ))}
-        </div>
-      }
+      header={header}
     >
       {(item, i) => (
         <button
@@ -212,22 +266,30 @@ export function Records({
     </VirtualList>
   )
 }
-export function Workspace({ name, children, detail, inspect, setInspect }) {
+export function Workspace({
+  name,
+  children,
+  detail,
+  inspect,
+  setInspect,
+  pending,
+}) {
+  const panel = pending || detail
   return (
     <main
       className={
-        'research work ' + name + (inspect && detail ? ' inspecting' : '')
+        'research work ' + name + (inspect && panel ? ' inspecting' : '')
       }
     >
       <section className="browse">{children}</section>
       <section className="inspect">
-        {detail && (
+        {panel && (
           <button className="flat mobileBack" onClick={() => setInspect(false)}>
             <Icon name="ArrowLeft" />
             Back to list
           </button>
         )}
-        {detail || <div className="blank">No selection</div>}
+        {panel || <div className="blank">No selection</div>}
       </section>
     </main>
   )

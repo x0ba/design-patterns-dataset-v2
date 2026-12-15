@@ -62,10 +62,20 @@ export function filterScreens(screens, options) {
         (!unreviewed || !s.edits) &&
         (!unknown || s.unknown > 0) &&
         (!low || (s.observed != null && s.observed < 0.5)) &&
-        [s.id, '#' + s.id, s.repo, s.source, s.title, s.view, s.topic, s.route]
-          .join(' ')
-          .toLowerCase()
-          .includes(q),
+        (!q ||
+          [
+            s.id,
+            '#' + s.id,
+            s.repo,
+            s.source,
+            s.title,
+            s.view,
+            s.topic,
+            s.route,
+          ]
+            .join(' ')
+            .toLowerCase()
+            .includes(q)),
     )
     .sort((a, b) => {
       const x = a[sort],
@@ -358,7 +368,7 @@ export default function Screens({
               >
                 <span className="mono">{s.id}</span>
                 <span className="sourceCell flex">
-                  <Snapshot loading="lazy" src={shot(s)} />
+                  <Snapshot loading="lazy" src={shot(s, q.grid ? 480 : 112)} />
                   <strong dir="auto">{s.source}</strong>
                 </span>
                 <span dir="auto">{s.view}</span>
@@ -428,6 +438,7 @@ export default function Screens({
           </div>
           <a className="overview" href={href}>
             <Capture
+              key={screen.id}
               screen={screen}
               polygon={
                 selected?.label?.p ||
@@ -447,7 +458,42 @@ export default function Screens({
           {error ? (
             <p role="alert">{error}</p>
           ) : !data ? (
-            <p className="blank">Loading regions…</p>
+            <>
+              <div
+                className="evidenceTabs flex loadSurface"
+                key={screen.id}
+                aria-hidden="true"
+              >
+                {[20, 30, 16].map((width) => (
+                  <span
+                    key={width}
+                    className="loadBlock"
+                    style={{ width: width + '%' }}
+                  />
+                ))}
+              </div>
+              <div
+                className="votesPanel loadSurface"
+                key={'loading-' + screen.id}
+                role="status"
+                aria-label={`Loading screen ${screen.id} regions`}
+              >
+                {[0, 1, 2, 3, 4, 5].map((i) => (
+                  <div
+                    className={i ? 'voteRow' : 'voteRow voteHeading'}
+                    key={i}
+                  >
+                    {[0, 1, 2, 3].map((j) => (
+                      <span
+                        key={j}
+                        className="loadBlock"
+                        style={{ width: j ? '56%' : '75%' }}
+                      />
+                    ))}
+                  </div>
+                ))}
+              </div>
+            </>
           ) : (
             <>
               <div className="evidenceTabs flex">
@@ -544,18 +590,20 @@ export default function Screens({
                   </>
                 )}
               </div>
-              <div className="shortcuts flex">
-                <span>
-                  <kbd>↑</kbd> <kbd>↓</kbd> Select screen
-                </span>
-                <span>
-                  <kbd>Enter</kbd> Open editor
-                </span>
-                <span>
-                  <kbd>D</kbd> Disagreements
-                </span>
-              </div>
             </>
+          )}
+          {!error && (
+            <div className="shortcuts flex">
+              <span>
+                <kbd>↑</kbd> <kbd>↓</kbd> Select screen
+              </span>
+              <span>
+                <kbd>Enter</kbd> Open editor
+              </span>
+              <span>
+                <kbd>D</kbd> Disagreements
+              </span>
+            </div>
           )}
         </aside>
       )}

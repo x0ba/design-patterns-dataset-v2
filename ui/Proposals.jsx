@@ -2,6 +2,7 @@ import { useState, useMemo, useEffect } from 'react'
 import { Icon, Tool, Search, useData } from './shared'
 import {
   Workspace,
+  Pending,
   Records,
   Notice,
   Bar,
@@ -310,9 +311,20 @@ export default function Proposals({ state, screens, target, refresh, reload }) {
     if (list.item) pick(list.item.id)
   }, [list.item?.id])
   const failed = state.proposalTasks.find((t) => t.stage === 'failed')
+  const loading = !data && !error
   return (
     <Workspace
       name="proposals"
+      pending={
+        loading && (
+          <div className="reviewGrid">
+            <div className="reportPane">
+              <Pending label="Loading proposal" preview />
+            </div>
+            <Pending label="Loading decision" />
+          </div>
+        )
+      }
       inspect={inspect}
       setInspect={setInspect}
       detail={
@@ -329,7 +341,7 @@ export default function Proposals({ state, screens, target, refresh, reload }) {
     >
       <div className="flex indexTitle">
         <h1>Proposals</h1>
-        {count(shown.length, 'group')}
+        {data && count(shown.length, 'group')}
       </div>
       <div className="flex workFilters">
         <Search placeholder="Find proposal" value={query} set={search} />
@@ -375,7 +387,8 @@ export default function Proposals({ state, screens, target, refresh, reload }) {
         className="numbers"
         unit="group"
         resetKey={JSON.stringify([query, filter, minimum])}
-        empty={!data ? 'Loading proposals…' : 'No matching groups'}
+        pending={loading && 'Loading proposals'}
+        empty={error ? 'Proposals unavailable' : 'No matching groups'}
         open={() => setInspect(true)}
       >
         {(g) => (

@@ -50,6 +50,12 @@ const key = loadPasscode()
 db.exec(
   'create table if not exists web_sessions(id text primary key, expires integer not null)',
 )
+// Session bookkeeping shares the worker connection, but does not change
+// dashboard data. Account for actual rows (including expired sessions).
+export let sessionChanges = 0
+function updateSessions(sql, ...params) {
+  sessionChanges += run(sql, ...params).changes
+}
 
 // One budget per listener type. Never take client identity from forwarded headers.
 const localFailures = [],
@@ -110,8 +116,8 @@ export async function authorize(req, res) {
       return unlock(res, 401, 'Incorrect passcode. Try again.')
     }
     const token = randomBytes(32).toString('base64url')
-    run('delete from web_sessions where expires<=?', now)
-    run(
+    updateSessions('delete from web_sessions where expires<=?', now)
+    updateSessions(
       'insert into web_sessions values(?,?)',
       sessionId(token),
       now + lifetime * 1000,
@@ -136,14 +142,14 @@ export async function authorize(req, res) {
     return
   }
   if (post && url.pathname === '/logout') {
-    run('delete from web_sessions where id=?', id)
+    updateSessions('delete from web_sessions where id=?', id)
     cookie('', 0)
     res.writeHead(303, { Location: '/' })
     res.end()
     return
   }
   if (session.expires - now < (lifetime - day) * 1000) {
-    run(
+    updateSessions(
       'update web_sessions set expires=? where id=?',
       now + lifetime * 1000,
       id,

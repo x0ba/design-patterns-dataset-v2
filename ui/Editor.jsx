@@ -8,6 +8,7 @@ import {
   Modal,
   Tool,
   labelName,
+  preload,
   useData,
   api,
   bounds,
@@ -42,7 +43,7 @@ export default function Editor(props) {
         Screen not found<a href="#screens">Back to screens</a>
       </div>
     )
-  if (!data) return <div className="blank">Opening screen…</div>
+  if (!data) return <DeskLoading {...{ current, queue, back }} />
   return (
     <Desk
       key={
@@ -60,6 +61,153 @@ export default function Editor(props) {
     />
   )
 }
+function Film({ current, queue, back }) {
+  const at = queue.indexOf(current)
+  const start = Math.max(0, Math.min(at - 2, queue.length - 5))
+  function navigate(next) {
+    if (next)
+      location.hash =
+        'screen/' + next.id + (back === 'codebook' ? '//codebook' : '')
+  }
+  function prepare(next) {
+    if (next) preload('screen?id=' + next.id)
+  }
+  return (
+    <div className="film flex">
+      <div className="position flex">
+        <Tool
+          name="Left"
+          label="Previous screen"
+          disabled={!at}
+          onPointerEnter={() => prepare(queue[at - 1])}
+          onFocus={() => prepare(queue[at - 1])}
+          onClick={() => navigate(queue[at - 1])}
+        />
+        {at + 1} of {queue.length}
+        <Tool
+          name="ChevronRight"
+          label="Next screen"
+          disabled={at === queue.length - 1}
+          onPointerEnter={() => prepare(queue[at + 1])}
+          onFocus={() => prepare(queue[at + 1])}
+          onClick={() => navigate(queue[at + 1])}
+        />
+      </div>
+      {queue.slice(start, start + 5).map((r) => (
+        <button
+          key={r.id}
+          aria-pressed={current.id === r.id}
+          aria-label={r.source + ' · ' + r.view}
+          title={r.title}
+          onPointerEnter={() => prepare(r)}
+          onFocus={() => prepare(r)}
+          onClick={() => navigate(r)}
+        >
+          <Snapshot src={shot(r, 112)} />
+          <span>
+            {r.source}
+            <strong>{r.view}</strong>
+          </span>
+        </button>
+      ))}
+    </div>
+  )
+}
+
+function DeskHead({ current, back, show, changed, blocked, children }) {
+  return (
+    <div className="deskHead flex">
+      <Mark />
+      <i />
+      <a href={'#' + back} className="flex">
+        <Icon name="ArrowLeft" />
+        {back === 'screens' ? 'Screens' : 'Codebook'}
+      </a>
+      <Icon name="ChevronRight" size={15} />
+      <div className="subject flex">
+        <strong title={current.source}>{current.source}</strong>
+        <span title={current.view}>{current.view}</span>
+        <small className="mono">#{current.id}</small>
+      </div>
+      {children}
+      <i />
+      <Tool
+        className="historyButton"
+        name="History"
+        label="Screen details and history"
+        disabled={!show}
+        onClick={() => show('Screen details')}
+      >
+        <span>History</span>
+      </Tool>
+      {!blocked && (
+        <button
+          className="primary"
+          disabled={!show}
+          onClick={() => show('Save review')}
+        >
+          <Icon name="Check" />
+          Save review
+          {changed && (
+            <span
+              className="unsaved"
+              aria-label="Unsaved changes"
+              role="status"
+              title="Unsaved changes"
+            >
+              •
+            </span>
+          )}
+        </button>
+      )}
+    </div>
+  )
+}
+
+function DeskLoading({ current, queue, back }) {
+  return (
+    <main className="research desk">
+      <DeskHead {...{ current, back }}>
+        <span
+          className="sourcePicker loadBlock loadSurface"
+          style={{ width: '20%' }}
+        />
+      </DeskHead>
+      <section className="canvasArea">
+        <div className="drawingTools flex loadSurface" aria-hidden="true">
+          <span className="loadBlock" style={{ width: '32%' }} />
+          <span className="loadBlock visibility" style={{ width: '22%' }} />
+        </div>
+        <Canvas screen={current} labels={[]} blocked />
+        <Film {...{ current, queue, back }} />
+      </section>
+      <aside className="regionPanel">
+        <div
+          className="regionBody loadSurface"
+          role="status"
+          aria-label={`Loading screen ${current.id} details`}
+        >
+          <div className="regionNav flex">
+            <span className="loadBlock" style={{ width: '60%' }} />
+          </div>
+          <div className="stack panelBlock">
+            {[70, 92, 56, 80, 68].map((width) => (
+              <span
+                className="loadBlock"
+                key={width}
+                style={{ width: width + '%' }}
+              />
+            ))}
+          </div>
+        </div>
+        <div className="noteBox loadSurface">
+          <span className="loadBlock" style={{ width: '65%' }} />
+        </div>
+      </aside>
+    </main>
+  )
+}
+
 function modelNames(models, catalog) {
   return models
     .map(({ provider, model, effort }) => {
@@ -85,8 +233,6 @@ function Desk({
   reload,
   setIndex,
 }) {
-  const at = queue.indexOf(current)
-  const start = Math.max(0, Math.min(at - 2, queue.length - 5))
   const [modal, show] = useState(''),
     [error, warn] = useState(''),
     [busy, wait] = useState(false)
@@ -193,13 +339,9 @@ function Desk({
       ),
     )
   }
-  function navigate(next) {
-    if (next)
-      location.hash =
-        'screen/' + next.id + (back === 'codebook' ? '//codebook' : '')
-  }
   useEffect(() => {
-    if (back === 'screens') setIndex((q) => ({ ...q, id: s.id }))
+    if (back === 'screens')
+      setIndex((q) => (q.id === s.id ? q : { ...q, id: s.id }))
   }, [s.id, back])
   useEffect(() => {
     function key(e) {
@@ -279,19 +421,7 @@ function Desk({
   )
   return (
     <main className="research desk">
-      <div className="deskHead flex">
-        <Mark />
-        <i />
-        <a href={'#' + back} className="flex">
-          <Icon name="ArrowLeft" />
-          {back === 'screens' ? 'Screens' : 'Codebook'}
-        </a>
-        <Icon name="ChevronRight" size={15} />
-        <div className="subject flex">
-          <strong title={current.source}>{current.source}</strong>
-          <span title={current.view}>{current.view}</span>
-          <small className="mono">#{s.id}</small>
-        </div>
+      <DeskHead {...{ current, back, show, changed, blocked }}>
         {!blocked && (
           <div className="sourcePicker flex">
             <Icon name="Layers" />
@@ -308,32 +438,7 @@ function Desk({
             </select>
           </div>
         )}
-        <i />
-        <Tool
-          className="historyButton"
-          name="History"
-          label="Screen details and history"
-          onClick={() => show('Screen details')}
-        >
-          <span>History</span>
-        </Tool>
-        {!blocked && (
-          <button className="primary" onClick={() => show('Save review')}>
-            <Icon name="Check" />
-            Save review
-            {changed && (
-              <span
-                className="unsaved"
-                aria-label="Unsaved changes"
-                role="status"
-                title="Unsaved changes"
-              >
-                •
-              </span>
-            )}
-          </button>
-        )}
-      </div>
+      </DeskHead>
       <section className="canvasArea">
         <Canvas
           key={source}
@@ -343,38 +448,7 @@ function Desk({
           caption={names[focused]}
           canUndo={undoStack.length > 0}
         />
-        <div className="film flex">
-          <div className="position flex">
-            <Tool
-              name="Left"
-              label="Previous screen"
-              disabled={!at}
-              onClick={() => navigate(queue[at - 1])}
-            />
-            {at + 1} of {queue.length}
-            <Tool
-              name="ChevronRight"
-              label="Next screen"
-              disabled={at === queue.length - 1}
-              onClick={() => navigate(queue[at + 1])}
-            />
-          </div>
-          {queue.slice(start, start + 5).map((r) => (
-            <button
-              key={r.id}
-              aria-pressed={s.id === r.id}
-              aria-label={r.source + ' · ' + r.view}
-              title={r.title}
-              onClick={() => navigate(r)}
-            >
-              <Snapshot src={shot(r)} />
-              <span>
-                {r.source}
-                <strong>{r.view}</strong>
-              </span>
-            </button>
-          ))}
-        </div>
+        <Film {...{ current, queue, back }} />
       </section>
       <aside className="regionPanel">
         <div className="regionBody" ref={panel}>

@@ -4,6 +4,7 @@ import {
   count,
   percent,
   Workspace,
+  Pending,
   Select,
   Records,
   Tabs,
@@ -447,6 +448,9 @@ export default function Feedback({
   return (
     <Workspace
       name="feedback"
+      pending={
+        !data && !error && <Pending label="Loading correction" preview />
+      }
       inspect={inspect}
       setInspect={setInspect}
       detail={
@@ -463,9 +467,11 @@ export default function Feedback({
     >
       <div className="flex indexTitle">
         <h1>Feedback</h1>
-        <span title={data?.active + ' active examples'}>
-          {count(history.length, 'correction')}
-        </span>
+        {data && (
+          <span title={data.active + ' active examples'}>
+            {count(history.length, 'correction')}
+          </span>
+        )}
         <button className="push" onClick={refresh}>
           <Icon name="RefreshCw" />
           Refresh
@@ -476,8 +482,12 @@ export default function Feedback({
         value={tab}
         set={setTab}
       />
-      {!data ? (
-        <div className="blank">{error || 'Loading feedback…'}</div>
+      {error ? (
+        <div className="blank" role="alert">
+          {error}
+        </div>
+      ) : !data && tab !== 0 ? (
+        <Pending label="Loading feedback" />
       ) : tab === 1 ? (
         <Rules {...{ data, entries, refresh }} />
       ) : tab === 2 ? (
@@ -513,6 +523,7 @@ export default function Feedback({
             </a>
           )}
           <Records
+            pending={!data && 'Loading corrections'}
             list={list}
             columns="1fr 16% 15% 18% 13%"
             className="numbers"

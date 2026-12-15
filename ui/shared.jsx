@@ -1,8 +1,9 @@
 import { useState, useEffect, useLayoutEffect, useRef } from 'react'
 
-export async function api(path, data, signal) {
+async function request(path, data, signal, previous) {
   const res = await fetch('/' + path, {
     signal,
+    headers: previous?.etag ? { 'If-None-Match': previous.etag } : {},
     ...(data
       ? {
           method: 'POST',
@@ -11,25 +12,83 @@ export async function api(path, data, signal) {
         }
       : {}),
   })
+  if (res.status === 304 && previous) return previous
   if (res.status === 401) location.reload()
   const value = await res.json()
   if (!res.ok) throw Error(value.error || res.statusText)
-  return value
+  if (
+    data &&
+    !['ai/status', 'cf/event', 'cf/examples', 'cf/preview'].includes(path)
+  )
+    clearData()
+  return { etag: res.headers.get('ETag'), data: value }
+}
+export async function api(path, data, signal) {
+  return (await request(path, data, signal)).data
+}
+export function readState(previous) {
+  return request('state', null, undefined, previous)
 }
 
+// Shared only within this page. A screen inspected in the list, agreement
+// view and editor is the same read. Never cache live Design job polling.
+const reads = new Map()
+export function clearData() {
+  reads.clear()
+}
+function read(url, force) {
+  const hit = reads.get(url)
+  if (hit?.pending) return hit.pending
+  if (!force && hit && Date.now() - hit.time < 5000)
+    return Promise.resolve(hit.result)
+  const entry = { result: hit?.result }
+  reads.delete(url)
+  reads.set(url, entry)
+  if (reads.size > 24) reads.delete(reads.keys().next().value)
+  entry.pending = request(url, null, undefined, hit?.result)
+    .then((result) => {
+      entry.time = Date.now()
+      entry.pending = null
+      return (entry.result =
+        result === hit?.result ? result : { ...result, url })
+    })
+    .catch((e) => {
+      if (reads.get(url) === entry) reads.delete(url)
+      throw e
+    })
+  return entry.pending
+}
+export function canPreload() {
+  const connection = navigator.connection
+  return (
+    !connection?.saveData &&
+    (!connection?.effectiveType || connection.effectiveType === '4g')
+  )
+}
+export function preload(url, requested = false) {
+  if (url && (requested || canPreload())) return read(url).catch(() => {}) // Navigation retries failures.
+}
 export function useData(url, revision) {
-  const [result, set] = useState({})
+  const [result, set] = useState(() => reads.get(url)?.result || {})
+  const last = useRef()
   useEffect(() => {
     if (!url) return
     const controller = new AbortController()
-    api(url, null, controller.signal)
-      .then((data) => set({ url, data }))
+    const live = /^cf\/(history|matrices|run)\?/.test(url)
+    const request = live
+      ? api(url, null, controller.signal).then((data) => ({ url, data }))
+      : read(url, last.current === url)
+    last.current = url
+    request
+      .then((next) => {
+        if (!controller.signal.aborted) set(next)
+      })
       .catch((e) => {
         if (!controller.signal.aborted) set({ url, error: e.message })
       })
     return () => controller.abort()
   }, [url, revision])
-  return result.url === url ? result : {}
+  return result.url === url ? result : reads.get(url)?.result || {}
 }
 export function Icon({ name, size = 17 }) {
   return (
@@ -42,9 +101,10 @@ export function Icon({ name, size = 17 }) {
     </svg>
   )
 }
-export function Mark() {
+export function Mark({ loading = false }) {
+  const Tag = loading ? 'span' : 'a'
   return (
-    <a className="mark" href="#screens">
+    <Tag className="mark" href={loading ? undefined : '#screens'}>
       <svg
         viewBox="0 0 26 26"
         width="26"
@@ -55,7 +115,7 @@ export function Mark() {
         <path d="M1 23 11 3h5L6 23zm8 0L18 5l7 18h-5l-2.5-7-3.5 7z" />
       </svg>
       Atlas Lab
-    </a>
+    </Tag>
   )
 }
 export function Tool({ name, label, children, ...props }) {
@@ -66,7 +126,8 @@ export function Tool({ name, label, children, ...props }) {
     </button>
   )
 }
-export const shot = (s) => '/screens/' + s.image + '.jpg'
+export const shot = (s, width) =>
+  '/screens/' + s.image + '.jpg' + (width ? '?w=' + width : '')
 export const count = (n, unit) =>
   n.toLocaleString() +
   ' ' +
@@ -106,7 +167,13 @@ export function Snapshot({
   return svg ? (
     <image width="1280" height="800" href={src} onError={onError} />
   ) : (
-    <img src={src} loading={loading} alt="" onError={onError} />
+    <img
+      src={src}
+      loading={loading}
+      decoding="async"
+      alt=""
+      onError={onError}
+    />
   )
 }
 export function sourceInfo(s, catalog) {

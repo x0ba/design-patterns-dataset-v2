@@ -4,6 +4,7 @@ import { evidence, matchEvidence } from './evidence.mjs'
 import {
   count,
   Workspace,
+  Pending,
   Records,
   OpenEditor,
   Tabs,
@@ -20,6 +21,21 @@ import {
 
 const alpha = (n) => (n == null ? '—' : n.toFixed(3))
 function Summary({ stats: a, show }) {
+  if (!a)
+    return (
+      <div
+        className="metrics flex loadSurface"
+        role="status"
+        aria-label="Loading agreement"
+      >
+        {[0, 1, 2, 3].map((i) => (
+          <div key={i} className="stack">
+            <span className="loadBlock" style={{ width: '78%' }} />
+            <span className="loadBlock" style={{ width: '48%', height: 22 }} />
+          </div>
+        ))}
+      </div>
+    )
   const groups = [
     a.classified,
     a.unclassified,
@@ -96,14 +112,16 @@ function Votes({ screen, entries, keys }) {
       <div className="inset voteImage">
         <Highlights screen={screen} polygons={polygon ? [polygon] : []} dim />
       </div>
-      {!data ? (
-        <div className="blank">{error || 'Loading ratings…'}</div>
+      {error ? (
+        <div className="blank" role="alert">
+          {error}
+        </div>
       ) : (
         <>
           <Tabs
             items={[
-              'Disagreements ' + differences.length,
-              'All regions ' + units.length,
+              'Disagreements ' + (data ? differences.length : ''),
+              'All regions ' + (data ? units.length : ''),
             ]}
             value={tab}
             set={(n) => {
@@ -112,6 +130,7 @@ function Votes({ screen, entries, keys }) {
             }}
           />
           <Records
+            pending={!data && 'Loading ratings'}
             list={list}
             columns="14% repeat(3,minmax(0,1fr))"
             head={['Region', 'Rater 1', 'Rater 2', 'Rater 3']}
@@ -263,8 +282,10 @@ export default function Agreement({ screens, entries }) {
           How it works
         </button>
       </div>
-      {!a ? (
-        <div className="blank">{error || 'Loading agreement…'}</div>
+      {error ? (
+        <div className="blank" role="alert">
+          {error}
+        </div>
       ) : (
         <>
           <Summary stats={a} show={modal} />
@@ -287,7 +308,9 @@ export default function Agreement({ screens, entries }) {
               </div>
             )}
           </Tabs>
-          {tab ? (
+          {tab && !a ? (
+            <Pending label="Loading agreement breakdown" />
+          ) : tab ? (
             <Breakdown tab={tab} stats={a} entries={entries} />
           ) : (
             <Records
@@ -304,7 +327,7 @@ export default function Agreement({ screens, entries }) {
                 <>
                   <span className="mono muted">{r.id}</span>
                   <span className="flex sourceCell">
-                    <Snapshot loading="lazy" src={shot(r)} />
+                    <Snapshot loading="lazy" src={shot(r, 112)} />
                     <strong title={r.source}>{r.source}</strong>
                   </span>
                   <span title={r.view}>{r.view}</span>

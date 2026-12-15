@@ -10,6 +10,7 @@ import {
 } from './shared'
 import {
   Workspace,
+  Pending,
   Records,
   Notice,
   Bar,
@@ -317,8 +318,12 @@ function Reporting({ tab, state, batch, setBatch, change }) {
           ])}
         />
       </div>
+    ) : error ? (
+      <p className="padded" role="alert">
+        {error}
+      </p>
     ) : (
-      <p className="padded">{error || 'Loading setup attempts…'}</p>
+      <Pending label="Loading setup attempts" />
     )
   const { total, cached, output } = state.usage
   return (
@@ -442,6 +447,7 @@ export default function Pipeline({ screens, entries, state, refresh, target }) {
   return (
     <Workspace
       name="pipeline"
+      pending={!data && !error && <Pending label="Loading job" />}
       inspect={inspect}
       setInspect={setInspect}
       detail={j && <Job key={j.id} job={j} {...{ state, change, refresh }} />}
@@ -558,7 +564,8 @@ export default function Pipeline({ screens, entries, state, refresh, target }) {
             resetKey={JSON.stringify([q, stage, kind, batch, asc])}
             unit={(stage === 'all' ? '' : stage + ' ') + 'job'}
             open={() => setInspect(true)}
-            empty={!data ? 'Loading jobs…' : 'No matching jobs'}
+            pending={!data && !error && 'Loading jobs'}
+            empty={error ? 'Jobs unavailable' : 'No matching jobs'}
           >
             {(r) => (
               <>

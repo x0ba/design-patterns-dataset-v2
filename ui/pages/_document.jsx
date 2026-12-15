@@ -4,6 +4,8 @@ export default function Document() {
     <Html lang="en">
       <Head>
         <link rel="stylesheet" href="/style.css" />
+        <link rel="preload" href="/state" as="fetch" crossOrigin="anonymous" />
+        <link rel="preload" href="/book" as="fetch" crossOrigin="anonymous" />
       </Head>
       <body>
         <Main />

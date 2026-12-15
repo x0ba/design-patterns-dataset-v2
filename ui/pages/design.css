@@ -13,6 +13,9 @@
 .stageTools .modes {
   margin-left: 0;
 }
+.pendingTools {
+  min-height: 54px;
+}
 .stageTools .flat {
   padding: 4px 7px;
   color: var(--muted);

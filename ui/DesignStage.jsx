@@ -7,6 +7,25 @@ export const image = (hash, generated) =>
   '/' + (generated ? 'cf' : 'screens') + '/' + hash + '.jpg'
 const area = (l) => (l.box[2] - l.box[0]) * (l.box[3] - l.box[1])
 
+export function PendingPanes({ comparing, label }) {
+  return (
+    <div
+      className={'designPanes loadSurface' + (comparing ? ' comparing' : '')}
+      role="status"
+      aria-label={label}
+    >
+      {Array.from({ length: comparing ? 2 : 1 }, (_, i) => (
+        <div className="designPane" key={i}>
+          <div className="flex">
+            <span className="loadBlock" style={{ width: '25%' }} />
+          </div>
+          <div className="designViewport" />
+        </div>
+      ))}
+    </div>
+  )
+}
+
 function Live({ id, side, close }) {
   const [frame, set] = useState(null),
     [error, fail] = useState('')
@@ -302,46 +321,45 @@ export default function Stage({
           />
         )}
       </div>
-      <div className={'designPanes ' + (view === 2 ? 'comparing' : '')}>
-        {loading && (
-          <div className="blank" role="status">
-            Loading alternative…
-          </div>
-        )}
-        {!loading && view !== 1 && (
-          <Pane
-            {...opts}
-            title={
-              run?.parent
-                ? 'Parent #' + run.parent
-                : parent
-                  ? 'Alternative #' + parent.id
-                  : 'Source #' + s.id
-            }
-            subtitle={display(
-              region.attrs[run?.spec.interventions[0].key] || [s.route],
-            )}
-            region={region}
-            src={image(source, compare || parent)}
-            labels={!run && !parent ? labels : []}
-            onPick={onPick}
-            replay={replay}
-            play={compare && preview('before')}
-          />
-        )}
-        {!loading && view !== 0 && (
-          <Pane
-            {...opts}
-            title={'Alternative #' + run.id}
-            subtitle={run.spec.interventions
-              .map((i) => display(i.to))
-              .join(' + ')}
-            region={run.result.annotation}
-            src={image(run.result.image, true)}
-            play={preview('after')}
-          />
-        )}
-      </div>
+      {loading ? (
+        <PendingPanes comparing={compare} label="Loading alternative" />
+      ) : (
+        <div className={'designPanes ' + (view === 2 ? 'comparing' : '')}>
+          {view !== 1 && (
+            <Pane
+              {...opts}
+              title={
+                run?.parent
+                  ? 'Parent #' + run.parent
+                  : parent
+                    ? 'Alternative #' + parent.id
+                    : 'Source #' + s.id
+              }
+              subtitle={display(
+                region.attrs[run?.spec.interventions[0].key] || [s.route],
+              )}
+              region={region}
+              src={image(source, compare || parent)}
+              labels={!run && !parent ? labels : []}
+              onPick={onPick}
+              replay={replay}
+              play={compare && preview('before')}
+            />
+          )}
+          {view !== 0 && (
+            <Pane
+              {...opts}
+              title={'Alternative #' + run.id}
+              subtitle={run.spec.interventions
+                .map((i) => display(i.to))
+                .join(' + ')}
+              region={run.result.annotation}
+              src={image(run.result.image, true)}
+              play={preview('after')}
+            />
+          )}
+        </div>
+      )}
     </>
   )
   return (

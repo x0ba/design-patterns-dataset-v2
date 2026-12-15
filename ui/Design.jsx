@@ -1,9 +1,9 @@
-import { useState, useEffect, useRef } from 'react'
+import { memo, useDeferredValue, useState, useEffect, useRef } from 'react'
 import { api, Icon, useData } from './shared'
-import { count, Notice, useAction } from './Workbench'
+import { count, Notice, Pending, useAction } from './Workbench'
 import Controls, { display } from './DesignControls'
 import Report from './DesignReport'
-import Stage, { Matrix } from './DesignStage'
+import Stage, { Matrix, PendingPanes } from './DesignStage'
 
 const pending = (h) => ['queued', 'running'].includes(h.stage)
 function status(h, state) {
@@ -49,15 +49,43 @@ function JobControls({ run, state, back, update }) {
 }
 export default function Design(props) {
   const { data, error } = useData('cf/design?id=' + props.id)
+  if (!data && !error)
+    return (
+      <main className="research work design">
+        <div className="browse">
+          <div className="flex indexTitle">
+            <h1>Design</h1>
+            <span
+              className="loadSurface loadBlock push"
+              style={{ width: '45%' }}
+            />
+          </div>
+          <div className="stageTools flex line loadSurface pendingTools">
+            <span className="loadBlock" style={{ width: '35%' }} />
+          </div>
+          <PendingPanes
+            label="Opening design workspace"
+            comparing={!props.id || !!props.branch}
+          />
+          <div className="exploreTray loadSurface">
+            <div className="flex">
+              <Icon name="GitBranch" />
+              <h3>Exploration</h3>
+            </div>
+            <span className="loadBlock" style={{ width: '32%', height: 57 }} />
+          </div>
+        </div>
+        <div className="inspect">
+          <Pending label="Loading design details" />
+        </div>
+      </main>
+    )
   if (!data?.s)
     return (
       <main className="research design">
         <div className="blank">
           <h1>Design</h1>
-          {error ||
-            (!data
-              ? 'Opening design workspace…'
-              : 'Select an eligible screen with a classified region.')}
+          {error || 'Select an eligible screen with a classified region.'}
           <a className="btn" href={props.id ? '#design' : '#screens'}>
             {props.id ? 'Show available screens' : 'Browse screens'}
           </a>
@@ -66,6 +94,48 @@ export default function Design(props) {
     )
   return <Studio {...props} data={data} />
 }
+// The source list can contain thousands of options. Keep it out of live
+// history, selection and alternative updates.
+const SourcePicker = memo(function SourcePicker({ screens, id }) {
+  const [focused, setFocused] = useState(false)
+  const options = useDeferredValue(
+    screens,
+    screens.filter((s) => s.id === id),
+  )
+  return (
+    <select
+      className="push"
+      aria-label="Source screen"
+      value={id}
+      onFocus={() => setFocused(true)}
+      onChange={(e) => {
+        location.hash = 'design/' + e.target.value
+      }}
+    >
+      {(focused ? screens : options)
+        .slice()
+        .sort(
+          (a, b) =>
+            Number(!!b.match) - Number(!!a.match) ||
+            Number(b.pinned) - Number(a.pinned),
+        )
+        .map((x) => {
+          const status = x.match
+            ? ' · Replayed'
+            : !x.pinned
+              ? ' · Reference only'
+              : x.match === false
+                ? ' · Drift'
+                : ''
+          return (
+            <option key={x.id} value={x.id}>
+              {`Screen ${x.id} / ${x.repo} ${x.route ?? ''}${status}`}
+            </option>
+          )
+        })}
+    </select>
+  )
+})
 function Studio({ data, id, region: index, branch, state, refresh }) {
   const { s } = data,
     labels = s.labels.filter((l) => l.entry?.dims.length)
@@ -78,11 +148,19 @@ function Studio({ data, id, region: index, branch, state, refresh }) {
   const history = historyRequest.data || data.history
   const matrices = useData('cf/matrices?id=' + s.id, revision)
   const current = history.find((h) => h.id === selected)
+  const initialRun =
+    current?.stage === 'done' &&
+    current.id === data.initialRun?.id &&
+    current.updated === data.initialRun.updated
+      ? data.initialRun
+      : null
   const request = useData(
-    selected ? 'cf/run?id=' + selected : null,
+    selected && !initialRun ? 'cf/run?id=' + selected : null,
     current?.updated + '-' + current?.stage + '-' + revision,
   )
-  const run = selected && request.data?.screen === s.id ? request.data : null
+  const run =
+    initialRun ||
+    (selected && request.data?.screen === s.id ? request.data : null)
   const parent = from === selected ? run : null
   const active = parent ? null : run
   const region = parent
@@ -135,34 +213,7 @@ function Studio({ data, id, region: index, branch, state, refresh }) {
       <div className="browse">
         <div className="flex indexTitle">
           <h1>Design</h1>
-          <select
-            className="push"
-            aria-label="Source screen"
-            value={s.id}
-            onChange={(e) => {
-              location.hash = 'design/' + e.target.value
-            }}
-          >
-            {data.screens
-              .slice()
-              .sort(
-                (a, b) =>
-                  Number(!!b.match) - Number(!!a.match) ||
-                  Number(b.pinned) - Number(a.pinned),
-              )
-              .map((x) => (
-                <option key={x.id} value={x.id}>
-                  Screen {x.id} / {x.repo} {x.route}
-                  {x.match
-                    ? ' · Replayed'
-                    : !x.pinned
-                      ? ' · Reference only'
-                      : x.match === false
-                        ? ' · Drift'
-                        : ''}
-                </option>
-              ))}
-          </select>
+          <SourcePicker screens={data.screens} id={s.id} />
           <a className="btn" href={'#screen/' + s.id + '/' + region.index}>
             <Icon name="ArrowUpRight" />
             Review label
@@ -237,6 +288,9 @@ function Studio({ data, id, region: index, branch, state, refresh }) {
         </div>
       </div>
       <div className="inspect">
+        {!ready && !request.error && !request.data && (
+          <Pending label="Loading alternative details" />
+        )}
         {ready && (
           <div className="flex between inset designTitle">
             <div>

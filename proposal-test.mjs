@@ -324,6 +324,9 @@ console.log(JSON.stringify({type:'result',modelUsage:{'claude-opus-5-5':{}},resu
     (await api('labels')).find((r) => r.screen === 101).labels[0].id,
     'addition-' + a,
   )
+  const examples = async () =>
+    (await api('labels?evidence=1&compact=1')).find((r) => r.screen === 102)
+  assert.equal((await examples()).labels[0].id, 'addition-' + a)
   const exported = (await (await fetch(origin + '/export', { headers: { cookie } })).text())
     .trim()
     .split('\n')
@@ -336,6 +339,7 @@ console.log(JSON.stringify({type:'result',modelUsage:{'claude-opus-5-5':{}},resu
     {},
   )
   assert.deepEqual((await api('screen?id=102')).labels, [])
+  assert.deepEqual((await examples()).labels, [])
 })
 
 test('matching never invents a report or uses excluded examples, including during an acceptance', async () => {

@@ -1,5 +1,6 @@
 import { labelModels } from './label-provenance.mjs'
-import { authorize } from './access.mjs'
+import { authorize, sessionChanges } from './access.mjs'
+import { representation, sendFile, sendShot } from './responses.mjs'
 import { evidence, matchEvidence } from './ui/evidence.mjs'
 import * as design from './counterfactual/api.mjs'
 import { preview } from './counterfactual/preview.mjs'
@@ -16,6 +17,7 @@ import { grouped, review, queueMatching, recordReports } from './proposals.mjs'
 import { applyCodings } from './proposal-labels.mjs'
 import http from 'node:http'
 import fs from 'node:fs'
+import { setImmediate as yieldToRequests } from 'node:timers/promises'
 import {
   get,
   set,
@@ -28,7 +30,6 @@ import {
   book,
   codings,
   diagrams,
-  retainedLabels,
 } from './db.mjs'
 import { webBatch, catalog } from './web.mjs'
 import { batch } from './collect.mjs'
@@ -127,13 +128,28 @@ function screen(id) {
   }))
   return s
 }
-let cached = {}
-function state() {
-  const changes =
-    one('select total_changes() n').n +
-    '-' +
-    one('pragma data_version').data_version
-  if (cached.key === changes) return cached.value
+// total_changes covers this connection (including workers); data_version
+// covers commits by other processes. Keep only the current dataset snapshot.
+let cached = {}, explorationEvents = 0
+function snapshot() {
+  const local = one('select total_changes() n').n - sessionChanges - explorationEvents
+  const key = local + ':' + one('pragma data_version').data_version
+  if (cached.key !== key) cached = { key, responses: new Map() }
+  return cached
+}
+// Only fixed dashboard resources are cached; never key the cache on arbitrary
+// query strings, individual records or user-supplied IDs.
+function prepare(key, load) {
+  const cache = snapshot()
+  if (!cache.responses.has(key)) {
+    const pending = Promise.resolve().then(() => load(cache)).then(representation)
+    cache.responses.set(key, pending)
+    pending.catch(() => cache.responses.delete(key))
+  }
+  return cache.responses.get(key)
+}
+function screenIndex(cache) {
+  if (cache.index) return cache.index
   const screens =
     all(`select s.id,repo,route,title,image,topic,repos.batch,q.score,
  (select json_extract(metadata,'$.id') from screen_sources where screen=s.id) sourceId,(select max(id) from assisted where screen=s.id) assisted,
@@ -142,20 +158,33 @@ function state() {
  (select count(distinct l.root) from proposals p join proposal_links l on l.report=p.id
   join proposals parent on parent.id=l.root where p.screen=s.id and p.state='open' and parent.state='open') gaps,
  (select count(*) from reviews where screen=s.id) edits,
- coalesce((select labels from reviews where screen=s.id order by id desc limit 1),(select labels from assisted where screen=s.id order by id desc limit 1),json_extract(report,'$.consensus')) labels
+ coalesce((select labels from reviews where screen=s.id order by id desc limit 1),(select labels from assisted where screen=s.id order by id desc limit 1),json_extract(report,'$.consensus')) labels,
+ (select max(id) from reviews where screen=s.id) revision, q.state qualityState
  from screens s join repos on repo=name left join quality q on q.screen=s.id left join jobs j on j.id=q.job order by s.id desc`)
-  const coded = new Map(retainedLabels(true).map(r => [r.id, r.labels]))
+  const coded = Map.groupBy(codings(), r => r.screen)
+  const active = new Map()
   for (const screen of screens) {
-    const labels = parse(coded.get(screen.id) ?? screen.labels)
+    let labels = parse(screen.labels)
+    if (screen.excluded == null && !['pending', 'held'].includes(screen.qualityState)) {
+      const rows = coded.get(screen.id)
+      if (rows) labels = applyCodings(labels || [], rows, screen.revision || 0)
+      active.set(screen.id, labels || [])
+    }
+    delete screen.revision
+    delete screen.qualityState
     screen.labels = labels?.length ?? null
     screen.unknown = labels?.filter(l => l.id === '?').length ?? null
   }
+  return (cache.index = { screens, active })
+}
+function state(cache) {
+  const { screens } = screenIndex(cache)
   const usage = one(
     `select sum(json_extract(u.value,'$.inputTokens')+json_extract(u.value,'$.cacheReadInputTokens')+json_extract(u.value,'$.cacheCreationInputTokens')) total,sum(json_extract(u.value,'$.cacheReadInputTokens')) cached,sum(json_extract(u.value,'$.outputTokens')) output from (select usage from assisted union all select usage from ratings union all select usage from setups union all select usage from setup_attempts where setup is null union all select usage from quality union all select usage from proposal_usage),json_each(usage) u`,
   )
   const ai = selection()
   const quota = quotaKey(ai)
-  const value = {
+  return {
     ai,
     models,
     screens,
@@ -194,19 +223,46 @@ function state() {
       "select id,stage,error from jobs where kind='proposal' and stage!='done'",
     ),
   }
-  cached = { key: changes, value }
-  return value
 }
-function stats() {
+async function labels(cache, withVotes, includeModels) {
+  const { active } = screenIndex(cache)
+  const provenance = includeModels && Map.groupBy(
+    all('select * from label_provenance order by screen,proposal,assisted,rater,call'),
+    p => p.screen,
+  )
+  const reports = withVotes && new Map(
+    all(`select id, json_extract(report,'$.units') units, json_extract(report,'$.consensus') consensus
+      from eligible_screens where report is not null`).map(s => [s.id, s]),
+  )
+  // The screen index is newest first; example ordering is oldest first.
+  const rows = []
+  for (const [id, labels] of active) {
+    if (rows.length % 64 === 0) await yieldToRequests()
+    const regions = labels.map(({ id, p, attrs }) => ({ id, p, attrs }))
+    const row = { screen: id }
+    if (includeModels) row.labelModels = labelModels(provenance.get(id) || [])
+    row.labels = regions
+    if (withVotes) {
+      const r = reports.get(id)
+      const units = evidence(r && { units: parse(r.units), consensus: parse(r.consensus) })
+      row.votes = matchEvidence(regions, units).map(u => u?.votes ?? null)
+    }
+    rows.push(row)
+  }
+  return rows.reverse()
+}
+async function stats() {
   const dims = {},
     regionCounts = {},
     rows = [],
     byVersion = {}
   let classified = 0,
-    unclassified = 0
+    unclassified = 0,
+    processed = 0
   for (const s of all(
     'select id,report,version from screens where report is not null and repo not in (select repo from excluded)',
   )) {
+    if (++processed % 64 === 0) await yieldToRequests()
     const r = parse(s.report)
     regionCounts[s.id] = r.units.length
     for (const l of r.consensus) {
@@ -382,6 +438,7 @@ const server = http.createServer(async (req, res) => {
     const path = u.pathname
     const send = (data) => {
       res.setHeader('Content-Type', 'application/json')
+      if (req.method === 'GET') return representation(data)(req, res)
       res.end(json(data))
     }
     if (req.method === 'POST') {
@@ -394,7 +451,13 @@ const server = http.createServer(async (req, res) => {
       }
       if (path === '/ai/status') return send(await authStatus(JSON.parse(raw).provider))
       if (path === '/cf/preview') return send(await preview(JSON.parse(raw)))
-      if (path.startsWith('/cf/')) return send(tx(() => design.action(path, JSON.parse(raw))))
+      if (path.startsWith('/cf/')) {
+        const result = tx(() => design.action(path, JSON.parse(raw)))
+        // A successful exploration event only appends one analytics row.
+        // Switching Design regions must not evict the entire dashboard.
+        if (path === '/cf/event') explorationEvents++
+        return send(result)
+      }
       return send(tx(() => action(path, JSON.parse(raw))))
     }
     check(req.method === 'GET')
@@ -402,22 +465,27 @@ const server = http.createServer(async (req, res) => {
       res.writeHead(204)
       return res.end()
     }
+    const resource = async (key, load) => {
+      const respond = await prepare(key, load)
+      res.setHeader('Content-Type', 'application/json')
+      return respond(req, res)
+    }
+    if (path === '/cf/design') {
+      const id = Number(u.searchParams.get('id'))
+      const load = cache => {
+        cache.design ??= design.designIndex(screenIndex(cache).active)
+        return design.design(id, cache.design)
+      }
+      if (!id) return await resource(path, load)
+      return await send(load(snapshot()))
+    }
     if (path.startsWith('/cf/')) return await design.read(u,res,send)
-    if (path === '/state') return send(state())
-    if (path === '/book') return send(book())
+    if (path === '/state') return await resource(path, state)
+    if (path === '/book') return await resource(path, () => book())
     if (path === '/labels') {
-      const provenance = Map.groupBy(all('select * from label_provenance order by screen,proposal,assisted,rater,call'), p => p.screen)
       const withVotes = u.searchParams.has('evidence')
-      const reports = withVotes && new Map(
-        all('select id,report from eligible_screens where report is not null').map(s => [s.id, s.report]),
-      )
-      return send(retainedLabels().map(({ id, labels }) => {
-        const regions = parse(labels).map(({ id, p, attrs }) => ({ id, p, attrs }))
-        const row = { screen: id, labelModels: labelModels(provenance.get(id) || []), labels: regions }
-        if (withVotes)
-          row.votes = matchEvidence(regions, evidence(parse(reports.get(id)))).map(u => u?.votes ?? null)
-        return row
-      }))
+      const models = !u.searchParams.has('compact')
+      return await resource(path + withVotes + models, cache => labels(cache, withVotes, models))
     }
     if (path === '/diagram') {
       const svg = diagrams.get(u.searchParams.get('id'))
@@ -425,18 +493,17 @@ const server = http.createServer(async (req, res) => {
       res.setHeader('Content-Type', 'image/svg+xml')
       return res.end(svg)
     }
-    if (path === '/feedback') return send(tx(dashboard))
-    if (path === '/agreement') return send(stats())
-    if (path === '/screen')
-      return send(screen(Number(u.searchParams.get('id'))))
-    if (path === '/setup-report') return send(setupReport())
+    if (path === '/feedback') return await resource(path, () => tx(dashboard))
+    if (path === '/agreement') return await resource(path, stats)
+    if (path === '/screen') return await send(screen(Number(u.searchParams.get('id'))))
+    if (path === '/setup-report') return await resource(path, setupReport)
     if (path === '/jobs')
-      return send(
+      return await resource(path, () =>
         all(
           "select j.*,r.status from jobs j left join repos r on j.target=r.name order by case stage when 'failed' then 0 when 'running' then 1 when 'queued' then 2 else 3 end,id desc",
         ),
       )
-    if (path === '/proposals') return send(grouped(null,true))
+    if (path === '/proposals') return await resource(path, () => grouped(null,true))
     if (path === '/export') {
       res.setHeader('Content-Type', 'application/x-ndjson')
       res.setHeader('Content-Disposition', 'attachment; filename=atlas.jsonl')
@@ -476,14 +543,16 @@ const server = http.createServer(async (req, res) => {
     const asset = /^\/_next\/static\/(?:[a-zA-Z0-9_-]+\/)+[a-zA-Z0-9_.-]+\.(js|css|woff2?)$/.exec(file)
     if (asset || (file === '/index.html' && fs.existsSync('ui/out/index.html'))) {
       const types = { js: 'text/javascript', css: 'text/css', woff2: 'font/woff2', woff: 'font/woff' }
-      res.setHeader('Content-Type', asset ? types[asset[1]] : 'text/html')
-      return res.end(fs.readFileSync('ui/out' + file))
+      return await sendFile(req, res, 'ui/out' + file, asset ? types[asset[1]] : 'text/html', !!asset)
     }
     const shot = /^\/screens\/[0-9a-f]{64}\.jpg$/.test(file)
-    const type = shot ? 'image/jpeg' : staticFiles.get(file)
+    if (shot) {
+      const width = Number(u.searchParams.get('w'))
+      return await sendShot(req, res, dir + file, [112, 480].includes(width) ? width : 0)
+    }
+    const type = staticFiles.get(file)
     check(type)
-    res.setHeader('Content-Type', type)
-    res.end(fs.readFileSync((shot ? dir : 'public') + file))
+    return await sendFile(req, res, 'public' + file, type)
   } catch (e) {
     if (!res.headersSent) res.writeHead(400)
     res.end(json({ error: e.message }))
@@ -497,4 +566,8 @@ server.listen(port, '127.0.0.1', () => {
     loop('rate', rate)
     loop('rate', rate)
   }
+  // Build the shared landing data while the browser is opening. Reads
+  // still go through authorize and retry on demand if warming fails.
+  prepare('/state', state).catch(() => {})
+  prepare('/book', () => book()).catch(() => {})
 })

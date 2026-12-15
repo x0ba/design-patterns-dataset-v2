@@ -1,7 +1,7 @@
-import fs from 'node:fs'
 import { once } from 'node:events'
 import { all, run, json } from '../db.mjs'
-import { corpus, check, links, audit } from './corpus.mjs'
+import { sendShot } from '../responses.mjs'
+import { corpus, check, links, audit, withVotes } from './corpus.mjs'
 import { specification, readRun } from './spec.mjs'
 import { submit, event, cancel, records } from './engine.mjs'
 import { folder } from './render.mjs'
@@ -12,17 +12,11 @@ export function history(screen) {
     screen,
   ).map((x) => ({ ...x, changes: JSON.parse(x.changes) }))
 }
-export function design(screen) {
-  const { screens } = corpus(true)
+export function designIndex(labels) {
+  const { screens } = corpus(true, labels)
   const available = screens.filter((s) =>
     s.labels.some((l) => l.entry?.dims.length),
   )
-  const s = screen
-    ? available.find((r) => r.id === screen)
-    : available.find((r) => r.repo === 'gergely-nagy/react-pricing-table') ||
-      available.find((r) => r.replay?.match) ||
-      available[0]
-  if (!s) return { screens: [] }
   const counts = {}
   for (const row of available)
     for (const l of row.labels)
@@ -41,10 +35,26 @@ export function design(screen) {
       pinned: !!sha,
       match: replay?.match,
     })),
-    s,
+    available,
     counts,
-    links,
-    history: history(s.id),
+  }
+}
+export function design(screen, index = designIndex()) {
+  const { available, screens, counts } = index
+  const selected = screen
+    ? available.find((r) => r.id === screen)
+    : available.find((r) => r.repo === 'gergely-nagy/react-pricing-table') ||
+      available.find((r) => r.replay?.match) ||
+      available[0]
+  if (!selected) return { screens: [] }
+  const s = withVotes(selected)
+  const runs = history(s.id)
+  // The default workspace opens the newest completed comparison. Send it in
+  // the same snapshot so neither pane waits for another round trip.
+  const latest = !screen && runs.find((run) => run.stage === 'done')
+  return {
+    screens, s, counts, links, history: runs,
+    initialRun: latest ? readRun(latest.id) : undefined,
   }
 }
 export function action(path, b) {
@@ -101,8 +111,6 @@ export function action(path, b) {
 export async function read(url, res, send) {
   const id = Number(url.searchParams.get('id'))
   switch (url.pathname) {
-    case '/cf/design':
-      return send(design(id))
     case '/cf/history':
       return send(history(id))
     case '/cf/matrices':
@@ -146,8 +154,7 @@ export async function read(url, res, send) {
     default: {
       const m = url.pathname.match(/^\/cf\/([a-f0-9]{64})\.jpg$/)
       check(m, 'Unknown design resource')
-      res.setHeader('Content-Type', 'image/jpeg')
-      res.end(fs.readFileSync(folder + '/' + m[1] + '.jpg'))
+      return sendShot(res.req, res, folder + '/' + m[1] + '.jpg')
     }
   }
 }

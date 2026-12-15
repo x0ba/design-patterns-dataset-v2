@@ -1,8 +1,43 @@
-import { useState, useMemo, useEffect, useRef } from 'react'
+import { useState, useMemo, useEffect, useLayoutEffect, useRef } from 'react'
 import { count, Workspace, Records, useKeys, useList } from './Workbench'
 import { Icon, Modal, Search, Pager, Capture, useData } from './shared'
 const screenCount = (items) => new Set(items.map((l) => l.screen.id)).size
 const valueText = (l, d) => l.attrs[d?.key]?.join(', ') || 'Unset'
+function PendingEntry() {
+  return (
+    <section
+      className="entryBody loadSurface"
+      role="status"
+      aria-label="Loading codebook"
+    >
+      <div className="entryIntro">
+        <div className="stack">
+          <span className="loadBlock" style={{ width: '45%', height: 20 }} />
+          <span className="loadBlock" />
+          <span className="loadBlock" style={{ width: '75%' }} />
+        </div>
+        <div className="dimensionChart stack">
+          {[80, 60, 40, 25].map((width) => (
+            <span
+              key={width}
+              className="loadBlock"
+              style={{ width: width + '%' }}
+            />
+          ))}
+        </div>
+      </div>
+      <div className="exampleTools flex">
+        <h3>Examples</h3>
+      </div>
+      <div className="examples">
+        {[0, 1, 2, 3].map((i) => (
+          <div className="specimen" key={i} />
+        ))}
+      </div>
+    </section>
+  )
+}
+
 function Example({ item, dim, full, picked, toggle, disabled }) {
   const { screen, index, p, votes, id } = item
   const missed = votes?.findIndex((v) => v === '∅')
@@ -51,7 +86,7 @@ export default function Codebook({
   target,
   batch,
 }) {
-  const { data, error } = useData('labels?evidence=1', screens)
+  const { data, error } = useData('labels?evidence=1&compact=1', screens)
   const detail = useRef(),
     [inspect, setInspect] = useState(!!target)
   const [modal, show] = useState('')
@@ -93,7 +128,7 @@ export default function Codebook({
       (a, b) =>
         (asc ? 1 : -1) * (size(a) - size(b)) || a.name.localeCompare(b.name),
     )
-  const entry = shown.find((e) => e.id === v.id) || shown[0]
+  const entry = data && (shown.find((e) => e.id === v.id) || shown[0])
   const labels = groups.get(entry?.id) || []
   const dim = entry?.dims.find((d) => d.key === v.dim) || entry?.dims[0]
   const values = (l) => l.attrs[dim?.key] || []
@@ -131,20 +166,26 @@ export default function Codebook({
     )
   const picked = labels.filter((l) => selection.includes(l.key))
   const choose = (id) => update({ id, facet: '', dim: null })
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (target) setView({ id: target })
   }, [target])
   useEffect(() => {
     pick([])
   }, [entry?.id])
-  const list = useList(shown, v.id, choose)
-  useKeys({ ...list.keys, Enter: () => setInspect(true) })
-  if (!data) return <div className="blank">{error || 'Loading codebook…'}</div>
+  const list = useList(data ? shown : [], v.id, choose)
+  useKeys(data ? { ...list.keys, Enter: () => setInspect(true) } : {})
+  if (error)
+    return (
+      <div className="blank" role="alert">
+        {error}
+      </div>
+    )
   return (
     <Workspace
       name="catalog"
       inspect={inspect}
       setInspect={setInspect}
+      pending={!data && <PendingEntry />}
       detail={
         entry && (
           <section className="entryBody" ref={detail} key={entry.id}>
@@ -370,9 +411,11 @@ export default function Codebook({
     >
       <div className="flex indexTitle">
         <h1>Codebook</h1>
-        <span title={'Version ' + state.version}>
-          {shown.length} of {entries.length}
-        </span>
+        {data && (
+          <span title={'Version ' + state.version}>
+            {shown.length} of {entries.length}
+          </span>
+        )}
       </div>
       <div className="flex workFilters">
         <Search
@@ -399,6 +442,7 @@ export default function Codebook({
       </div>
 
       <Records
+        pending={!data && 'Loading entries'}
         list={list}
         columns="1fr 24% 24%"
         className="numbers"

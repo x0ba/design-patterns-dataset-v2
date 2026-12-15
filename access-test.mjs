@@ -97,6 +97,18 @@ test('Funnel requires an unlocked browser for all dashboard reads and actions', 
   const response = await state()
   assert.equal(response.statusCode, 200)
   assert.match(response.headers['cache-control'], /no-store/)
+  const conditional = {
+    cookie,
+    'if-none-match': response.headers.etag,
+    'accept-encoding': 'gzip',
+  }
+  assert.equal((await request('/state', conditional)).statusCode, 304)
+  const compressed = await request('/state', {
+    cookie,
+    'accept-encoding': 'gzip',
+  })
+  assert.equal(compressed.headers['content-encoding'], 'gzip')
+  assert.equal(compressed.headers.etag, response.headers.etag)
   assert.equal(
     (await request('/pause', { cookie, origin: 'https://other.ts.net' }, '{}'))
       .statusCode,
@@ -106,6 +118,9 @@ test('Funnel requires an unlocked browser for all dashboard reads and actions', 
     (await request('/pause', { cookie }, '{"pause":true}')).statusCode,
     200,
   )
+  const changed = await request('/state', conditional)
+  assert.equal(changed.statusCode, 200)
+  assert.notEqual(changed.headers.etag, response.headers.etag)
   const second = (await login(passcode)).headers['set-cookie'][0].split(';')[0]
   assert.notEqual(cookie, second)
   await stop()
@@ -113,6 +128,15 @@ test('Funnel requires an unlocked browser for all dashboard reads and actions', 
   assert.equal((await state()).statusCode, 200)
   assert.equal((await request('/logout', { cookie }, '{}')).statusCode, 303)
   assert.equal((await state()).statusCode, 401)
+  assert.equal(
+    (
+      await request('/state', {
+        ...conditional,
+        'if-none-match': changed.headers.etag,
+      })
+    ).statusCode,
+    401,
+  )
   assert.equal((await request('/state', { cookie: second })).statusCode, 200)
   await stop()
   fs.unlinkSync(file)
