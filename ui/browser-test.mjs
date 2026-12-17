@@ -195,7 +195,11 @@ test(
                 { screen: 2, node: 'n1' },
                 { screen: 2, node: 'n2' },
               ],
-              graph: { screen: 2, nodes: [nodes[i + 1]], edges: [] },
+              graph: {
+                screen: 2,
+                nodes: i ? [nodes[0], nodes[2]] : [nodes[1]],
+                edges: i ? [graph.edges[1]] : [],
+              },
             })),
           }),
         )
@@ -287,6 +291,32 @@ test(
         const cards = find('.graphCards a')
         assert.equal(await cards.count(), 2)
         assert.equal(await find('.graphMini').count(), 2)
+        const sizes = tab.getByRole('group', { name: 'Filter by node count' })
+        const two = sizes.getByRole('button', { name: '2 nodes' })
+        await two.click()
+        assert.equal(await cards.count(), 1)
+        assert.equal(
+          await cards.first().getAttribute('href'),
+          '#graphs/patterns/b',
+        )
+        await cards.first().click()
+        await find('.graphExamples').waitFor()
+        assert.ok(await tab.getByLabel('Previous graph').isDisabled())
+        await tab.getByText('Gallery', { exact: true }).click()
+        assert.equal(await two.getAttribute('aria-pressed'), 'true')
+        await sizes.getByRole('button', { name: '1 node' }).click()
+        assert.equal(await cards.count(), 2)
+        await two.click()
+        await search.fill('form')
+        await tab.getByText('Clear filters').click()
+        assert.equal(await search.inputValue(), '')
+        assert.equal(
+          await sizes
+            .getByRole('button', { name: 'All' })
+            .getAttribute('aria-pressed'),
+          'true',
+        )
+        await search.fill('input')
         assert.notEqual(
           await cards.first().innerText(),
           await cards.last().innerText(),

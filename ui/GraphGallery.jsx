@@ -67,8 +67,48 @@ function Miniature({ graph }) {
   )
 }
 
+function NodeFilter({ items, selected = [], onChange }) {
+  const sizes = new Set(items.map((item) => item.graph.nodes.length))
+  // Keep a selected size removable even if the last matching pattern disappears.
+  for (const size of selected) sizes.add(size)
+  return (
+    <div
+      className="graphNodeFilter flex"
+      role="group"
+      aria-label="Filter by node count"
+    >
+      Nodes
+      <button aria-pressed={!selected.length} onClick={() => onChange([])}>
+        All
+      </button>
+      {[...sizes]
+        .sort((a, b) => a - b)
+        .map((size) => {
+          const active = selected.includes(size)
+          return (
+            <button
+              key={size}
+              aria-label={count(size, 'node')}
+              aria-pressed={active}
+              onClick={() =>
+                onChange(
+                  active
+                    ? selected.filter((n) => n !== size)
+                    : [...selected, size],
+                )
+              }
+            >
+              {size}
+            </button>
+          )
+        })}
+    </div>
+  )
+}
+
 export default function GraphGallery({
   patterns,
+  items,
   matches,
   view,
   update,
@@ -89,8 +129,8 @@ export default function GraphGallery({
     if (view.top != null) el.scrollTop = view.top
     else
       el.querySelector('[aria-current]')?.scrollIntoView({ block: 'nearest' })
-  }, [start, query])
-  const search = (query) => update({ query, start: 0, top: 0 })
+  }, [start, query, view.nodeCounts])
+  const filter = (patch) => update({ ...patch, start: 0, top: 0 })
   return (
     <>
       <div className="graphSearch flex">
@@ -101,8 +141,15 @@ export default function GraphGallery({
               : 'Search by source, title or ID'
           }
           value={query}
-          set={search}
+          set={(query) => filter({ query })}
         />
+        {patterns && (
+          <NodeFilter
+            items={items}
+            selected={view.nodeCounts}
+            onChange={(nodeCounts) => filter({ nodeCounts })}
+          />
+        )}
         <Pager
           total={matches.length}
           start={start}
@@ -114,8 +161,12 @@ export default function GraphGallery({
       <div className="graphCards" ref={grid}>
         {!matches.length && (
           <div className="blank">
-            No matches for “{query}”
-            <button onClick={() => search('')}>Clear search</button>
+            {query
+              ? `No matches for “${query}”`
+              : 'No patterns with the selected node counts'}
+            <button onClick={() => filter({ query: '', nodeCounts: [] })}>
+              {view.nodeCounts?.length ? 'Clear filters' : 'Clear search'}
+            </button>
           </div>
         )}
         {matches.slice(start, start + pageSize).map((item, i) => (
@@ -143,6 +194,9 @@ export default function GraphGallery({
                 <span className="mono">
                   #{patterns ? start + i + 1 : item.id}
                 </span>
+                {patterns && (
+                  <span>{count(item.graph.nodes.length, 'node')}</span>
+                )}
                 {patterns
                   ? count(item.count, 'occurrence') +
                     ' on ' +

@@ -347,8 +347,22 @@
   flex-wrap: wrap;
 }
 .graphSearch .find {
-  flex: 1;
+  flex: 1 1 240px;
   max-width: 460px;
+}
+.graphNodeFilter {
+  flex-wrap: wrap;
+  gap: 4px;
+  color: var(--muted);
+}
+.graphNodeFilter button {
+  min-width: 34px;
+  padding-inline: 8px;
+}
+.graphNodeFilter button[aria-pressed='true'] {
+  color: var(--ink);
+  background: var(--soft);
+  border-color: var(--ink);
 }
 .graphSearch .pager {
   padding: 0;

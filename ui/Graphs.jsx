@@ -38,10 +38,16 @@ export default function Graphs({ screens, id, target }) {
   const query = view.query || ''
   const matches = useMemo(() => {
     const q = query.trim().toLowerCase()
-    if (!q) return items
+    const filtered =
+      patterns && view.nodeCounts?.length
+        ? items.filter((item) =>
+            view.nodeCounts.includes(item.graph.nodes.length),
+          )
+        : items
+    if (!q) return filtered
     if (!patterns && /^#\d+$/.test(q))
       return items.filter((item) => item.id === Number(q.slice(1)))
-    return items.filter((item) =>
+    return filtered.filter((item) =>
       (patterns
         ? [item.name, ...item.graph.nodes.map((n) => n.name)]
         : [
@@ -57,7 +63,7 @@ export default function Graphs({ screens, id, target }) {
         .toLowerCase()
         .includes(q),
     )
-  }, [items, query, patterns])
+  }, [items, query, patterns, view.nodeCounts])
   const sequence = matches.includes(active) ? matches : items
   const index = sequence.indexOf(active)
   const href = (item) => gallery + '/' + encodeURIComponent(item.id)
@@ -122,7 +128,7 @@ export default function Graphs({ screens, id, target }) {
       ) : !detail ? (
         <GraphGallery
           key={gallery}
-          {...{ patterns, matches, view, update, href, query }}
+          {...{ patterns, items, matches, view, update, href, query }}
         />
       ) : !active ? (
         <div className="blank">
