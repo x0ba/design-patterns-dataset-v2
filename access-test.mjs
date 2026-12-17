@@ -66,6 +66,8 @@ test('Funnel requires an unlocked browser for all dashboard reads and actions', 
   assert.equal(fs.statSync(file).mode & 0o077, 0)
   for (const path of [
     '/state',
+    '/graph?id=15',
+    '/patterns',
     '/screens/' + 'a'.repeat(64) + '.jpg',
     '/export',
     '/cf/export',

@@ -314,6 +314,12 @@ console.log(JSON.stringify({type:'result',modelUsage:{'claude-opus-5-5':{}},resu
   )
     await wait(80)
   const screen = await api('screen?id=102')
+  assert.equal((await api('state')).graphs, true)
+  assert.ok(Array.isArray(await api('patterns')))
+  const graph = await api('graph?id=102')
+  assert.equal(graph.nodes[0].entry, 'addition-' + a)
+  assert.equal(graph.nodes[0].name, 'Copy text')
+  assert.deepEqual(graph.nodes[0].p, screen.labels[0].p)
   assert.deepEqual(screen.labels[0].attrs, attrs('Text'))
   assert.equal(screen.ratings[0].labels[0].id, '?')
   assert.equal(screen.proposals[0].coding.id, 'addition-' + a)
@@ -339,6 +345,7 @@ console.log(JSON.stringify({type:'result',modelUsage:{'claude-opus-5-5':{}},resu
     {},
   )
   assert.deepEqual((await api('screen?id=102')).labels, [])
+  assert.deepEqual(await api('graph?id=102'), { screen: 102, nodes: [], edges: [] })
   assert.deepEqual((await examples()).labels, [])
 })
 

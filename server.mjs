@@ -1,3 +1,4 @@
+import { screenGraph, recurringPatterns } from './graphs.mjs'
 import { labelModels } from './label-provenance.mjs'
 import { authorize, sessionChanges } from './access.mjs'
 import { representation, sendFile, sendShot } from './responses.mjs'
@@ -191,6 +192,7 @@ function state(cache) {
     topics: defaultTopics(),
     catalog,
     coverageAware: true,
+    graphs: true,
     counterfactuals: true,
     setupReporting: true,
     usage,
@@ -481,6 +483,8 @@ const server = http.createServer(async (req, res) => {
     }
     if (path.startsWith('/cf/')) return await design.read(u,res,send)
     if (path === '/state') return await resource(path, state)
+    if (path === '/graph') return await send(screenGraph(Number(u.searchParams.get('id') || NaN)))
+    if (path === '/patterns') return await resource(path, recurringPatterns)
     if (path === '/book') return await resource(path, () => book())
     if (path === '/labels') {
       const withVotes = u.searchParams.has('evidence')
