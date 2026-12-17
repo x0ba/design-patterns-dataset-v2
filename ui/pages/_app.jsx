@@ -41,3 +41,4 @@ export default function App({ Component, pageProps }) {
     </>
   )
 }
+import './graphs.css'
