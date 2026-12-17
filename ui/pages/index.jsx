@@ -24,12 +24,14 @@ import {
   Mark,
   sourceInfo,
 } from '../shared'
+import Graphs from '../Graphs'
 import Screens, { filterScreens } from '../Screens'
 import Codebook from '../Codebook'
 import Editor from '../Editor'
 
 const sections = [
   ['screens', 'PanelsTopLeft'],
+  ['graphs', 'Layers'],
   ['design', 'GitBranch'],
   ['codebook', 'BookOpen'],
   ['proposals', 'Lightbulb'],
@@ -58,6 +60,7 @@ function readHash() {
     : 'screens'
 }
 function Navigation({ route, state, batch, refresh }) {
+  const visible = sections.filter(([id]) => id !== 'graphs' || state.graphs)
   const intent = useRef()
   const cancel = () => clearTimeout(intent.current)
   function warm(id) {
@@ -69,7 +72,7 @@ function Navigation({ route, state, batch, refresh }) {
     <div className="navigation">
       <Mark />
       <div role="navigation" aria-label="Atlas Lab">
-        {sections.map(([id, icon]) => (
+        {visible.map(([id, icon]) => (
           <a
             key={id}
             href={'#' + id}
@@ -195,7 +198,9 @@ export default function Workspace() {
     clearData()
     setReload((n) => n + 1)
   }, [])
-  const [route, id, region, origin] = hash.split('/')
+  const [section, id, region, origin] = hash.split('/')
+  const route =
+    section === 'graphs' && !dataset?.state.graphs ? 'screens' : section
   useSectionMotion(hash, !!dataset)
 
   useEffect(() => {
@@ -370,6 +375,9 @@ export default function Workspace() {
           region={region}
           branch={+origin || 0}
         />
+      )}
+      {dataset && route === 'graphs' && (
+        <Graphs screens={dataset.screens} id={id} target={region} />
       )}
       {dataset && route === 'screens' && <Screens {...common} />}
       {dataset && route === 'codebook' && (

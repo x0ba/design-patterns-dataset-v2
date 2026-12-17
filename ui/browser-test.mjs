@@ -101,6 +101,285 @@ test(
       await tab.getByLabel('Passcode').fill(passcode)
       await tab.getByRole('button', { name: 'Unlock' }).click()
     }
+    await t.test(
+      'capability-gated screen and repeated pattern graphs',
+      async (t) => {
+        const tab = await browser.newPage()
+        t.after(() => tab.close())
+        tab.setDefaultTimeout(4000)
+        tab.on('pageerror', (e) => errors.push(e.message))
+        await tab.clock.install()
+        let enabled = false,
+          updated = false
+        await tab.route('**/state', async (route) => {
+          const response = await route.fetch()
+          const state = await response.json()
+          if (enabled) {
+            state.screens[1].labels = updated ? 1 : null
+            state.screens.push(
+              ...Array.from({ length: 32 }, (_, i) => ({
+                ...state.screens[1],
+                id: i + 10,
+                title: 'Extra ' + i,
+                done: false,
+              })),
+            )
+          }
+          await route.fulfill({ json: { ...state, graphs: enabled } })
+        })
+        const nodes = Array.from({ length: 42 }, (_, index) => ({
+          id: 'n' + index,
+          index,
+          entry: index === 0 ? 'form' : '?',
+          name: index === 0 ? 'Form' : 'Unclassified input',
+          level: index === 0 ? 'pattern' : 'unknown',
+          p: [
+            [index, 0],
+            [80, 0],
+            [80, 20],
+            [index, 20],
+          ],
+        }))
+        const graph = {
+          screen: 2,
+          nodes,
+          edges: [
+            ...nodes.slice(1).map((n) => ({
+              from: 'n0',
+              to: n.id,
+              type: 'contains',
+              evidence: 'Inside the form',
+            })),
+            ...[
+              'adjacent to',
+              'aligned with',
+              'repeats',
+              'precedes',
+              'overlaps',
+              'shares bounds with',
+            ].map((type) => ({
+              from: 'n1',
+              to: 'n2',
+              type,
+              evidence: 'Evidence for ' + type,
+            })),
+          ],
+        }
+        let requests = 0,
+          emptyAttempts = 0
+        await tab.route('**/graph?*', (route) => {
+          requests++
+          if (route.request().url().endsWith('id=2'))
+            return route.fulfill({ json: graph })
+          if (!route.request().url().endsWith('id=1'))
+            return route.fulfill({ json: { screen: 41, nodes: [], edges: [] } })
+          if (updated)
+            return route.fulfill({
+              json: { screen: 1, nodes: [nodes[0]], edges: [] },
+            })
+          if (++emptyAttempts === 1)
+            return route.fulfill({
+              status: 500,
+              json: { error: 'Fixture unavailable' },
+            })
+          return route.fulfill({ json: { screen: 1, nodes: [], edges: [] } })
+        })
+        await tab.route('**/patterns', (route) =>
+          route.fulfill({
+            json: ['a', 'b'].map((id, i) => ({
+              id,
+              name: 'Input',
+              count: updated ? 3 : 2,
+              screens: 1,
+              examples: [
+                { screen: 2, node: 'n1' },
+                { screen: 2, node: 'n2' },
+              ],
+              graph: { screen: 2, nodes: [nodes[i + 1]], edges: [] },
+            })),
+          }),
+        )
+        await unlock(tab)
+        const find = (selector) => tab.locator(selector)
+        await find('.navigation').waitFor()
+        assert.equal(await find('[href^="#graphs"]').count(), 0)
+        await tab.evaluate(() => (location.hash = 'graphs/2'))
+        await tab.reload()
+        await find('.rowList').waitFor()
+        assert.equal(requests, 0)
+        enabled = true
+        await tab.setViewportSize({ width: 320, height: 680 })
+        await tab.goto(url)
+        await tab.reload()
+        await find('.rowList button').first().click()
+        assert.equal(
+          await tab.evaluate(() => document.documentElement.scrollWidth),
+          320,
+        )
+        await find('.screenGraph').click()
+        await tab.setViewportSize({ width: 1280, height: 800 })
+        await tab.waitForURL('**/#graphs/2')
+        await find('.graphNode').nth(1).click()
+        assert.equal(await find('.graphNode').count(), 42)
+        assert.equal(await find('.graphSheet text').count(), 41)
+        const repeats = find('[marker-end="url(#repeatArrow)"]')
+        assert.equal(await repeats.count(), 1)
+        await tab.getByLabel('Repeats', { exact: true }).uncheck()
+        assert.equal(await repeats.count(), 0)
+        assert.equal(await find('.graphLink').count(), 7)
+        await tab
+          .getByLabel('Filter relationships')
+          .selectOption('aligned with')
+        assert.match(
+          await find('.graphLink').innerText(),
+          /Evidence for aligned with/,
+        )
+        await find('.graphLink').click()
+        assert.equal(
+          await find('.graphSource').getAttribute('href'),
+          '#screen/2/2',
+        )
+        assert.equal(
+          await find('.graphSource polygon').getAttribute('points'),
+          '2,0 80,0 80,20 2,20',
+        )
+        const canvas = find('.graphViewport')
+        const offset = () =>
+          canvas.evaluate((el) => [el.scrollLeft, el.scrollTop])
+        const other = await find('.graphNode').nth(3).boundingBox()
+        const before = await offset()
+        await tab.mouse.move(other.x + 45, other.y + 20)
+        await tab.mouse.down()
+        await tab.mouse.move(other.x - 20, other.y - 40, { steps: 5 })
+        await tab.mouse.up()
+        const after = await offset()
+        assert.ok(after[0] > before[0] + 50 && after[1] > before[1] + 50)
+        assert.equal(await tab.getByLabel('Selected region').inputValue(), 'n2')
+        await tab.mouse.wheel(0, -40)
+        await tab.waitForFunction(
+          (y) => document.querySelector('.graphViewport').scrollTop < y,
+          after[1],
+        )
+        await canvas.focus()
+        await tab.keyboard.press('ArrowDown')
+        await tab.setViewportSize({ width: 320, height: 680 })
+        await tab.getByLabel('Selected region').selectOption('n41')
+        await tab.getByLabel('Zoom in').click()
+        assert.ok(
+          await find('.graphViewport').evaluate((el) => el.scrollLeft > 0),
+        )
+        await tab.getByRole('button', { name: 'Fit', exact: true }).click()
+        await tab.waitForFunction(() => {
+          const el = document.querySelector('.graphViewport')
+          return (
+            el.querySelector('.graphSheet').offsetWidth <= el.clientWidth + 1
+          )
+        })
+        assert.equal(
+          await tab.evaluate(() => document.documentElement.scrollWidth),
+          320,
+        )
+        await tab.getByText('Repeated patterns', { exact: true }).click()
+        const search = tab.getByRole('searchbox')
+        await search.fill('missing')
+        await tab.getByText('Clear search').click()
+        await search.fill('input')
+        const cards = find('.graphCards a')
+        assert.equal(await cards.count(), 2)
+        assert.equal(await find('.graphMini').count(), 2)
+        assert.notEqual(
+          await cards.first().innerText(),
+          await cards.last().innerText(),
+        )
+        assert.equal(
+          await tab.evaluate(() => document.documentElement.scrollWidth),
+          320,
+        )
+        await cards.first().click()
+        await find('.graphExamples').waitFor()
+        assert.equal(await find('.graphNode').count(), 1)
+        await tab.getByLabel('Next graph').click()
+        await tab.waitForURL('**/#graphs/patterns/b')
+        await tab.setViewportSize({ width: 1440, height: 900 })
+        await tab.getByRole('button', { name: 'Fit', exact: true }).click()
+        assert.equal(await tab.getByLabel('Reset zoom').innerText(), '200%')
+        await tab.getByText('Screen 2 · #3', { exact: false }).click()
+        await tab.waitForURL('**/#graphs/2/n2')
+        await find('.graphNode').nth(2).waitFor()
+        assert.equal(await tab.getByLabel('Selected region').inputValue(), 'n2')
+        const gallery = tab.getByText('Gallery', { exact: true })
+        await gallery.click()
+        await search.fill('#1')
+        assert.equal(await cards.count(), 1)
+        assert.match(await cards.first().innerText(), /0 regions/)
+        await search.fill('#15')
+        assert.equal(await cards.count(), 1)
+        assert.equal(await cards.first().getAttribute('href'), '#graphs/15')
+        await search.fill('Extra')
+        assert.equal(await cards.count(), 24)
+        for (const width of [1440, 320]) {
+          await tab.setViewportSize({ width, height: 760 })
+          assert.ok(
+            await cards.evaluateAll((links) =>
+              links.every(
+                (a) =>
+                  a.querySelector('.graphCaption').getBoundingClientRect()
+                    .bottom <=
+                  a.getBoundingClientRect().bottom + 1,
+              ),
+            ),
+          )
+          await cards.last().scrollIntoViewIfNeeded()
+          assert.ok(
+            await find('.graphCards').evaluate((el) => el.scrollTop > 0),
+          )
+          await cards.first().scrollIntoViewIfNeeded()
+          assert.equal(
+            await tab.evaluate(() => document.documentElement.scrollWidth),
+            width,
+          )
+        }
+        await tab.getByRole('button', { name: 'Next', exact: true }).click()
+        assert.equal(await cards.count(), 8)
+        await cards.last().scrollIntoViewIfNeeded()
+        const top = await find('.graphCards').evaluate((el) => el.scrollTop)
+        await cards.last().click()
+        await gallery.click()
+        await find('.graphCards [aria-current]').waitFor()
+        assert.equal(await cards.count(), 8)
+        assert.equal(
+          await find('.graphCards').evaluate((el) => el.scrollTop),
+          top,
+        )
+        await search.fill('Directions')
+        await find('[href="#graphs/1"]').click()
+        await tab.getByText(/Fixture unavailable/).waitFor()
+        await tab.getByText('Retry', { exact: true }).click()
+        await tab.getByText(/No regions to graph/).waitFor()
+        updated = true
+        await tab.clock.fastForward(5100)
+        await find('.graphNode').first().waitFor()
+        await find('.navigation a[href="#graphs"]').click()
+        assert.equal(await search.inputValue(), 'Directions')
+        assert.equal(
+          await find('.graphCards [aria-current]').getAttribute('href'),
+          '#graphs/1',
+        )
+        await tab.getByText('Repeated patterns', { exact: true }).click()
+        await find('.graphMini').first().waitFor()
+        assert.equal(await search.inputValue(), 'input')
+        await cards
+          .first()
+          .getByText(/3 occurrences/)
+          .waitFor()
+        updated = false
+        await tab.clock.fastForward(5100)
+        await cards
+          .first()
+          .getByText(/2 occurrences/)
+          .waitFor()
+      },
+    )
     await t.test('touch filters and editor gestures at 320px', async (t) => {
       const phone = await browser.newPage({
         viewport: { width: 320, height: 640 },

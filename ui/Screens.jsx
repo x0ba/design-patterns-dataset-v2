@@ -431,6 +431,15 @@ export default function Screens({
                 {screen.mocked ? ' · Mock data' : ''}
               </p>
             </div>
+            {state.graphs && (
+              <a
+                className="btn screenGraph"
+                href={'#graphs/' + screen.id}
+                aria-label="Open graph"
+              >
+                <Icon name="Layers" /> Graph
+              </a>
+            )}
             <a className="btn primary" href={href}>
               <Icon name="MousePointer2" />
               Open editor
