@@ -76,6 +76,7 @@ const source = fs.readFileSync('Pattern Atlas.html', 'utf8')
 const atlas = JSON.parse(
   source.match(/id="atlas-json"[^>]*>(.*?)<\/script>/s)[1],
 )
+export const relations = new Map(atlas.entries.map(e => [e.id, e.relations]))
 // Keep the reference artwork out of the versioned coding projection.
 export const diagrams = new Map(
   Array.from(
@@ -89,13 +90,12 @@ export const diagrams = new Map(
     ],
   ),
 )
-export function codings(screen) {
-  return all(
+export function codings(screen, connection = db) {
+  return connection.prepare(
     `select p.id,p.screen,p.rater,p.region,p.name,l.root,l.attrs,l.revision
     from proposal_links l join proposals p on p.id=l.report where l.attrs is not null
     ${screen ? 'and p.screen=?' : ''} order by p.rater,p.id`,
-    ...(screen ? [screen] : []),
-  )
+  ).all(...(screen ? [screen] : []))
 }
 export function retainedLabels(codedOnly = false) {
   const byScreen = Map.groupBy(codings(), (r) => r.screen)

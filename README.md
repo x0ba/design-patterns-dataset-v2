@@ -110,6 +110,25 @@ Run `node replay-setups.mjs` to retry failed setup jobs at their original commit
 
 The original Pattern Atlas.html stays intact. Its embedded JSON supplies the 119 initial entries. The database stores a compact coding projection and immutable versions keyed by SHA-256. The first rater freezes the codebook version. New independent ratings receive no human correction examples. Historical sessions retain their saved calibration metadata. No model training occurs.
 
+### Inferred composition graphs
+
+Run either command from the project root with Node 24. The usual `ATLAS_DATA` directory defaults to `data`. These commands use SQLite and the local catalog without loading screenshots or starting the dashboard.
+
+```sh
+node graphs.mjs json > composition.json
+node graphs.mjs jsonl > composition.jsonl
+```
+
+JSON contains `{graphs, patterns}`. JSONL writes one `{"graph": ...}` per stored screen in ID order, then one `{"pattern": ...}` per recurring structure. Both include **all stored screens**, even excluded and held screens. Keep the files private. Only exportable screens contribute to pattern counts and examples. The existing `/export` format is unchanged.
+
+The authenticated dashboard advertises `graphs: true` in `GET /state`. Use `state.screens` for metadata. `GET /graph?id=15` returns `{screen, nodes, edges}` for one stored screen. Empty screens have two empty arrays. A node's `index` is its zero-based position in the current labels, and its ID is local to this graph revision. The latest human review takes priority over assisted labels and consensus, with accepted proposal codings applied. Each node keeps the original polygon `p`, catalog `entry`, `level` and `name`. Unknown entries keep `?` and the proposed name if present.
+
+Edges are **inferred**. Use `contains` and cross-level `shares bounds with` for the hierarchy, directed from parent to child. Polygon intersection must cover at least 95% of the child. Shared bounds require at least 92% intersection over union. Parent selection weighs tighter fit, catalog levels, container roles, Atlas relationships and uniquely matched sampled DOM ancestry. Flat element boxes can corroborate a match. Close ties leave the child unparented. Captures can omit elements and coincident boxes can be ambiguous.
+
+All other edges are peer links. Nearby siblings can be `adjacent to` or `aligned with` one another. The `precedes` relation suggests vertical reading order. The `repeats` relation requires a matching known type, subtree, alignment and comparable dimensions. Same-level `shares bounds with` and `overlaps` describe polygon intersections. Neighbour selection limits clutter. Each edge has `from`, `to`, `type` and a short `evidence` string.
+
+`GET /patterns` computes and caches an array on demand until the dataset changes. It groups complete unordered subtrees with a known root and at least one child. Identity includes recursive entry types, unknown names, structural edge kinds and multiplicities. Position, attributes and peer links can vary. A group needs two occurrences, which may be on the same screen. Each result includes a stable signature `id`, abbreviated `name`, occurrence `count`, distinct `screens` count, up to 12 actual `{screen, node}` roots in `examples`, and a representative `graph` with its original node IDs and indices.
+
 ### Labeling provenance
 
 Open **Screen details and history → Labeling models** to inspect each rater and assisted review. The SQLite view `label_provenance` lists provider, model ID and reasoning effort per saved call. It uses the original usage logs, including historical high-effort ratings. Legacy imports can share a single site-level call across screens. The backup links those ratings to the matching archived batch, site and rater in `imported_label_models` without duplicating token usage. Unrecorded fields remain null.
