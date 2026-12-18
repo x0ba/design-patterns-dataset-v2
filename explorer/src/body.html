@@ -1,0 +1,56 @@
+<body data-marble-id="d0072a2c">
+<header class="top" data-marble-id="dpd-top">
+  <div class="brand" data-marble-id="dpd-brand"><h1 data-marble-id="8ed56b4d">Design Patterns Dataset</h1><span class="snap" data-marble-transient></span></div>
+  <nav class="tabs" aria-label="Views" data-marble-id="dpd-nav">
+    <button data-act="view" data-to="overview" data-marble-id="nav-overview">Overview</button>
+    <button data-act="view" data-to="screens" data-marble-id="nav-screens">Screens</button>
+    <button data-act="view" data-to="codebook" data-marble-id="nav-codebook">Codebook</button>
+    <button data-act="view" data-to="trees" data-marble-id="nav-trees">Trees</button>
+    <button data-act="view" data-to="agreement" data-marble-id="nav-agreement">Agreement</button>
+    <button data-act="view" data-to="proposals" data-marble-id="nav-proposals">Proposals</button>
+    <button data-act="view" data-to="marks" data-marble-id="nav-marks">Marks</button>
+  </nav>
+  <div class="tools" data-marble-id="dpd-tools">
+    <span class="status" role="status" data-marble-transient></span>
+    <button class="find" data-act="palette" data-marble-id="dpd-find"><svg class="i" viewBox="0 0 20 20" aria-hidden="true"><circle cx="9" cy="9" r="5.5"/><path d="m13.2 13.2 3.8 3.8"/></svg><span class="w" data-marble-id="dpd-find-w">Search</span><kbd data-marble-id="dpd-find-k">/</kbd></button>
+    <button class="btn-icon" data-act="about" title="About this copy of the data" aria-label="About this copy of the data" data-marble-id="dpd-about-btn"><svg class="i" viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="7.2"/><path d="M10 9v4.6M10 6.4v.1"/></svg></button>
+  </div>
+</header>
+<main class="views" data-marble-id="a69439d3">
+  <section class="view" data-v="overview" data-marble-id="v-overview"><div class="vbody scroll" data-marble-transient></div></section>
+  <section class="view" data-v="screens" data-marble-id="v-screens"><div class="vbody" data-marble-transient></div></section>
+  <section class="view" data-v="screen" data-marble-id="v-screen"><div class="vbody" data-marble-transient></div></section>
+  <section class="view" data-v="codebook" data-marble-id="v-codebook"><div class="vbody" data-marble-transient></div></section>
+  <section class="view" data-v="trees" data-marble-id="v-trees"><div class="vbody" data-marble-transient></div></section>
+  <section class="view" data-v="agreement" data-marble-id="v-agreement"><div class="vbody" data-marble-transient></div></section>
+  <section class="view" data-v="proposals" data-marble-id="v-proposals"><div class="vbody" data-marble-transient></div></section>
+  <section class="view" data-v="marks" data-marble-id="v-marks">
+    <div class="marks-head" data-marble-id="marks-head"><h2 data-marble-id="marks-h">Marks</h2><p data-marble-id="marks-sub">What you starred: screens, regions, entries, subtrees, searches and comparisons. Notes you write here are saved in this document.</p></div>
+    <p class="mk-empty" data-marble-id="marks-empty">Nothing starred yet. Press the star on a screen, a region, an entry or a subtree to keep it here.</p>
+    <ol class="marks" data-marble-id="marks-list"></ol>
+  </section>
+</main>
+<div class="about" popover data-marble-id="dpd-about">
+  <button class="btn-icon ab-close" data-act="about-close" aria-label="Close" data-marble-id="ab-close"><svg class="i" viewBox="0 0 20 20" aria-hidden="true"><path d="m5 5 10 10M15 5 5 15"/></svg></button>
+  <h2 data-marble-id="ab-h">About this copy</h2>
+  <p data-marble-id="ab-p1">This app reads a copy of an Atlas Lab dashboard’s dataset (the repository <a href="https://github.com/x0ba/design-patterns-dataset-v2" target="_blank" rel="noopener" data-marble-id="ab-repo">x0ba/design-patterns-dataset-v2</a>), made through the dashboard’s read-only views: every screen and screenshot, the current labels, each rater’s votes, the codebook, the inferred screen trees, the repeated subtrees and the proposals.</p>
+  <p data-marble-id="ab-p2">Nothing here writes back to Atlas Lab. The data sits in the folder “Design Patterns Dataset data” beside this document, which git leaves out; kit/pull.py and kit/build.py make it.</p>
+  <h3 data-marble-id="ab-h2">Getting newer data</h3>
+  <p data-marble-id="ab-p3">The dashboard keeps labelling. Copying again takes a few minutes and only fetches screenshots that are new.</p>
+  <div class="ab-run" data-marble-id="ab-run"><button class="btn" data-marble-id="ab-refresh" data-marble-run="Refresh this explorer’s data from Atlas Lab, read-only. In the folder kit beside this document, run: python3 -I pull.py --refresh, then: uv run -q --with pillow --with numpy --with scikit-learn python -I build.py. pull.py uses only the dashboard’s GET views; never press anything or start a job on the dashboard. If pull.py says LOCKED, stop and tell the owner the dashboard needs its passcode (ATLAS_PASSCODE). When done, say how many screens, regions and proposals the new copy has, and what changed since the last copy."" data-marble-scope="a69439d3" data-marble-on="press">Copy the latest data</button><span class="faint" data-marble-id="ab-run-note">Runs when pressed. The bar at the top says when the data was copied.</span></div>
+  <h3 data-marble-id="ab-h3">What this document keeps</h3>
+  <p data-marble-id="ab-p4">Your stars and notes in Marks. Where you are in the app stays in this browser’s address bar, so a link opens the same view.</p>
+  <h3 data-marble-id="ab-h4">Ideas taken from other scientists’ interfaces</h3>
+  <p data-marble-id="ab-p5">Found through the AstaUI knowledge base, by the work they support:</p>
+  <ul data-marble-id="ab-credits">
+    <li data-marble-id="ab-c1"><b data-marble-id="ab-c1b">iwac-sentiment-dashboard</b>, comparing several model annotators: unanimous, two-to-one and split counts, agreement for each pair of raters, and agreement kept apart by version.</li>
+    <li data-marble-id="ab-c2"><b data-marble-id="ab-c2b">second-read-annotation</b>, double reading in medical imaging: a second reader’s regions drawn dashed over the first.</li>
+    <li data-marble-id="ab-c3"><b data-marble-id="ab-c3b">vgg-image-annotator</b> and <b data-marble-id="ab-c3c">hieratische-palaeographie-db</b>: examples grouped by an attribute value, each value a filter, every example a crop that opens in place on its page, and a basket to compare a few.</li>
+    <li data-marble-id="ab-c4"><b data-marble-id="ab-c4b">thematic-analysis</b>, qualitative coding: health marks on thin codes, and pairs of codes that get confused.</li>
+    <li data-marble-id="ab-c5"><b data-marble-id="ab-c5b">amr-islands-dashboard</b>, comparative genomics: every occurrence of a structure lined up on its anchor, what it sits inside, and where it appears against the whole collection.</li>
+    <li data-marble-id="ab-c6"><b data-marble-id="ab-c6b">mols2img-structure-sheets</b>, chemistry: a query structure shaded on every result.</li>
+    <li data-marble-id="ab-c7"><b data-marble-id="ab-c7b">wissi-viz-histology-viewer</b>: “find all like these” with a strictness slider.</li>
+    <li data-marble-id="ab-c8"><b data-marble-id="ab-c8b">cladeforge-phylo-editor</b>, phylogenetics: two trees side by side with a node mapping list filtered by what is matched and what is not.</li>
+    <li data-marble-id="ab-c9"><b data-marble-id="ab-c9b">chemviz-chemical-space</b>: a map of every item by similarity, joined by a spanning tree, with the item drawn on hover.</li>
+  </ul>
+</div>

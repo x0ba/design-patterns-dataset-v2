@@ -8,3 +8,7 @@ out/layout-shift/
 
 ui/.next/
 ui/out/
+
+# explorer: the copied dataset (screenshots, JSON shards) is made by explorer/kit
+/explorer/Design Patterns Dataset data
+__pycache__/

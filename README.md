@@ -4,6 +4,8 @@ Open **Design** for [counterfactual interface design](./COUNTERFACTUALS.md). The
 
 Read the [dataset brief](./DATASET-BRIEF.md) for a worked example, collection methods, export fields, limitations and possible applications. The [catalog](./DATASET-CATALOG.md) lists every entry and allowed value with coverage in the 13 December 2026 snapshot.
 
+To browse the dataset without running the dashboard, use the [explorer](./explorer/README.md). It is a Marble app that reads a read-only copy of the dashboard's data: screens with their regions and votes, the codebook, agreement, proposals, and the screen trees, including subtree search and tree comparison.
+
 Open [the dashboard](http://127.0.0.1:4317). If it is stopped, run `./launch.command` from this directory on macOS or Linux. It installs UI dependencies on first run, builds the Next.js dashboard and local Docker image, starts the service on loopback, and resumes unfinished work. Leave the process, network, and Docker running. Closing the dashboard is fine. Sleep suspends work. For a long foreground run, `caffeinate -i ./launch.command` (macOS) or `systemd-inhibit --what=idle ./launch.command` (Linux) prevents idle sleep for the duration. Stop with Ctrl+C. Use one process per dataset. No login item or system service is installed.
 
 Requires Node 24 with node:sqlite, Docker, curl, and one signed-in AI CLI. GitHub discovery also requires an authenticated GitHub CLI (`gh auth login`). The dashboard runs locally. Icons are from Lucide, see icons-LICENSE.
