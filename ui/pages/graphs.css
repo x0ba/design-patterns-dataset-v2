@@ -351,20 +351,84 @@
   max-width: 460px;
 }
 .graphNodeFilter {
-  flex-wrap: wrap;
-  gap: 4px;
-  color: var(--muted);
+  justify-content: space-between;
+  flex: none;
+  min-width: 128px;
 }
-.graphNodeFilter button {
-  min-width: 34px;
-  padding-inline: 8px;
-}
-.graphNodeFilter button[aria-pressed='true'] {
+.graphNodeFilter[data-filtered='true'] {
   color: var(--ink);
   background: var(--soft);
   border-color: var(--ink);
 }
+.graphSizes {
+  width: 244px;
+  max-height: calc(100dvh - 24px);
+  padding: 6px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  color: inherit;
+  box-shadow: 0 8px 28px #20263124;
+}
+@supports (position-area: bottom span-left) {
+  .graphSizes {
+    position-area: bottom span-left;
+    inset: auto;
+    justify-self: end;
+    margin: 6px 0 12px;
+    max-height: calc(100% - 18px);
+  }
+}
+.graphSizes .flex {
+  justify-content: space-between;
+  padding: 6px 10px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.graphSizes label {
+  display: grid;
+  grid-template-columns: 16px 2em 1fr 3em;
+  gap: 10px;
+  align-items: center;
+  padding: 8px 10px;
+  cursor: pointer;
+  border-radius: 5px;
+  font-variant-numeric: tabular-nums;
+}
+.graphSizes input {
+  margin: 0;
+  width: 16px;
+  height: 16px;
+}
+.graphSizes input:focus:not(:focus-visible) {
+  outline: none;
+}
+.graphSizes label:hover {
+  background: var(--wash);
+}
+.graphSizes label:has(:checked) {
+  background: var(--soft);
+  color: var(--ink);
+}
+.graphSizes label:has(:disabled) {
+  cursor: default;
+  opacity: 0.5;
+}
+.graphSizeBar {
+  height: 5px;
+  background: #a1b9eb;
+  border-radius: 4px;
+}
+.graphSizes label span:last-child {
+  text-align: right;
+}
+.graphSizes .flex:last-child {
+  border-top: 1px solid var(--line);
+  margin-top: 6px;
+  padding: 6px 0 0;
+  color: inherit;
+}
 .graphSearch .pager {
+  margin-left: auto;
   padding: 0;
   min-height: 0;
   border: none;
@@ -466,8 +530,14 @@
     padding: 10px 14px;
   }
   .graphSearch .find {
-    flex-basis: 100%;
+    flex-basis: 0;
     max-width: none;
+  }
+  .graphSearch .find input {
+    text-overflow: ellipsis;
+  }
+  .graphSearch .find kbd {
+    display: none;
   }
   .graphSearch .pager {
     width: 100%;

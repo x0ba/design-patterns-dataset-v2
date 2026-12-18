@@ -36,18 +36,12 @@ export default function Graphs({ screens, id, target }) {
     if (active && active.id !== view.selected) update({ selected: active.id })
   }, [active, view.selected])
   const query = view.query || ''
-  const matches = useMemo(() => {
+  const results = useMemo(() => {
     const q = query.trim().toLowerCase()
-    const filtered =
-      patterns && view.nodeCounts?.length
-        ? items.filter((item) =>
-            view.nodeCounts.includes(item.graph.nodes.length),
-          )
-        : items
-    if (!q) return filtered
+    if (!q) return items
     if (!patterns && /^#\d+$/.test(q))
       return items.filter((item) => item.id === Number(q.slice(1)))
-    return filtered.filter((item) =>
+    return items.filter((item) =>
       (patterns
         ? [item.name, ...item.graph.nodes.map((n) => n.name)]
         : [
@@ -63,7 +57,14 @@ export default function Graphs({ screens, id, target }) {
         .toLowerCase()
         .includes(q),
     )
-  }, [items, query, patterns, view.nodeCounts])
+  }, [items, query, patterns])
+  // Count matching patterns for each size before applying the size filter.
+  const matches =
+    patterns && view.nodeCounts?.length
+      ? results.filter((item) =>
+          view.nodeCounts.includes(item.graph.nodes.length),
+        )
+      : results
   const sequence = matches.includes(active) ? matches : items
   const index = sequence.indexOf(active)
   const href = (item) => gallery + '/' + encodeURIComponent(item.id)
@@ -128,7 +129,7 @@ export default function Graphs({ screens, id, target }) {
       ) : !detail ? (
         <GraphGallery
           key={gallery}
-          {...{ patterns, items, matches, view, update, href, query }}
+          {...{ patterns, items, results, matches, view, update, href, query }}
         />
       ) : !active ? (
         <div className="blank">

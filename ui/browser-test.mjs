@@ -291,9 +291,20 @@ test(
         const cards = find('.graphCards a')
         assert.equal(await cards.count(), 2)
         assert.equal(await find('.graphMini').count(), 2)
+        const trigger = tab.getByRole('button', {
+          name: /Filter by node count/,
+        })
         const sizes = tab.getByRole('group', { name: 'Filter by node count' })
-        const two = sizes.getByRole('button', { name: '2 nodes' })
-        await two.click()
+        const two = sizes.getByRole('checkbox', { name: '2 nodes' })
+        await trigger.focus()
+        await tab.keyboard.press('Enter')
+        await tab.keyboard.press('Tab')
+        await tab.keyboard.press('Tab')
+        await tab.keyboard.press('Space')
+        assert.ok(await two.isChecked())
+        await tab.keyboard.press('Escape')
+        assert.ok(await sizes.isHidden())
+        assert.equal(await trigger.innerText(), '2 nodes')
         assert.equal(await cards.count(), 1)
         assert.equal(
           await cards.first().getAttribute('href'),
@@ -303,19 +314,23 @@ test(
         await find('.graphExamples').waitFor()
         assert.ok(await tab.getByLabel('Previous graph').isDisabled())
         await tab.getByText('Gallery', { exact: true }).click()
-        assert.equal(await two.getAttribute('aria-pressed'), 'true')
-        await sizes.getByRole('button', { name: '1 node' }).click()
+        await trigger.click()
+        assert.ok(await two.isChecked())
+        await sizes.getByRole('checkbox', { name: '1 node' }).check()
+        assert.equal(await trigger.innerText(), '1–2 nodes')
         assert.equal(await cards.count(), 2)
-        await two.click()
+        await two.uncheck()
+        await sizes.getByText('Done').click()
         await search.fill('form')
-        await tab.getByText('Clear filters').click()
-        assert.equal(await search.inputValue(), '')
-        assert.equal(
-          await sizes
-            .getByRole('button', { name: 'All' })
-            .getAttribute('aria-pressed'),
-          'true',
-        )
+        assert.equal(await cards.count(), 0)
+        await trigger.click()
+        assert.equal(await two.getAttribute('aria-description'), '1 pattern')
+        await sizes.getByText('Clear').click()
+        assert.equal(await trigger.innerText(), 'Node count')
+        assert.equal(await cards.count(), 1)
+        await search.click()
+        assert.ok(await sizes.isHidden())
+        assert.equal(await search.inputValue(), 'form')
         await search.fill('input')
         assert.notEqual(
           await cards.first().innerText(),

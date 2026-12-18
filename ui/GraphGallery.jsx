@@ -67,48 +67,95 @@ function Miniature({ graph }) {
   )
 }
 
-function NodeFilter({ items, selected = [], onChange }) {
-  const sizes = new Set(items.map((item) => item.graph.nodes.length))
-  // Keep a selected size removable even if the last matching pattern disappears.
-  for (const size of selected) sizes.add(size)
+function nodeSummary(selected) {
+  if (!selected.length) return 'Node count'
+  if (selected.length === 1) return count(selected[0], 'node')
+  const first = selected[0]
+  const last = selected.at(-1)
+  if (last - first === selected.length - 1) return first + '–' + last + ' nodes'
+  if (selected.length <= 3) return selected.join(', ') + ' nodes'
+  return selected.length + ' sizes'
+}
+
+function NodeFilter({ items, results, selected = [], onChange }) {
+  const totals = new Map(items.map((item) => [item.graph.nodes.length, 0]))
+  for (const size of selected) totals.set(size, 0)
+  for (const item of results) {
+    const size = item.graph.nodes.length
+    totals.set(size, totals.get(size) + 1)
+  }
+  const peak = Math.max(1, ...totals.values())
   return (
-    <div
-      className="graphNodeFilter flex"
-      role="group"
-      aria-label="Filter by node count"
-    >
-      Nodes
-      <button aria-pressed={!selected.length} onClick={() => onChange([])}>
-        All
+    <>
+      <button
+        className="graphNodeFilter"
+        popoverTarget="nodeCounts"
+        data-filtered={selected.length > 0}
+        aria-label={'Filter by node count, ' + (selected.join(', ') || 'any')}
+      >
+        {nodeSummary(selected)}
+        <Icon name="ChevronDown" size={15} />
       </button>
-      {[...sizes]
-        .sort((a, b) => a - b)
-        .map((size) => {
-          const active = selected.includes(size)
-          return (
-            <button
-              key={size}
-              aria-label={count(size, 'node')}
-              aria-pressed={active}
-              onClick={() =>
-                onChange(
-                  active
-                    ? selected.filter((n) => n !== size)
-                    : [...selected, size],
-                )
-              }
-            >
-              {size}
-            </button>
-          )
-        })}
-    </div>
+      <div
+        id="nodeCounts"
+        className="graphSizes"
+        popover="auto"
+        role="group"
+        aria-label="Filter by node count"
+      >
+        <div className="flex">
+          Nodes <span>Patterns</span>
+        </div>
+        {[...totals]
+          .sort(([a], [b]) => a - b)
+          .map(([size, total]) => {
+            const active = selected.includes(size)
+            return (
+              <label key={size}>
+                <input
+                  type="checkbox"
+                  aria-label={count(size, 'node')}
+                  aria-description={count(total, 'pattern')}
+                  checked={active}
+                  disabled={!total && !active}
+                  onChange={() =>
+                    onChange(
+                      active
+                        ? selected.filter((n) => n !== size)
+                        : [...selected, size].sort((a, b) => a - b),
+                    )
+                  }
+                />
+                {size}
+                <span
+                  className="graphSizeBar"
+                  style={{ width: (total / peak) * 100 + '%' }}
+                />
+                <span>{total.toLocaleString()}</span>
+              </label>
+            )
+          })}
+        <div className="flex">
+          <button
+            className="flat"
+            disabled={!selected.length}
+            onClick={() => onChange([])}
+          >
+            Clear
+          </button>
+          <button popoverTarget="nodeCounts" popoverTargetAction="hide">
+            Done
+          </button>
+        </div>
+      </div>
+    </>
   )
 }
 
 export default function GraphGallery({
   patterns,
   items,
+  results,
   matches,
   view,
   update,
@@ -146,6 +193,7 @@ export default function GraphGallery({
         {patterns && (
           <NodeFilter
             items={items}
+            results={results}
             selected={view.nodeCounts}
             onChange={(nodeCounts) => filter({ nodeCounts })}
           />
