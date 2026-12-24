@@ -5,6 +5,7 @@
   .fsearch > svg + .field { padding-left: 2rem; }
   .fg { margin-top: 1.1rem; display: grid; gap: .45rem; }
   .fg h4, .cpick h4 { margin: 0; font-size: 12.5px; font-weight: 600; color: var(--muted); }
+  .chips:empty { display: none; }
   .chips { display: flex; flex-wrap: wrap; gap: .35rem; }
   .chips.col { display: grid; justify-items: start; }
   .chip .cn, .seg .cn, .tabs .cn { color: var(--faint); font-size: 11.5px; }
@@ -18,6 +19,7 @@
   .split.screens { grid-template-columns: 16.5rem minmax(0, 1fr); }
   .srail { padding: 1rem 1rem 3rem; }
   .results { display: grid; grid-template-rows: auto minmax(0, 1fr); min-height: 0; min-width: 0; }
+  .chips > .d-contains { display: contents; }
   .rhead { display: flex; align-items: center; gap: 1rem; padding: .7rem 1.25rem; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
   .rcount { font-weight: 600; }
   .rtools { margin-left: auto; display: flex; gap: .5rem; align-items: center; flex-wrap: wrap; }
@@ -28,7 +30,7 @@
 
   /* ---------------------------------------------------------------- screen */
   .split.one { grid-template-columns: minmax(0, 1fr) 24rem; }
-  .viewer { display: grid; grid-template-rows: auto auto minmax(0, 1fr); min-height: 0; min-width: 0; }
+  .viewer { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto minmax(0, 1fr); min-height: 0; min-width: 0; }
   .shead { display: flex; align-items: center; gap: .75rem; padding: .55rem 1rem .55rem .6rem; border-bottom: 1px solid var(--line); min-width: 0; }
   .stitle { display: grid; min-width: 0; flex: 1; }
   .stitle b, .stitle span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -36,14 +38,17 @@
   .snav { display: flex; align-items: center; gap: .25rem; font-size: 12.5px; }
   .vtools { display: flex; align-items: center; gap: .6rem; padding: .55rem 1rem; flex-wrap: wrap; border-bottom: 1px solid var(--line); }
   .lvchips { display: flex; gap: .3rem; flex-wrap: wrap; }
+  .missing:empty { display: none; }
+  .missing:not(:empty) + .split { display: none; }
+  .v-screen[data-draw="browser"] .lvchips { opacity: .45; pointer-events: none; }
   .vt-r { margin-left: auto; display: flex; gap: .3rem; align-items: center; }
   .stage { min-height: 0; overflow: auto; padding: 1rem; background: var(--well); display: grid; place-items: start center; }
   .stage .pic { position: relative; width: 100%; max-width: 1280px; aspect-ratio: 16 / 10; box-shadow: var(--shadow-rest); background: var(--paper-3); }
   /* fit: as large as the stage allows in both directions; the stage is the
      size container, named so no other query can answer to it */
-  .stage[data-zoom="fit"] { container: stage / size; }
-  .stage[data-zoom="fit"] .pic { width: min(100%, (100cqh - 2rem) * 1.6); }
-  .stage[data-zoom="full"] .pic { width: 1280px; max-width: none; }
+  .v-screen[data-zoom="fit"] .stage { container: stage / size; }
+  .v-screen[data-zoom="fit"] .stage .pic { width: min(100%, (100cqh - 2rem) * 1.6); }
+  .v-screen[data-zoom="actual"] .stage .pic { width: 1280px; max-width: none; }
   .stage img.full { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
   .stage .ovs { position: absolute; inset: 0; }
   .panel { display: grid; grid-template-rows: auto auto minmax(0, 1fr); min-height: 0; border-left: 1px solid var(--line); background: var(--card); }
@@ -118,8 +123,8 @@
   .cbb > i { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 2px; background: var(--lv3); }
   .cbb > i[data-l="0"] { background: var(--lv0); } .cbb > i[data-l="1"] { background: var(--lv1); } .cbb > i[data-l="2"] { background: var(--lv2); }
   .hc { grid-area: h; font-size: 11px; padding: 0 .35rem; border-radius: var(--pill); border: 1px solid var(--line); color: var(--muted); white-space: nowrap; }
-  .hc[data-h="none"] { color: var(--caution); border-color: color-mix(in srgb, var(--caution) 40%, var(--line)); }
-  .hc[data-h="low"] { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 35%, var(--line)); }
+  .hc[data-h="empty"] { color: var(--caution); border-color: color-mix(in srgb, var(--caution) 40%, var(--line)); }
+  .hc[data-h="split"] { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 35%, var(--line)); }
   .cbrows .hc + .hc { display: none; }
   .ehead { display: flex; align-items: flex-start; gap: .8rem; }
   .ehead > div { flex: 1; min-width: 0; }
@@ -140,9 +145,12 @@
   .basket { position: absolute; right: 1rem; bottom: 1rem; z-index: 3; width: min(46rem, calc(100% - 23rem)); max-height: 60%; overflow: auto; padding: .8rem 1rem 1rem; border-radius: var(--r-sheet); border: 1px solid var(--line); box-shadow: var(--shadow-lift); background: color-mix(in srgb, var(--card) 90%, transparent); backdrop-filter: blur(20px) saturate(150%); }
   .basket header { display: flex; align-items: baseline; gap: .6rem; }
   .basket header .btn { margin-left: auto; }
-  .bk { display: grid; grid-template-columns: repeat(var(--n), minmax(0, 1fr)); gap: .8rem; margin-top: .6rem; }
-  .bki { display: grid; gap: .2rem; min-width: 0; }
-  .bki > button { appearance: none; border: 0; background: none; padding: 0; }
+  .basket:not(:has(li.bki)) { display: none; }
+  .bk { list-style: none; margin: .6rem 0 0; padding: 0; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: .8rem; }
+  .bki { position: relative; min-width: 0; }
+  .bkp { display: grid; grid-template-columns: minmax(0, 1fr); gap: .2rem; min-width: 0; }
+  .bkp > button { overflow: hidden; border-radius: var(--r-sm); appearance: none; border: 0; background: none; padding: 0; text-align: left; }
+  .bki > .btn-icon { position: absolute; top: 4px; right: 4px; background: var(--card); box-shadow: var(--shadow); }
   .bkt { width: 100%; border-collapse: collapse; margin-top: .8rem; font-size: 12.5px; }
   .bkt th { text-align: left; font-weight: 500; color: var(--faint); padding: .25rem .5rem .25rem 0; white-space: nowrap; }
   .bkt td { padding: .25rem .5rem; border-top: 1px solid var(--line); }
@@ -157,3 +165,4 @@
     .split.screens[data-filters] { grid-template-rows: auto minmax(0, 1fr); }
     .split.screens[data-filters] > .srail { display: block; max-height: 55dvh; }
   }
+  .ptabs .cn:not(:empty) { margin-left: .3rem; }

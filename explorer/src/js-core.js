@@ -11,8 +11,10 @@
    virtual grid that recycles tiles would otherwise fetch them again.
 
    Nothing this script draws is saved: the views are rebuilt from the data
-   files, inside data-marble-transient containers. What a person keeps is
-   their marks, which js-input files as ops. */
+   files, inside data-marble-transient containers. What is saved is written on
+   the page's parts (body.html), in Marble 0.4: the marks and the comparison
+   tray, and what each view is set to. The runtime saves, checks and undoes
+   those; there is no code here for it. */
 (() => {
   const A = (window.DPD = window.DPD || {});
   A.views = A.views || {};
@@ -161,6 +163,9 @@
   A.entryLevel = (e) => (e >= 0 ? D.book[e]?.level ?? 3 : 3);
   A.screenName = (s) => s.title || s.repo || `Screen ${s.id}`;
   A.originName = (o) => D.core?.origins[o] ?? '';
+  // an origin and a batch as they are written in a value: a word and a time,
+  // which stay right when a new copy of the data adds more of either
+  A.originKey = (o) => A.originName(o).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
   A.batchDate = (b) => new Date(D.batches[b].t).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
 
   // labels: region objects per screen index, built on first use
@@ -263,52 +268,157 @@
     return detail.get(s.id);
   };
 
-  // ---- where you are. One view at a time; the view and its subject ride in
-  // the address so a link or a reload lands in the same place. It is page
-  // state, never an op: nobody wants your place filed into the document.
-  A.state = { v: null };
+  // ---- where you are, and what each view is set to
+  //
+  // All of it is values on elements. The page's part (.app) says which view is
+  // up; each view's part declares its own filters, order and subject. They are
+  // declared `look`: kept in the file, each open tab's own, and passed over by
+  // undo. A control in the page changes one by naming it (data-marble-do,
+  // data-marble-field); a script changes one with A.put. Either way the change
+  // comes back through A.sync, which draws what the values say, so an agent
+  // that sets a value on the element moves the page the same way.
+  //
+  // The address carries the current view's values too, for Back and for links.
+  const R = () => window.marbleRecords;
+  A.app = () => $('.app');
+  A.part = (v) => $('.view.v-' + v);
+  A.view = () => A.app()?.getAttribute('data-view') || 'overview';
+  // which of a view's values ride in the address
+  const ADDRESS = {
+    screens: ['search', 'show', 'from', 'contains', 'unclassified', 'rated', 'agreement', 'alpha-from', 'alpha-to', 'topic', 'batch', 'order'],
+    screen: ['screen', 'region', 'panel'],
+    codebook: ['entry', 'level', 'health', 'search', 'order', 'value', 'group-by'],
+    trees: ['tab', 'repeat', 'query', 'from', 'left', 'right'],
+    agreement: ['pair'],
+    proposals: ['proposal', 'state', 'search', 'order'],
+  };
   const ORDER = ['overview', 'screens', 'codebook', 'trees', 'agreement', 'proposals', 'marks'];
-  function encode(st) {
-    const q = new URLSearchParams();
-    for (const [k, v] of Object.entries(st)) if (v !== undefined && v !== null && v !== '') q.set(k, typeof v === 'object' ? JSON.stringify(v) : v);
+
+  // the fields a view declares, read once from its own declaration
+  const declared = new Map();
+  A.fields = (v) => {
+    if (declared.has(v)) return declared.get(v);
+    const el = A.part(v);
+    let hit = null;
+    const visit = (c) => { for (const r of c.records) { if (r.el === el) hit = c.schema.fields; for (const x of Object.values(r.sub)) visit(x); } };
+    if (el?.hasAttribute('data-marble-part')) for (const c of R().model().list) visit(c);
+    const out = new Map();
+    for (const f of hit?.values() || []) if (f.look) out.set(f.name, { name: f.name, type: f.type, blank: f.type === 'toggle' ? f.default === 'yes' : f.type === 'choice' ? f.options[0].value : f.default });
+    if (hit || !el?.hasAttribute('data-marble-part')) declared.set(v, out);
+    return out;
+  };
+  const typed = (f, raw) => {
+    if (f.type === 'toggle') return raw != null;
+    if (f.type === 'tags') return raw ? raw.split(/\s+/).filter(Boolean) : [];
+    if (raw == null || raw === '') return f.type === 'choice' ? f.blank : f.type === 'string' ? '' : f.blank == null ? null : +f.blank;
+    return f.type === 'string' || f.type === 'choice' ? raw : +raw;
+  };
+  // what a view is set to: { name: value }, numbers as numbers, tags as lists
+  A.vals = (v) => {
+    const el = A.part(v), out = {};
+    for (const f of A.fields(v).values()) out[f.name] = typed(f, el.getAttribute('data-' + f.name));
+    return out;
+  };
+  const same = (a, b) => String(a ?? '') === String(b ?? '');
+  // every value the address carries, back where the view starts
+  A.blank = (v) => Object.fromEntries((ADDRESS[v] || []).map((k) => [k, A.fields(v).get(k)?.blank ?? null]));
+  A.put = (v, values) => {
+    const el = A.part(v), now = A.vals(v), send = {};
+    for (const [k, x] of Object.entries(values)) {
+      const f = A.fields(v).get(k);
+      if (!f) continue;
+      const want = f.type === 'toggle' ? !!x : Array.isArray(x) ? x.join(' ') : x === '' || x === undefined ? null : x;
+      const have = Array.isArray(now[k]) ? now[k].join(' ') : now[k];
+      if (!same(want, have)) send[k] = want;
+    }
+    if (Object.keys(send).length) R().do({ do: 'set', record: el, values: send }, { el });
+  };
+  // go to a view, setting what it is about. `how` is what the address does:
+  // push (Back returns here), replace, or none (Back itself brought us)
+  let how = null;
+  A.go = (v, values = {}, h = 'push') => {
+    how = h;
+    try {
+      if (Object.keys(values).length) A.put(v, values);
+      if (A.view() !== v) R().do({ do: 'set', record: A.app(), field: 'view', value: v }, { el: A.app() });
+    } finally { how = null; }
+  };
+  A.set = (values) => A.put(A.view(), values);
+
+  function encode(v) {
+    const q = new URLSearchParams({ v });
+    if (ADDRESS[v]) {
+      const now = A.vals(v), blank = A.blank(v);
+      for (const k of ADDRESS[v]) {
+        const x = Array.isArray(now[k]) ? now[k].join(' ') : now[k];
+        if (!same(x, blank[k])) q.set(k, x === true ? 'yes' : x === false ? 'no' : x);
+      }
+    }
     return '#' + q.toString();
   }
   function decode() {
-    const h = location.hash.replace(/^#/, '');
-    if (!/(^|&)v=/.test(h)) return null;
-    const q = new URLSearchParams(h);
-    const st = {};
-    for (const [k, v] of q) st[k] = /^[[{]/.test(v) ? (() => { try { return JSON.parse(v); } catch { return v; } })() : v;
-    return st;
+    const q = new URLSearchParams(location.hash.replace(/^#/, ''));
+    const v = q.get('v');
+    if (!v || !(v in A.views)) return null;
+    const values = A.blank(v);
+    for (const [k, x] of q) if (k in values) values[k] = A.fields(v).get(k).type === 'toggle' ? x === 'yes' : x;
+    return { v, values };
   }
-  A.go = (v, params = {}, how = 'push') => {
-    const prev = A.state;
-    const { v: _drop, ...clean } = params || {};
-    const st = { v, ...clean };
-    if (prev.v !== v) A.views[prev.v]?.hide?.();
-    A.state = st;
-    document.body.setAttribute('data-view', v);
-    const tab = v === 'screen' ? 'screens' : v;
-    for (const b of A.$$('.tabs > button')) {
-      if (b.dataset.to === tab) b.setAttribute('aria-current', 'page');
-      else b.removeAttribute('aria-current');
+  const sig = (v) => { const el = A.part(v); return [...A.fields(v).keys()].map((k) => el.getAttribute('data-' + k) ?? '\u0000').join('\u0001'); };
+
+  // Draw what the values say. Runs after every change to the page's parts, by
+  // a person, by undo, by another tab or by an agent; does nothing when the
+  // view and its values are what is already drawn.
+  let drawn = { v: null, sig: '' };
+  A.sync = () => {
+    if (!D.core) return;
+    const v = A.view(), s = sig(v);
+    if (v !== drawn.v || s !== drawn.sig) {
+      const prev = drawn.v;
+      drawn = { v, sig: s };
+      if (prev !== v) {
+        if (prev) A.views[prev]?.hide?.();
+        A.imgDemote();
+        for (const b of A.$$('.tabs > button')) {
+          if (b.dataset.marbleDo === 'set view=' + (v === 'screen' ? 'screens' : v)) b.setAttribute('aria-current', 'page');
+          else b.removeAttribute('aria-current');
+        }
+      }
+      const h = how || (prev && prev !== v ? 'push' : 'replace');
+      const url = location.pathname + location.search + encode(v);
+      if (h !== 'none') try { history[h === 'push' && url !== location.pathname + location.search + location.hash ? 'pushState' : 'replaceState'](null, '', url); } catch {}
+      A.views[v]?.show?.(prev);
     }
-    const url = location.pathname + location.search + encode(st);
-    try {
-      if (how === 'push' && url !== location.pathname + location.search + location.hash) history.pushState(st, '', url);
-      else history.replaceState(st, '', url);
-    } catch {}
-    try { localStorage.setItem('dpd-last', JSON.stringify(st)); } catch {}
-    A.imgDemote();
-    A.views[v]?.show?.(st, prev);
+    A.press();
+    A.paintMarks?.();
+    A.paintTray?.();
   };
-  // a view updating its own parameters (a filter, a tab) replaces the entry
-  A.set = (params) => { const { v, ...rest } = A.state; A.go(v, { ...rest, ...params }, 'replace'); };
-  A.act.view = (el) => A.go(el.dataset.to, A.views[el.dataset.to]?.remember?.() || {});
-  addEventListener('popstate', (e) => {
-    const st = e.state || decode();
-    if (st?.v) A.go(st.v, { ...st, v: undefined }, 'none');
-  });
+  document.addEventListener('marble:records', A.sync);
+  // a button that sets a value is pressed while the value is the one it sets
+  A.press = (root = document) => {
+    for (const b of root.querySelectorAll('[data-marble-do^="set "], [data-marble-do^="toggle "]')) {
+      if (b.parentElement.matches('.tabs')) continue;
+      const el = b.closest('[data-marble-part]');
+      const [verb, arg] = b.dataset.marbleDo.split(' ');
+      const [k, x] = arg.split('=');
+      const on = String(verb === 'toggle' ? el.hasAttribute('data-' + k) : el.getAttribute('data-' + k) === x);
+      if (b.getAttribute('aria-pressed') !== on) b.setAttribute('aria-pressed', on);
+    }
+  };
+  // the small numbers beside a view's own controls: { 'show all-screens': 1576 }
+  A.counts = (v, map) => {
+    for (const el of A.part(v).querySelectorAll('[data-count]')) {
+      const x = map[el.dataset.count];
+      const t = x == null ? '' : typeof x === 'number' ? A.n(x) : x;
+      if (el.textContent !== t) el.textContent = t;
+    }
+  };
+  // options drawn from the data, in a select bound to a value
+  A.options = (sel, html, value) => {
+    if (sel._html !== html) { sel._html = html; sel.innerHTML = html.replaceAll('<option', '<option data-marble-transient'); }
+    if (sel.value !== String(value ?? '')) sel.value = value ?? '';
+  };
+  addEventListener('popstate', () => { const st = decode(); if (st) A.go(st.v, st.values, 'none'); });
 
   // ---- start
   A.ready = {};
@@ -322,22 +432,19 @@
       }
       const core = await A.get('core.json');
       index(core);
-      const snap = $('.top .snap');
-      if (snap) snap.textContent = `${A.n(D.screens.length)} screens · copied ${core.built.slice(0, 10)}`;
       A.ready.core = Promise.resolve();
       A.ready.labels = A.get('labels.json').then((x) => { D.labels = x.labels; });
       A.ready.trees = A.get('trees.json').then((t) => { D.trees = t; regionCache.clear(); });
       A.ready.shapes = Promise.all([A.ready.labels, A.ready.trees]);
       A.ready.shapes.then(() => document.dispatchEvent(new CustomEvent('dpd:shapes')), () => {});
-      let st = decode();
-      if (!st) { try { st = JSON.parse(localStorage.getItem('dpd-last') || 'null'); } catch {} }
-      if (!st?.v || !(st.v in A.views)) st = { v: 'overview' };
-      A.go(st.v, { ...st, v: undefined }, 'replace');
+      const st = decode();
+      if (st) A.go(st.v, st.values, 'replace');
+      A.sync();
     } catch (e) {
       paintStatus(e.message);
-      const ov = $('.view[data-v="overview"] .vbody');
+      const ov = $('.v-overview .vbody');
       if (ov) ov.innerHTML = `<div class="page"><p class="err">${esc(e.message)} This app reads its data from the folder “Design Patterns Dataset data” beside it.</p></div>`;
-      document.body.setAttribute('data-view', 'overview');
+      A.app().setAttribute('data-view', 'overview');
     }
   };
   A.need = (...names) => Promise.all(names.map((n) => A.ready[n] || Promise.reject(new Error('not started'))));
@@ -352,13 +459,13 @@
 
   A.ORDER = ORDER;
   const start = () => {
-    if (window.marble?.pageOnly) window.marble.pageOnly('data-view', 'aria-current', 'aria-pressed', 'data-sel', 'data-hot');
+    if (window.marble?.pageOnly) window.marble.pageOnly('aria-current', 'aria-pressed', 'data-sel', 'data-hot', 'data-filters', 'data-off');
     A.boot();
   };
   // Start once the page is parsed (so every view's script has registered)
   // and the carrier is here; a page opened with no host still reads its data.
   let started = false;
-  const go = () => { if (!started) { started = true; start(); } };
+  const go = () => { if (!started && window.marbleRecords) { started = true; start(); } };
   const parsed = () => {
     if (window.marble) go();
     else {

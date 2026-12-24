@@ -25,7 +25,7 @@ The app reads its data from a folder beside it named `Design Patterns Dataset da
 
 **Proposals** lists the raters' suggestions for entries the codebook lacks, grouped as the dashboard groups them, with the regions each was made on.
 
-**Marks** holds what you star (screens, regions, entries, subtrees, searches, comparisons) with a note. Marks are the only thing the app saves, and they are saved in the `.mrbl` file itself.
+**Marks** holds what you star (screens, regions, entries, subtrees, searches, comparisons) with a note. Marks, their notes and the comparison tray are saved in the `.mrbl` file itself. So are the view you are on, its filters and what is open, which each tab keeps for itself.
 
 ## Making the data
 
@@ -45,6 +45,15 @@ In Marble, the About sheet has a "Copy the latest data" button that runs both st
 
 ## Changing the app
 
-The `.mrbl` is assembled from `src/`, which has one stylesheet or script per part, each with a fixed id. Run `python3 -I src/assemble.py` after editing them. It keeps whatever is in Marks. Write over the file only while nobody has it open in Marble; on an open page, change it with Marble's own edits.
+The app is written in the Marble 0.4 language. Each view is a part that declares its own values (`data-marble-part` in `src/body.html`): the gallery's filters, the screen and region that are open, the codebook entry, the subtree being searched for. A button or field that changes a value names it (`data-marble-do`, `data-marble-field`), and Marble's runtime saves it, undoes it and keeps its rules, such as four regions at most in the tray. The scripts only draw the dataset from those values, so an edit to a value from anywhere, including an agent's, moves the page.
+
+The `.mrbl` is assembled from `src/`, which has one stylesheet or script per part, each with a fixed id. Edit those, then run:
+
+```sh
+python3 -I src/assemble.py
+npx @bdhmin/marble parts check "Design Patterns Dataset.mrbl"
+```
+
+Assembling keeps the marks, the tray and the runtime that are in the file. Reload any tab that has the page open afterwards, since an open page keeps running its old scripts.
 
 The interface follows the Marble drive's design system. Its ideas for review and tree work came from other scientists' interfaces found through AstaUI, and the About sheet credits each one.

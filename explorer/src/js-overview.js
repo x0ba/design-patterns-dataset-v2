@@ -35,35 +35,35 @@
     const hit = (text) => words.every((w) => text.includes(w));
     if (!words.length) {
       for (const v of [['Overview', 'overview'], ['Screens', 'screens'], ['Codebook', 'codebook'], ['Trees', 'trees'], ['Agreement', 'agreement'], ['Proposals', 'proposals'], ['Marks', 'marks']])
-        out.push({ g: 'Go to', t: v[0], run: () => A.go(v[1], A.views[v[1]]?.remember?.() || {}) });
+        out.push({ g: 'Go to', t: v[0], run: () => A.go(v[1]) });
       return out;
     }
     if (/^\d+$/.test(q) && D.byId.has(+q)) {
       const s = D.byId.get(+q);
-      out.push({ g: 'Screens', t: `Screen ${s.id}: ${A.screenName(s)}`, m: s.repo, run: () => A.go('screen', { id: s.id }) });
+      out.push({ g: 'Screens', t: `Screen ${s.id}: ${A.screenName(s)}`, m: s.repo, run: () => A.openRef('screen', s.id) });
     }
     let n = 0;
     for (const b of D.book) {
       if (n >= 6) break;
-      if (hit(norm(b.name + ' ' + b.id))) { n++; out.push({ g: 'Entries', t: b.name, m: `${A.LEVELS[b.level]} · ${A.plural(b.screens, 'screen')}`, l: b.level, run: () => A.go('codebook', { e: b.id }) }); }
+      if (hit(norm(b.name + ' ' + b.id))) { n++; out.push({ g: 'Entries', t: b.name, m: `${A.LEVELS[b.level]} · ${A.plural(b.screens, 'screen')}`, l: b.level, run: () => A.openEntry(b.id) }); }
     }
     n = 0;
     for (const s of D.screens) {
       if (n >= 8) break;
       const text = norm(`${s.title} ${s.repo} ${s.route} ${s.topic} ${s.source ? s.source[1] + ' ' + s.source[2] : ''}`);
-      if (hit(text)) { n++; out.push({ g: 'Screens', t: A.screenName(s), m: `${s.repo}${s.route && s.route !== '/' ? ' ' + s.route : ''}`, run: () => A.go('screen', { id: s.id }) }); }
+      if (hit(text)) { n++; out.push({ g: 'Screens', t: A.screenName(s), m: `${s.repo}${s.route && s.route !== '/' ? ' ' + s.route : ''}`, run: () => A.openRef('screen', s.id) }); }
     }
     if (D.trees) {
       n = 0;
       D.trees.rep.forEach((r, i) => {
-        if (n < 5 && hit(norm(r[0]))) { n++; out.push({ g: 'Repeated subtrees', t: r[0], m: `${r[1]} times on ${r[2]} screens`, run: () => A.go('trees', { t: 'repeats', r: i }) }); }
+        if (n < 5 && hit(norm(r[0]))) { n++; out.push({ g: 'Repeated subtrees', t: r[0], m: `${r[1]} times on ${r[2]} screens`, run: () => A.openRef('subtree', i) }); }
       });
     }
     if (D.props) {
       n = 0;
       for (const p of D.props) {
         if (n >= 5) break;
-        if (hit(norm(p[1] + ' ' + p[2]))) { n++; out.push({ g: 'Proposals', t: p[1], m: `${p[3]} · ${A.plural(p[5], 'screen')}`, run: () => A.go('proposals', { p: p[0] }) }); }
+        if (hit(norm(p[1] + ' ' + p[2]))) { n++; out.push({ g: 'Proposals', t: p[1], m: `${p[3]} · ${A.plural(p[5], 'screen')}`, run: () => A.openRef('proposal', p[0]) }); }
       }
     }
     return out;
@@ -103,9 +103,9 @@
   A.act['palette-pick'] = (el) => { const it = items[+el.dataset.i]; A.palette.close(); it?.run(); };
 
   // ---------------------------------------------------------------- overview
-  const root = () => document.querySelector('.view[data-v="overview"] .vbody');
+  const root = () => document.querySelector('.v-overview .vbody');
   function stat(big, line, act, data = '') {
-    return `<${act ? `button data-act="${act}" ${data}` : 'div'} class="stat"><b>${big}</b><span>${line}</span></${act ? 'button' : 'div'}>`;
+    return `<button data-act="${act}" ${data} class="stat"><b>${big}</b><span>${line}</span></button>`;
   }
   function draw() {
     const el = root();
@@ -177,10 +177,11 @@
         `<button class="btn quiet more" data-act="view" data-to="trees">All ${D.trees.rep.length} repeated subtrees</button>`;
     }, () => {});
   }
-  A.act['ov-origin'] = (el) => A.go('screens', { origin: el.dataset.o });
-  A.act['ov-alpha'] = (el) => A.go('screens', { alo: el.dataset.lo, ahi: el.dataset.hi, sort: 'alpha' });
-  A.act['open-entry'] = (el) => A.go('codebook', { e: el.dataset.e });
-  A.act['open-repeat'] = (el) => A.go('trees', { t: 'repeats', r: el.dataset.r });
+  A.act.view = (el) => A.go(el.dataset.to);
+  A.act['ov-origin'] = (el) => A.go('screens', { ...A.blank('screens'), from: [A.originKey(+el.dataset.o)] });
+  A.act['ov-alpha'] = (el) => A.go('screens', { ...A.blank('screens'), 'alpha-from': el.dataset.lo, 'alpha-to': el.dataset.hi, order: 'least-agreement-first' });
+  A.act['open-entry'] = (el) => A.openEntry(el.dataset.e);
+  A.act['open-repeat'] = (el) => A.openRef('subtree', el.dataset.r);
 
   A.views.overview = {
     show() {

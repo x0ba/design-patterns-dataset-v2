@@ -278,4 +278,16 @@
         <span class="bn">${r.text ?? A.n(r.n)}</span>
       </${r.act ? 'button' : 'span'}></li>`).join('')}</ul>`;
   };
+
+  // after any change to the page: stars say whether the thing is in the list
+  A.paintMarks = () => {
+    for (const b of document.querySelectorAll('button.star[data-kind]')) {
+      const on = A.isMarked(b.dataset.kind, b.dataset.ref);
+      if (b.getAttribute('aria-pressed') === String(on)) continue;
+      b.setAttribute('aria-pressed', String(on));
+      const w = b.querySelector('.w');
+      if (w) w.textContent = on ? 'Starred' : 'Star';
+    }
+    if (A.view() === 'marks') A.views.marks?.decorate?.();
+  };
 })();

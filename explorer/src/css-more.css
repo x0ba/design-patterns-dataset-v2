@@ -2,7 +2,11 @@
   .trees { display: grid; grid-template-rows: auto minmax(0, 1fr); height: 100%; min-height: 0; }
   .trtabs { margin: .6rem 1.25rem; justify-self: start; }
   .trbody { min-height: 0; border-top: 1px solid var(--line); }
-  .trbody > .pane { height: 100%; }
+  .trbody > .tb { display: none; height: 100%; }
+  .v-trees[data-tab="repeats"] .t-repeats { display: grid; }
+  .v-trees[data-tab="map"] .t-map { display: grid; }
+  .v-trees[data-tab="find"] .t-find, .v-trees[data-tab="compare"] .t-compare { display: block; }
+  .d-qacts { display: contents; }
   .split.trsplit { grid-template-columns: 22rem minmax(0, 1fr); }
   .replist { padding: 1rem .75rem 3rem; display: flex; flex-direction: column; gap: .6rem; }
   .replist > p { margin: 0; }
@@ -19,6 +23,7 @@
   .qfoot { display: flex; align-items: center; gap: .5rem; margin-top: .6rem; padding-top: .6rem; border-top: 1px solid var(--line); flex-wrap: wrap; }
   .rsum { display: flex; align-items: center; gap: .75rem; flex-wrap: wrap; margin: 1.25rem 0 .9rem; }
   .rsum .seg { margin-left: auto; }
+  .rsum:has(.d-found:empty) .seg { display: none; }
   .page.wide { max-width: 100rem; }
   .chead { display: flex; align-items: flex-start; gap: 1rem; flex-wrap: wrap; }
   .chead > div:first-child { flex: 1; min-width: 16rem; }
@@ -45,13 +50,14 @@
   .cpick h3 { margin: 0; }
   .thr { display: flex; align-items: center; gap: .6rem; font-size: 13px; }
   .thr input { flex: 1; max-width: 14rem; accent-color: var(--accent-ink); }
-  .mapwrap { position: relative; height: 100%; display: grid; grid-template-rows: auto minmax(0, 1fr); }
+  .mapwrap { position: relative; height: 100%; grid-template-rows: auto minmax(0, 1fr); }
   .maptools { display: flex; align-items: center; gap: .9rem; padding: .6rem 1.25rem; flex-wrap: wrap; border-bottom: 1px solid var(--line); }
   .maptools > .small { max-width: 34rem; }
   .mlegend { display: flex; gap: .8rem; flex-wrap: wrap; font-size: 12.5px; color: var(--muted); }
   .mlegend span { display: inline-flex; align-items: center; gap: .35rem; }
   .mlegend i { width: 9px; height: 9px; border-radius: 50%; display: inline-block; }
   .mlegend i.st { border-radius: 2px; margin-right: -.3rem; }
+  .mapbox { position: relative; min-height: 0; }
   canvas.map { width: 100%; height: 100%; display: block; cursor: crosshair; touch-action: none; background: var(--card); }
   .mtip { position: absolute; z-index: 4; width: 240px; padding: .5rem; display: grid; gap: .15rem; pointer-events: none; background: var(--card); border: 1px solid var(--line); border-radius: var(--r); box-shadow: var(--shadow-lift); font-size: 13px; }
   .mtip img { width: 100%; aspect-ratio: 16 / 10; object-fit: cover; border-radius: 6px; background: var(--paper-3); }
@@ -92,12 +98,14 @@
   .prows .muted { overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
 
   /* ---------------------------------------------------------------- marks */
-  .view[data-v="marks"] { overflow: auto; }
+  .v-marks { overflow: auto; }
   .marks-head { max-width: 52rem; margin: 0 auto; padding: 1.75rem 2rem 0; }
   .marks-head p { margin: .2rem 0 0; color: var(--muted); }
   ol.marks { list-style: none; max-width: 52rem; margin: 1rem auto 4rem; padding: 0 2rem; display: grid; gap: .6rem; }
   li.mark { border: 1px solid var(--line); border-radius: var(--r); background: var(--card); padding: .6rem .7rem; }
-  .mk-head { display: flex; align-items: flex-start; gap: .5rem; }
+  .v-marks:has(li.mark) .mk-empty { display: none; }
+  li.mark { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: .5rem; align-items: start; }
+  .mk-pic:empty { display: none; }
   .mk-open { appearance: none; border: 0; background: none; padding: 0; text-align: left; display: flex; gap: .8rem; align-items: flex-start; flex: 1; min-width: 0; }
   .mk-t { display: grid; min-width: 0; }
   .mk-t b { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -105,7 +113,7 @@
   .mthumb { position: relative; display: block; width: 120px; aspect-ratio: 16 / 10; border-radius: 6px; overflow: hidden; background: var(--c, var(--paper-3)); box-shadow: 0 0 0 1px var(--line); flex: none; }
   .mthumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
   .mthumb img:not([src]) { visibility: hidden; }
-  .mk-note { margin: .45rem 0 0; padding: .3rem .45rem; border-radius: var(--r-text); color: var(--ink); min-height: 1.6em; white-space: pre-wrap; }
+  .mk-note { grid-column: 1 / -1; margin: .45rem 0 0; padding: .3rem .45rem; border-radius: var(--r-text); color: var(--ink); min-height: 1.6em; white-space: pre-wrap; }
   .mk-note:empty::before { content: "Add a note"; color: var(--placeholder); }
   .mk-note:hover { background: var(--paper-2); }
   .mk-note:focus { outline: 2px solid var(--accent); outline-offset: 0; background: var(--accent-soft); }
@@ -149,8 +157,8 @@
     .split.one { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto; overflow: auto; }
     .split.one .viewer { min-height: auto; }
     .split.one .stage { min-height: 0; }
-    .split.one .stage[data-zoom="fit"] { container: none; }
-    .split.one .stage[data-zoom="fit"] .pic { width: 100%; }
+    .v-screen[data-zoom="fit"] .split.one .stage { container: none; }
+    .v-screen[data-zoom="fit"] .split.one .stage .pic { width: 100%; }
     .panel { border-left: 0; border-top: 1px solid var(--line); }
     .pbody { overflow: visible; }
     .two, .lvcols, .cpair, .cpicks { grid-template-columns: minmax(0, 1fr); gap: 1.25rem; }
@@ -162,7 +170,10 @@
     .bars .br { grid-template-columns: minmax(6rem, 9rem) 1fr 3.6rem; }
     .stats { grid-template-columns: 1fr 1fr; }
     .stat b { font-size: 21px; }
-    .shead { flex-wrap: wrap; }
+    .shead { flex-wrap: wrap; row-gap: .1rem; }
+    .stitle { order: -1; flex: 1 0 100%; padding: .2rem .4rem; }
+    .vtools .seg { max-width: 100%; overflow-x: auto; scrollbar-width: none; }
+    .vtools .seg > button { white-space: nowrap; }
     .rhead { padding: .6rem .8rem; }
     .rtools { margin-left: 0; }
     .gscroll { padding: 12px; }

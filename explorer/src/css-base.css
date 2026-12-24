@@ -48,11 +48,11 @@
   [hidden] { display: none !important; }
   body {
     margin: 0; height: calc(100dvh - var(--marble-shell-top, 0px)); overflow: hidden;
-    display: grid; grid-template-rows: auto minmax(0, 1fr);
     background: var(--paper); color: var(--ink);
     font: 14px/1.5 var(--ui); -webkit-font-smoothing: antialiased;
     font-variant-numeric: tabular-nums;
   }
+  .app { display: grid; grid-template-rows: auto minmax(0, 1fr); height: 100%; }
   button, input, select, textarea { font: inherit; color: inherit; }
   button { cursor: pointer; }
   :focus-visible { outline: 2px solid var(--accent-ink); outline-offset: 2px; }
@@ -132,18 +132,19 @@
   .lvt { font-size: 12px; color: var(--muted); }
 
   /* ------------------------------------------------------------------ views
-     One view at a time, by the page-only body[data-view]. Each view owns its
+     One view at a time: the one the page's part names (.app[data-view]). Each view owns its
      scrolling; the page itself never scrolls. */
   main.views { min-height: 0; position: relative; }
   .view { display: none; height: 100%; min-height: 0; }
-  body[data-view="overview"] .view[data-v="overview"],
-  body[data-view="screens"] .view[data-v="screens"],
-  body[data-view="screen"] .view[data-v="screen"],
-  body[data-view="codebook"] .view[data-v="codebook"],
-  body[data-view="trees"] .view[data-v="trees"],
-  body[data-view="agreement"] .view[data-v="agreement"],
-  body[data-view="proposals"] .view[data-v="proposals"],
-  body[data-view="marks"] .view[data-v="marks"] { display: block; }
+  .app[data-view="overview"] .v-overview,
+  .app[data-view="screens"] .v-screens,
+  .app[data-view="screen"] .v-screen,
+  .app[data-view="codebook"] .v-codebook,
+  .app[data-view="trees"] .v-trees,
+  .app[data-view="agreement"] .v-agreement,
+  .app[data-view="proposals"] .v-proposals,
+  .app[data-view="marks"] .v-marks { display: block; }
+  [data-off] { display: none !important; }
   .vbody { height: 100%; min-height: 0; }
   .scroll { overflow: auto; overscroll-behavior: contain; min-height: 0; }
   .split { display: grid; height: 100%; min-height: 0; }

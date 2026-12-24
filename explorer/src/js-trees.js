@@ -16,9 +16,10 @@
   const A = (window.DPD = window.DPD || {});
   const esc = (s) => A.esc(s);
   const D = A.D;
-  const root = () => document.querySelector('.view[data-v="trees"] .vbody');
-  let T = { t: 'repeats', r: 0, rq: '', rs: 'count', q: null, partial: false, a: null, b: null, thr: 20, mf: 'all', color: 'origin', from: '' };
-  let lastFind = null;
+  const root = () => A.part('trees');
+  let T = {};         // the trees' own values, as their part holds them
+  let Q = null;       // the search in the builder, read from T.query
+  let foundN = 60;    // how many results are drawn so far
 
   // ---- a query as a small outline
   A.miniTree = (q, big = false) => {
@@ -67,29 +68,27 @@
 
   // ---------------------------------------------------------------- repeats
   function repRows() {
-    const w = T.rq.toLowerCase().split(/\s+/).filter(Boolean);
+    const w = T.search.toLowerCase().split(/\s+/).filter(Boolean);
     const rows = D.trees.rep.map((r, i) => ({ r, i, q: A.q(r[3]) })).filter(({ r }) => w.every((x) => r[0].toLowerCase().includes(x)));
-    const key = { count: (x) => -x.r[1], screens: (x) => -x.r[2], size: (x) => -A.qSize(x.q) * 1000 - x.r[1] }[T.rs];
+    const key = { 'most-often': (x) => -x.r[1], 'most-screens': (x) => -x.r[2], largest: (x) => -A.qSize(x.q) * 1000 - x.r[1] }[T.order];
     return rows.sort((a, b) => key(a) - key(b));
   }
   function repeats(el) {
     const rows = repRows();
-    const cur = D.trees.rep[T.r] ? +T.r : rows[0]?.i ?? 0;
+    const cur = D.trees.rep[T.repeat] ? T.repeat : rows[0]?.i ?? 0;
     const r = D.trees.rep[cur];
-    el.innerHTML = `<div class="split trsplit"><aside class="pane rail replist">
-        <label class="fsearch">${A.icon('search')}<input class="field" data-in="tr-rq" placeholder="Find a subtree by an entry in it" value="${esc(T.rq)}"></label>
-        <div class="seg wide">${[['count', 'Most often'], ['screens', 'Most screens'], ['size', 'Largest']].map(([k, l]) => `<button data-act="tr-rs" data-k="${k}" aria-pressed="${T.rs === k}">${l}</button>`).join('')}</div>
-        <p class="small faint">${A.plural(rows.length, 'repeated subtree')}</p>
-        <ol class="reps">${rows.map(({ r, i, q }) => `<li${i === cur ? ' aria-current="true"' : ''}><button data-act="tr-rep" data-r="${i}">${A.miniTree(q)}<span class="rc"><b>${r[1]}</b><span class="faint">on ${r[2]}</span></span></button></li>`).join('')}</ol>
-      </aside><section class="pane sheet repdetail"></section></div>`;
+    A.counts('trees', { repeats: A.plural(rows.length, 'repeated subtree') });
+    el.querySelector('.reps').innerHTML = rows.map(({ r, i, q }) => `<li${i === cur ? ' aria-current="true"' : ''}><button data-act="tr-rep" data-r="${i}">${A.miniTree(q)}<span class="rc"><b>${r[1]}</b><span class="faint">on ${r[2]}</span></span></button></li>`).join('') || '<li class="empty pad">No repeated subtree has that entry.</li>';
     A.reveal(el.querySelector('.replist'), el.querySelector('.reps [aria-current]'));
-    if (r) repDetail(el.querySelector('.repdetail'), r, cur);
+    T.repeat = cur;
+    const box = el.querySelector('.repdetail');
+    if (r && box.dataset.r !== String(cur)) { box.dataset.r = cur; repDetail(box, r, cur); }
   }
   function repDetail(box, r, i) {
     const q = A.q(r[3]);
     const res = A.searchAll(q);
     box.innerHTML = `<div class="page">
-      <header class="ehead"><div><h2>${esc(r[0])}</h2><p class="sub">${r[1]} times on ${r[2]} screens, as the pattern miner counted it. The matcher here finds it ${A.n(res.occurrences)} times on ${A.plural(res.screens, 'screen')}.</p></div>${A.starBtn('repeat', String(i), r[0])}</header>
+      <header class="ehead"><div><h2>${esc(r[0])}</h2><p class="sub">${r[1]} times on ${r[2]} screens, as the pattern miner counted it. The matcher here finds it ${A.n(res.occurrences)} times on ${A.plural(res.screens, 'screen')}.</p></div>${A.starBtn('subtree', String(i), r[0])}</header>
       <div class="qbig">${A.miniTree(q, true)}</div>
       <div class="acts"><button class="btn" data-act="tr-refine" data-r="${i}">${A.icon('tree')}Refine this as a search</button><button class="btn" data-act="tr-map-hl" data-r="${i}">Show on the map</button></div>
       <div class="two">
@@ -121,24 +120,16 @@
   }
   const at = (q, path) => (path ? path.split('.').reduce((n, i) => n.kids[+i], q) : q);
   function find(el) {
-    if (!T.q) T.q = { e: D.byEntry.get('card')?.i ?? 0, deep: false, kids: [{ e: D.byEntry.get('badge')?.i ?? 1, kids: [], deep: false }] };
-    const q = T.q;
-    const res = A.searchAll(q, { partial: T.partial });
-    lastFind = res;
+    const q = Q;
+    const res = A.searchAll(q, { partial: T['near-misses'] });
     const full = res.hits.filter((h) => h.full);
     const near = res.hits.filter((h) => !h.full);
     const ref = JSON.stringify(A.qArr(q));
-    el.innerHTML = `<div class="pane sheet findpane"><div class="page">
-      <header class="ehead"><div><h2>Find screens that contain a subtree</h2><p class="sub">Start from an entry, then say what it holds. Every screen whose tree has that shape is listed, with the matched regions shaded.</p></div></header>
-      <div class="qed"><ol class="qtree">${editor(q)}</ol>
-        <div class="qfoot"><button class="chip" data-act="tr-partial" aria-pressed="${T.partial}">Include near misses</button>
-        ${A.starBtn('query', ref, A.qName(q))}${T.from ? `<button class="btn quiet" data-act="tr-from">${A.icon('back')}Back to the screen it came from</button>` : ''}</div></div>
-      <p class="rsum"><b>${res.screens ? `Found ${A.n(res.occurrences)} times on ${A.plural(res.screens, 'screen')}` : 'No screen has this exact shape'}</b>${near.length ? ` · ${A.plural(near.length, 'near miss', 'near misses')}` : ''}
-        ${res.screens ? `<span class="seg sm">${[['grid', 'Screens'], ['aligned', 'Lined up']].map(([k, l]) => `<button data-act="tr-fv" data-k="${k}" aria-pressed="${(T.fv || 'grid') === k}">${l}</button>`).join('')}</span>` : ''}</p>
-      <div class="fres"></div>
-    </div></div>`;
+    el.querySelector('.qtree').innerHTML = editor(q);
+    el.querySelector('.d-qacts').innerHTML = `${A.starBtn('search', ref, A.qName(q))}${T.from ? `<button class="btn quiet" data-act="tr-from">${A.icon('back')}Back to the screen it came from</button>` : ''}`;
+    el.querySelector('.d-found').innerHTML = `<b>${res.screens ? `Found ${A.n(res.occurrences)} times on ${A.plural(res.screens, 'screen')}` : 'No screen has this exact shape'}</b>${near.length ? ` · ${A.plural(near.length, 'near miss', 'near misses')}` : ''}`;
     const box = el.querySelector('.fres');
-    const show = (T.fv || 'grid') === 'aligned' ? `<div class="crops aligned">${aligned(full, 80)}</div>` : `<div class="tgrid">${full.slice(0, T.fn || 60).map((h) => tileFor(h)).join('')}</div>${full.length > (T.fn || 60) ? `<button class="btn more" data-act="tr-fmore">Show more of ${A.n(full.length)}</button>` : ''}`;
+    const show = T.layout === 'lined-up' ? `<div class="crops aligned">${aligned(full, 80)}</div>` : `<div class="tgrid">${full.slice(0, foundN).map((h) => tileFor(h)).join('')}</div>${full.length > foundN ? `<button class="btn more" data-act="tr-fmore">Show more of ${A.n(full.length)}</button>` : ''}`;
     box.innerHTML = show + (near.length ? `<h3 class="mtop">Near misses <span class="faint">ranked by how much of the subtree they have</span></h3><div class="tgrid">${near.slice(0, 30).map((h) => tileFor(h)).join('')}</div>` : '');
     A.lastHits = res.hits;
     A.watch(box);
@@ -149,7 +140,7 @@
     return A.tile(h.s, {
       act: 'tr-open', extra: ` data-k="${h.occ[0][0]}"`,
       overlay: A.overlay(R, { only, cls: 'hl' }),
-      meta2: h.full ? (h.occ.length > 1 ? `${h.occ.length} occurrences` : 'One occurrence') : `${h.n} of ${A.qSize(T.q)} parts`,
+      meta2: h.full ? (h.occ.length > 1 ? `${h.occ.length} occurrences` : 'One occurrence') : `${h.n} of ${A.qSize(Q)} parts`,
     });
   }
 
@@ -171,22 +162,22 @@
     if (sa) {
       const nb = D.trees.nb[sa.i] || [];
       const rows = [];
-      for (let i = 0; i < nb.length; i += 2) if (nb[i + 1] >= T.thr) rows.push([D.screens[nb[i]], nb[i + 1]]);
+      for (let i = 0; i < nb.length; i += 2) if (nb[i + 1] >= T.alike) rows.push([D.screens[nb[i]], nb[i + 1]]);
       near = `<h3>Most alike to ${esc(A.screenName(sa))}</h3>
-        <label class="thr"><span>At least</span><input type="range" min="0" max="80" step="5" value="${T.thr}" data-in="tr-thr"><b>${T.thr}% alike</b></label>
+        <label class="thr"><span>At least</span><input type="range" min="0" max="80" step="5" value="${T.alike}" data-in="tr-alike"><b>${T.alike}% alike</b></label>
         <div class="tgrid sm">${rows.slice(0, 24).map(([s, sc]) => A.tile(s, { act: 'tr-cpick', extra: ` data-side="${side}"`, meta2: `${sc}% alike` })).join('') || '<p class="empty">None this alike. Lower the bar.</p>'}</div>`;
     }
     const starred = [...document.querySelectorAll('ol.marks li.mark[data-kind="screen"]')].map((li) => D.byId.get(+li.dataset.ref)).filter(Boolean);
     return `<div class="cpick"><h3>${side === 'a' ? 'First screen' : 'Second screen'}</h3>
-      <label class="fsearch"><input class="field" data-in="tr-cnum" data-side="${side}" placeholder="Screen number, then Enter" inputmode="numeric"></label>
+      <label class="fsearch"><input class="field" data-num data-side="${side}" placeholder="Screen number, then Enter" aria-label="Screen number" inputmode="numeric"><span class="err small"></span></label>
       ${starred.length ? `<h4>Starred</h4><div class="tgrid sm">${starred.slice(0, 12).map((s) => A.tile(s, { act: 'tr-cpick', extra: ` data-side="${side}"` })).join('')}</div>` : ''}
       ${near}
       ${!sa && !starred.length ? '<p class="faint small">Open a screen and press “Compare trees”, or type a screen number.</p>' : ''}</div>`;
   }
   function compare(el) {
-    const sa = T.a ? D.byId.get(+T.a) : null, sb = T.b ? D.byId.get(+T.b) : null;
+    const sa = D.byId.get(T.left) || null, sb = D.byId.get(T.right) || null;
     if (!sa || !sb) {
-      el.innerHTML = `<div class="pane sheet"><div class="page"><h2>Compare two screens’ trees</h2><p class="sub">Regions that sit in the same place in both trees pair up and carry the same number.</p><div class="cpicks">${sa ? `<div class="cpick">${A.tile(sa, { act: 'tr-cclear', extra: ' data-side="a"', meta2: 'Press to change' })}</div>` : picker('a', null)}${sb ? `<div class="cpick">${A.tile(sb, { act: 'tr-cclear', extra: ' data-side="b"', meta2: 'Press to change' })}</div>` : picker('b', T.a)}</div></div></div>`;
+      el.innerHTML = `<div class="page"><h2>Compare two screens’ trees</h2><p class="sub">Regions that sit in the same place in both trees pair up and carry the same number.</p><div class="cpicks">${sa ? `<div class="cpick">${A.tile(sa, { act: 'tr-cclear', extra: ' data-side="a"', meta2: 'Press to change' })}</div>` : picker('a', null)}${sb ? `<div class="cpick">${A.tile(sb, { act: 'tr-cclear', extra: ' data-side="b"', meta2: 'Press to change' })}</div>` : picker('b', T.left)}</div></div>`;
       A.watch(el);
       return;
     }
@@ -197,17 +188,17 @@
     pairs.forEach((p, i) => rows.push({ kind: p[2] ? 'same' : 'relabel', a: ra[p[0]], b: rb[p[1]], n: i + 1 }));
     for (const r of ra) if (!inA.has(r.k)) rows.push({ kind: 'onlyA', a: r });
     for (const r of rb) if (!inB.has(r.k)) rows.push({ kind: 'onlyB', b: r });
-    const F = { all: () => true, same: (r) => r.kind === 'same', diff: (r) => r.kind === 'relabel', onlyA: (r) => r.kind === 'onlyA', onlyB: (r) => r.kind === 'onlyB' };
+    const F = { all: () => true, same: (r) => r.kind === 'same', relabelled: (r) => r.kind === 'relabel', 'left-only': (r) => r.kind === 'onlyA', 'right-only': (r) => r.kind === 'onlyB' };
     const cnt = Object.fromEntries(Object.keys(F).map((k) => [k, rows.filter(F[k]).length]));
     const cell = (r, side) => (r ? `<span class="mapc" data-k="${r.k}" data-side="${side}"><span class="lv" data-l="${r.level}"></span>${esc(r.name)}</span>` : '<span class="faint">–</span>');
     const nbA = D.trees.nb[sa.i] || [];
-    el.innerHTML = `<div class="pane sheet"><div class="page wide">
-      <header class="chead"><div><h2>${A.pct(score)} of regions pair up</h2><p class="sub">${cnt.same} pairs with the same entry, ${cnt.diff} in the same place with a different label, ${cnt.onlyA} only on the left, ${cnt.onlyB} only on the right.</p></div>
-        <div class="acts"><button class="btn" data-act="tr-swap">${A.icon('swap')}Swap</button>${nbA.length ? `<button class="btn" data-act="tr-cnext">Next most alike to the left</button>` : ''}${A.starBtn('pair', `${sa.id}|${sb.id}`, `${A.screenName(sa)} and ${A.screenName(sb)}`)}</div></header>
+    el.innerHTML = `<div class="page wide">
+      <header class="chead"><div><h2>${A.pct(score)} of regions pair up</h2><p class="sub">${cnt.same} pairs with the same entry, ${cnt.relabelled} in the same place with a different label, ${cnt['left-only']} only on the left, ${cnt['right-only']} only on the right.</p></div>
+        <div class="acts"><button class="btn" data-act="tr-swap">${A.icon('swap')}Swap</button>${nbA.length ? `<button class="btn" data-act="tr-cnext">Next most alike to the left</button>` : ''}${A.starBtn('comparison', `${sa.id}|${sb.id}`, `${A.screenName(sa)} and ${A.screenName(sb)}`)}</div></header>
       <div class="cpair">${screenBox(sa, ra, pairs, 'a')}${screenBox(sb, rb, pairs, 'b')}</div>
-      <section class="sec"><header><h3>Region by region</h3><div class="seg sm">${[['all', 'All'], ['same', 'Same entry'], ['diff', 'Relabelled'], ['onlyA', 'Only left'], ['onlyB', 'Only right']].map(([k, l]) => `<button data-act="tr-mf" data-k="${k}" aria-pressed="${T.mf === k}">${l} <span class="cn">${cnt[k]}</span></button>`).join('')}</div></header>
-        <table class="maptab"><thead><tr><th></th><th>Left</th><th>Right</th></tr></thead><tbody>${rows.filter(F[T.mf] || F.all).map((r) => `<tr data-kind="${r.kind}"><td class="faint">${r.n && r.kind === 'same' ? r.n : ''}</td><td>${cell(r.a, 'a')}</td><td>${cell(r.b, 'b')}</td></tr>`).join('')}</tbody></table>
-      </section></div></div>`;
+      <section class="sec"><header><h3>Region by region</h3><div class="seg sm">${[['all', 'All'], ['same', 'Same entry'], ['relabelled', 'Relabelled'], ['left-only', 'Only left'], ['right-only', 'Only right']].map(([k, l]) => `<button data-marble-do="set rows=${k}" aria-pressed="${T.rows === k}">${l} <span class="cn">${cnt[k]}</span></button>`).join('')}</div></header>
+        <table class="maptab"><thead><tr><th></th><th>Left</th><th>Right</th></tr></thead><tbody>${rows.filter(F[T.rows]).map((r) => `<tr data-kind="${r.kind}"><td class="faint">${r.n && r.kind === 'same' ? r.n : ''}</td><td>${cell(r.a, 'a')}</td><td>${cell(r.b, 'b')}</td></tr>`).join('')}</tbody></table>
+      </section></div>`;
     for (const [side, s] of [['a', sa], ['b', sb]]) A.setImg(el.querySelector(`.cside[data-side="${side}"] img`), s, 'l', 4);
   }
 
@@ -215,12 +206,7 @@
   const M = { scale: 1, x: 0, y: 0, hot: -1, pts: [] };
   const ORIGIN_COL = ['#c08a2e', '#6f8fae', '#4f9372', '#b4533e'];
   function mapView(el) {
-    el.innerHTML = `<div class="mapwrap"><div class="maptools">
-        <span class="small faint">Each dot is a screen, placed by how alike its tree is to the others. Lines join each screen to its nearest neighbour in a spanning tree.</span>
-        <div class="seg sm">${[['origin', 'Origin'], ['alpha', 'Agreement'], ['find', 'Last search']].map(([k, l]) => `<button data-act="tr-color" data-k="${k}" aria-pressed="${T.color === k}">${l}</button>`).join('')}</div>
-        <span class="mlegend">${T.color === 'origin' ? D.core.origins.map((o, i) => `<span><i style="background:${ORIGIN_COL[i]}"></i>${esc(o)}</span>`).join('') : T.color === 'alpha' ? `<span>α low ${[0, 0.25, 0.5, 0.75, 1].map((a) => `<i class="st" style="background:hsl(205 ${20 + a * 45}% ${72 - a * 38}%)"></i>`).join('')}&nbsp; high</span>` : `<span><i style="background:var(--ink)"></i>${A.lastHits ? A.plural(A.lastHits.filter((h) => h.full).length, 'match', 'matches') : 'Run a search first'}</span>`}</span>
-        <button class="btn quiet" data-act="tr-mapfit">Fit</button></div>
-      <canvas class="map"></canvas><div class="mtip" hidden></div></div>`;
+    el.querySelector('.mlegend').innerHTML = T.colour === 'origin' ? D.core.origins.map((o, i) => `<span><i style="background:${ORIGIN_COL[i]}"></i>${esc(o)}</span>`).join('') : T.colour === 'agreement' ? `<span>α low ${[0, 0.25, 0.5, 0.75, 1].map((a) => `<i class="st" style="background:hsl(205 ${20 + a * 45}% ${72 - a * 38}%)"></i>`).join('')}&nbsp; high</span>` : `<span><i style="background:var(--ink)"></i>${A.lastHits ? A.plural(A.lastHits.filter((h) => h.full).length, 'match', 'matches') : 'Run a search first'}</span>`;
     M.pts = [];
     D.trees.map.forEach((p, i) => { if (p) M.pts.push({ i, x: p[0], y: p[1] }); });
     drawMap();
@@ -253,14 +239,14 @@
     }
     g.stroke();
     g.globalAlpha = 1;
-    const hits = T.color === 'find' && A.lastHits ? new Set(A.lastHits.filter((h) => h.full).map((h) => h.s.i)) : null;
+    const hits = T.colour === 'search' && A.lastHits ? new Set(A.lastHits.filter((h) => h.full).map((h) => h.s.i)) : null;
     const r = Math.max(2.2, Math.min(5, 2.6 * Math.sqrt(M.scale)));
     for (const p of M.pts) {
       const s = D.screens[p.i];
       const [x, y] = M.tf([p.x, p.y]);
       let col;
-      if (T.color === 'origin') col = ORIGIN_COL[s.origin];
-      else if (T.color === 'alpha') col = s.alpha == null ? '#999' : `hsl(${205} ${20 + s.alpha * 45}% ${72 - s.alpha * 38}%)`;
+      if (T.colour === 'origin') col = ORIGIN_COL[s.origin];
+      else if (T.colour === 'agreement') col = s.alpha == null ? '#999' : `hsl(${205} ${20 + s.alpha * 45}% ${72 - s.alpha * 38}%)`;
       else col = hits?.has(p.i) ? ink : 'rgba(150,150,150,.3)';
       g.fillStyle = col;
       g.beginPath(); g.arc(x, y, hits?.has(p.i) ? r + 1.5 : r, 0, Math.PI * 2); g.fill();
@@ -295,72 +281,66 @@
   }
 
   // ---------------------------------------------------------------- frame
-  const TABS = [['repeats', 'Repeats'], ['find', 'Find'], ['compare', 'Compare'], ['map', 'Map']];
   function paint() {
     const el = root();
-    el.querySelector('.trtabs').innerHTML = TABS.map(([k, l]) => `<button data-act="tr-tab" data-k="${k}" aria-pressed="${T.t === k}">${l}</button>`).join('');
-    const body = el.querySelector('.trbody');
-    if (!D.trees || !D.labels) { body.innerHTML = `<div class="page"><p class="skel-line" style="width:30%"></p><p class="skel-line" style="width:55%"></p></div>`; return; }
-    body.dataset.t = T.t;
-    ({ repeats, find, compare, map: mapView })[T.t](body);
+    const body = el.querySelector('.t-' + T.tab);
+    if (!D.trees || !D.labels) {
+      const wait = '<div class="page"><p class="skel-line" style="width:30%"></p><p class="skel-line" style="width:55%"></p></div>';
+      const into = { repeats: '.repdetail', compare: '.t-compare', find: '.fres' }[T.tab];
+      if (into) el.querySelector(into).innerHTML = wait;
+      return;
+    }
+    ({ repeats, find, compare, map: mapView })[T.tab](body);
   }
-  const params = () => ({ t: T.t, r: T.t === 'repeats' ? T.r : undefined, q: T.t === 'find' && T.q ? A.qArr(T.q) : undefined, from: T.t === 'find' ? T.from || undefined : undefined, a: T.t === 'compare' ? T.a ?? undefined : undefined, b: T.t === 'compare' ? T.b ?? undefined : undefined });
-  const upd = (p) => { Object.assign(T, p); A.set(params()); };
+  // the search the builder edits goes back into the part as one value
+  const setQ = (q, more = {}) => A.set({ tab: 'find', query: JSON.stringify(A.qArr(q)), ...more });
 
-  A.act['tr-tab'] = (el) => upd({ t: el.dataset.k });
-  A.act['tr-rep'] = (el) => upd({ r: +el.dataset.r });
-  A.act['tr-rs'] = (el) => upd({ rs: el.dataset.k });
-  let rqT = 0;
-  A.inp['tr-rq'] = (el) => { clearTimeout(rqT); rqT = setTimeout(() => { T.rq = el.value; const box = root().querySelector('.trbody'); repeats(box); const i = box.querySelector('input[data-in="tr-rq"]'); i.focus(); i.setSelectionRange(i.value.length, i.value.length); }, 120); };
-  A.act['tr-refine'] = (el) => upd({ t: 'find', q: A.q(D.trees.rep[+el.dataset.r][3]), from: '' });
-  A.act['tr-map-hl'] = (el) => { A.lastHits = A.searchAll(A.q(D.trees.rep[+el.dataset.r][3])).hits; upd({ t: 'map', color: 'find' }); };
-  A.act['tr-wrap'] = (el) => upd({ t: 'find', q: { e: +el.dataset.e, deep: false, kids: [T.t === 'find' ? T.q : A.q(D.trees.rep[T.r][3])] } });
+  A.act['tr-rep'] = (el) => A.set({ repeat: el.dataset.r });
+  A.act['tr-refine'] = (el) => setQ(A.q(D.trees.rep[+el.dataset.r][3]), { from: null });
+  A.act['tr-map-hl'] = (el) => { A.lastHits = A.searchAll(A.q(D.trees.rep[+el.dataset.r][3])).hits; A.set({ tab: 'map', colour: 'search' }); };
+  A.act['tr-wrap'] = (el) => setQ({ e: +el.dataset.e, deep: false, kids: [T.tab === 'find' ? Q : A.q(D.trees.rep[T.repeat][3])] });
   A.act['tr-open'] = (el) => {
     const s = D.screens[+el.dataset.s];
     const list = (A.lastHits || []).map((h) => h.s.i);
-    if (list.includes(s.i)) A.openFrom('Search results', list, { id: s.id, k: el.dataset.k });
-    else A.go('screen', { id: s.id, k: el.dataset.k });
+    if (list.includes(s.i)) A.openFrom('Search results', list, { screen: s.id, region: el.dataset.k ?? null });
+    else A.go('screen', { screen: s.id, region: el.dataset.k ?? null });
   };
-  A.inp['tr-qe'] = (el) => { at(T.q, el.dataset.path).e = +el.value; A.set(params()); };
-  A.act['tr-qdeep'] = (el) => { at(T.q, el.dataset.path).deep = el.dataset.k === '1'; A.set(params()); };
-  A.act['tr-qadd'] = (el) => { at(T.q, el.dataset.path).kids.push({ e: A.ANY, kids: [], deep: false }); A.set(params()); };
+  A.inp['tr-qe'] = (el) => { at(Q, el.dataset.path).e = +el.value; setQ(Q); };
+  A.act['tr-qdeep'] = (el) => { at(Q, el.dataset.path).deep = el.dataset.k === '1'; setQ(Q); };
+  A.act['tr-qadd'] = (el) => { at(Q, el.dataset.path).kids.push({ e: A.ANY, kids: [], deep: false }); setQ(Q); };
   A.act['tr-qdel'] = (el) => {
     const parts = el.dataset.path.split('.');
     const i = +parts.pop();
-    at(T.q, parts.join('.')).kids.splice(i, 1);
-    A.set(params());
+    at(Q, parts.join('.')).kids.splice(i, 1);
+    setQ(Q);
   };
-  A.act['tr-partial'] = () => { T.partial = !T.partial; paint(); };
-  A.act['tr-fv'] = (el) => { T.fv = el.dataset.k; paint(); };
-  A.act['tr-fmore'] = () => { T.fn = (T.fn || 60) + 120; paint(); };
-  A.act['tr-from'] = () => { const [id, k] = T.from.split(':'); A.go('screen', { id, k }); };
-  A.act['tr-cclear'] = (el) => upd(el.dataset.side === 'a' ? { a: null } : { b: null });
-  A.act['tr-cpick'] = (el) => upd(el.dataset.side === 'a' ? { a: D.screens[+el.dataset.s].id } : { b: D.screens[+el.dataset.s].id });
-  A.inp['tr-cnum'] = (el) => { const s = D.byId.get(+el.value); if (s && el.value.length >= String(s.id).length) el.dataset.ok = s.id; else delete el.dataset.ok; };
-  A.act['tr-swap'] = () => upd({ a: T.b, b: T.a });
+  A.act['tr-fmore'] = () => { foundN += 120; paint(); };
+  A.act['tr-from'] = () => A.openRef('region', T.from);
+  const side = (el, id) => A.set({ [el.dataset.side === 'a' ? 'left' : 'right']: id });
+  A.act['tr-cclear'] = (el) => side(el, null);
+  A.act['tr-cpick'] = (el) => side(el, D.screens[+el.dataset.s].id);
+  A.act['tr-swap'] = () => A.set({ left: T.right, right: T.left });
   A.act['tr-cnext'] = () => {
-    const sa = D.byId.get(+T.a);
+    const sa = D.byId.get(T.left);
     const nb = D.trees.nb[sa.i] || [];
     const ids = []; for (let i = 0; i < nb.length; i += 2) ids.push(D.screens[nb[i]].id);
-    const at0 = ids.indexOf(+T.b);
-    upd({ b: ids[(at0 + 1) % ids.length] });
+    const at0 = ids.indexOf(T.right);
+    A.set({ right: ids[(at0 + 1) % ids.length] });
   };
-  A.act['tr-mf'] = (el) => { T.mf = el.dataset.k; paint(); };
-  let thrT = 0;
-  A.inp['tr-thr'] = (el) => { T.thr = +el.value; clearTimeout(thrT); thrT = setTimeout(paint, 60); };
-  A.act['tr-color'] = (el) => { T.color = el.dataset.k; paint(); };
+  // sliding shows the number as it goes; the list follows when it rests
+  let slideT = 0;
+  A.inp['tr-alike'] = (el) => { el.nextElementSibling.textContent = `${el.value}% alike`; clearTimeout(slideT); slideT = setTimeout(() => A.set({ alike: el.value }), 160); };
   A.act['tr-mapfit'] = () => { M.scale = 1; M.x = 0; M.y = 0; drawMap(); };
-  A.act['compare-with'] = (el) => A.go('trees', { t: 'compare', a: el.dataset.id });
+  A.act['compare-with'] = (el) => A.go('trees', { tab: 'compare', left: el.dataset.id, right: null });
 
   let built = false;
   function build() {
     const el = root();
-    el.innerHTML = `<div class="trees"><nav class="trtabs seg"></nav><div class="trbody"></div></div>`;
     const body = el.querySelector('.trbody');
     // the map: hover shows the screen, wheel zooms, a drag pans
     let drag = null;
     body.addEventListener('pointermove', (e) => {
-      if (T.t !== 'map' || !e.target.matches('canvas.map')) return;
+      if (T.tab !== 'map' || !e.target.matches('canvas.map')) return;
       if (drag && e.buttons === 1) { M.x = drag.x + e.clientX - drag.cx; M.y = drag.y + e.clientY - drag.cy; drag.moved = true; drawMap(); return; }
       if (e.buttons === 1) { drag = { x: M.x, y: M.y, cx: e.clientX, cy: e.clientY }; return; }
       drag = null;
@@ -380,7 +360,7 @@
     });
     body.addEventListener('pointerleave', () => { if (M.hot >= 0) { M.hot = -1; drawMap(); } const t = el.querySelector('.mtip'); if (t) t.hidden = true; });
     body.addEventListener('wheel', (e) => {
-      if (T.t !== 'map' || !e.target.matches('canvas.map')) return;
+      if (T.tab !== 'map' || !e.target.matches('canvas.map')) return;
       e.preventDefault();
       const f = Math.exp(-e.deltaY * 0.0015);
       const ns = Math.max(0.6, Math.min(12, M.scale * f));
@@ -391,12 +371,12 @@
       drawMap();
     }, { passive: false });
     body.addEventListener('mouseup', (e) => {
-      if (T.t !== 'map' || !e.target.matches('canvas.map')) return;
+      if (T.tab !== 'map' || !e.target.matches('canvas.map')) return;
       if (drag?.moved) { drag = null; return; }
       drag = null;
-      if (M.hot >= 0) A.go('screen', { id: D.screens[M.hot].id });
+      if (M.hot >= 0) A.openRef('screen', D.screens[M.hot].id);
     });
-    new ResizeObserver(() => { if (T.t === 'map') drawMap(); }).observe(body);
+    new ResizeObserver(() => { if (T.tab === 'map') drawMap(); }).observe(body);
     // compare: a row in the mapping list lights both regions
     body.addEventListener('mouseover', (e) => {
       const c = e.target.closest('tr[data-kind]');
@@ -406,21 +386,23 @@
     });
     // a screen number typed in the compare picker opens with Enter
     body.addEventListener('keyup', (e) => {
-      const i = e.target.closest('input[data-in="tr-cnum"]');
-      if (i && e.key === 'Enter' && i.dataset.ok) upd(i.dataset.side === 'a' ? { a: +i.dataset.ok } : { b: +i.dataset.ok });
+      const i = e.target.closest('input[data-num]');
+      if (!i || e.key !== 'Enter') return;
+      const s = D.byId.get(+i.value);
+      if (s) side(i, s.id); else i.nextElementSibling.textContent = `There is no screen ${i.value}.`;
     });
   }
   A.views.trees = {
-    remember: () => params(),
-    show(st) {
+    show() {
       if (!built) { built = true; build(); }
-      T.t = st.t || T.t || 'repeats';
-      if (st.r != null) T.r = +st.r;
-      if (st.q) T.q = Array.isArray(st.q) ? A.q(st.q) : st.q;
-      T.from = st.from || (st.q ? '' : T.from);
-      if ('a' in st || T.t === 'compare') { T.a = st.a ?? null; T.b = st.b ?? null; }
+      const was = T.query;
+      T = A.vals('trees');
+      if (T.query !== was || !Q) {
+        foundN = 60;
+        try { Q = A.q(JSON.parse(T.query)); } catch { Q = { e: D.byEntry.get('card')?.i ?? 0, deep: false, kids: [{ e: D.byEntry.get('badge')?.i ?? 1, kids: [], deep: false }] }; }
+      }
       paint();
-      if (!D.trees || !D.labels) A.ready.shapes.then(() => { if (A.state.v === 'trees') paint(); }, () => {});
+      if (!D.trees || !D.labels) A.ready.shapes.then(() => { if (A.view() === 'trees') paint(); }, () => {});
     },
   };
 })();

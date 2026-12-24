@@ -15,12 +15,12 @@
   const A = (window.DPD = window.DPD || {});
   const esc = (s) => A.esc(s);
   const D = A.D;
-  const vroot = (v) => document.querySelector(`.view[data-v="${v}"] .vbody`);
+  const abox = () => A.part('agreement').querySelector('.vbody');
 
   // ---------------------------------------------------------------- agreement
-  let G = { pair: null, dim: 'low', es: 'low' };
+  let G = { pair: null, entries: 'least', attributes: 'least' };
   function agreement() {
-    const el = vroot('agreement');
+    const el = abox();
     const ag = D.agree;
     const lv = [0, 1, 2, 3];
     const dissent = lv.map((l) => {
@@ -34,8 +34,8 @@
       return `<tr><th><span class="lv" data-l="${l}"></span>${A.LEVELS_PL[l]}</th>${cell(p[0])}${cell(p[1])}${cell(p[2])}</tr>`;
     }).join('');
     const ents = Object.entries(ag.entries).map(([e, x]) => ({ b: D.book[+e], n: x[0], all: x[1] / x[0], two: x[2] / x[0], none: x[3] / x[0] })).filter((x) => x.b && x.n >= 10);
-    ents.sort(G.es === 'low' ? (a, b) => a.all - b.all : (a, b) => b.all - a.all);
-    const dims = ag.dims.filter((d) => d[1] >= 20 && d[3] != null).sort(G.dim === 'low' ? (a, b) => a[3] - b[3] : (a, b) => b[3] - a[3]).slice(0, 14);
+    ents.sort(G.entries === 'least' ? (a, b) => a.all - b.all : (a, b) => b.all - a.all);
+    const dims = ag.dims.filter((d) => d[1] >= 20 && d[3] != null).sort(G.attributes === 'least' ? (a, b) => a[3] - b[3] : (a, b) => b[3] - a[3]).slice(0, 14);
     const dimName = (k) => { const [e, key] = k.split('/'); const b = D.byEntry.get(e); return `${b?.name || e} · ${b?.dims.find((d) => d.key === key)?.name || key}`; };
     el.innerHTML = `<div class="pane sheet scrollall"><div class="page">
       <h2>How much the three raters agree</h2>
@@ -57,20 +57,21 @@
         <div class="queue"></div>
       </section>
       <div class="two">
-        <section class="sec"><header><h3>Entries by agreement</h3><div class="seg sm"><button data-act="ag-es" data-k="low" aria-pressed="${G.es === 'low'}">Least</button><button data-act="ag-es" data-k="high" aria-pressed="${G.es === 'high'}">Most</button></div></header>
+        <section class="sec"><header><h3>Entries by agreement</h3><div class="seg sm"><button data-marble-do="set entries=least">Least</button><button data-marble-do="set entries=most">Most</button></div></header>
           ${A.bars(ents.slice(0, 14).map((x) => ({ label: x.b.name, n: x.all, l: x.b.level, text: `${A.pct(x.all)} of ${A.n(x.n)}`, act: 'open-entry', data: `data-e="${esc(x.b.id)}"` })), { max: 1 })}
           <p class="small faint">Share of groups naming the entry where all three raters named it. Entries with fewer than ten groups are left out.</p></section>
-        <section class="sec"><header><h3>Attributes by agreement</h3><div class="seg sm"><button data-act="ag-dim" data-k="low" aria-pressed="${G.dim === 'low'}">Least</button><button data-act="ag-dim" data-k="high" aria-pressed="${G.dim === 'high'}">Most</button></div></header>
+        <section class="sec"><header><h3>Attributes by agreement</h3><div class="seg sm"><button data-marble-do="set attributes=least">Least</button><button data-marble-do="set attributes=most">Most</button></div></header>
           ${A.bars(dims.map((d) => ({ label: dimName(d[0]), n: Math.max(0, d[3]), text: `α ${A.a2(d[3])} · ${A.n(d[1])}`, act: 'open-entry', data: `data-e="${esc(d[0].split('/')[0])}"` })), { max: 1 })}
           <p class="small faint">α per attribute, over regions where two raters agreed on the entry. At least twenty such regions.</p></section>
       </div>
       <section class="sec"><header><h3>By codebook version</h3><span class="sub">kept apart, so a change to the codebook is not read as disagreement</span></header>
         <table class="vtab"><thead><tr><th>Version</th><th>Groups</th><th>Observed</th><th>α</th></tr></thead><tbody>${ag.versions.map((v) => `<tr><td><code>${esc(v[0].slice(0, 12))}</code></td><td>${A.n(v[1])}</td><td>${A.pct(v[2], 1)}</td><td>${A.a2(v[3])}</td></tr>`).join('')}</tbody></table></section>
     </div></div>`;
+    A.press(el);
     if (G.pair) queue();
   }
   function queue() {
-    const box = vroot('agreement').querySelector('.queue');
+    const box = abox().querySelector('.queue');
     if (!box) return;
     const c = D.agree.confusions.find((x) => x[0] === G.pair[0] && x[1] === G.pair[1]);
     if (!c) { box.innerHTML = ''; return; }
@@ -83,13 +84,10 @@
   }
   A.act['ag-pair'] = (el) => {
     const p = [+el.dataset.a, +el.dataset.b];
-    if (A.state.v !== 'agreement') return A.go('agreement', { pa: p.join(',') });
-    G.pair = G.pair && G.pair[0] === p[0] && G.pair[1] === p[1] ? null : p;
-    A.set({ pa: G.pair ? G.pair.join(',') : undefined });
+    if (A.view() !== 'agreement') return A.go('agreement', { pair: p.join(',') });
+    A.set({ pair: G.pair && G.pair[0] === p[0] && G.pair[1] === p[1] ? null : p.join(',') });
   };
-  A.act['ag-pair-close'] = () => { G.pair = null; A.set({ pa: undefined }); };
-  A.act['ag-es'] = (el) => { G.es = el.dataset.k; agreement(); };
-  A.act['ag-dim'] = (el) => { G.dim = el.dataset.k; agreement(); };
+  A.act['ag-pair-close'] = () => A.set({ pair: null });
   A.act['ag-open'] = (el) => {
     const x = A.qList[+el.dataset.i];
     const R = A.regions(x.s.i);
@@ -99,46 +97,42 @@
       const u = r.w * r.h + x.box[2] * x.box[3] - ix;
       if (u && ix / u > bi) { bi = ix / u; best = r; }
     }
-    A.openFrom('Confusion queue', [...new Set(A.qList.map((y) => y.s.i))], { id: x.s.id, k: best && bi > 0.4 ? best.k : undefined, tab: 'votes' });
+    A.openFrom('Confusion queue', [...new Set(A.qList.map((y) => y.s.i))], { screen: x.s.id, region: best && bi > 0.4 ? best.k : null, panel: 'votes' });
   };
   A.views.agreement = {
-    remember: () => ({ pa: G.pair ? G.pair.join(',') : undefined }),
-    show(st) {
-      G.pair = st.pa ? String(st.pa).split(',').map(Number) : null;
-      const el = vroot('agreement');
+    show() {
+      const v = A.vals('agreement'), was = G.entries + G.attributes;
+      G = { ...v, pair: v.pair ? v.pair.split(',').map(Number) : null };
+      const el = abox();
       if (D.agree && el.querySelector('.confs')) {
-        for (const b of el.querySelectorAll('.conf')) b.setAttribute('aria-pressed', String(!!G.pair && +b.dataset.a === G.pair[0] && +b.dataset.b === G.pair[1]));
+        if (was !== G.entries + G.attributes) { const p = el.querySelector('.pane'), y = p.scrollTop; agreement(); el.querySelector('.pane').scrollTop = y; return; }
+        for (const b of el.querySelectorAll('.conf[data-a]')) b.setAttribute('aria-pressed', String(!!G.pair && +b.dataset.a === G.pair[0] && +b.dataset.b === G.pair[1]));
         if (G.pair) queue(); else el.querySelector('.queue').innerHTML = '';
         return;
       }
       el.innerHTML = `<div class="page"><p class="skel-line" style="width:35%"></p><div class="stats">${'<div class="stat skel" style="height:5rem"></div>'.repeat(3)}</div></div>`;
-      A.loadAgree().then(() => { if (A.state.v === 'agreement') agreement(); }, (e) => { el.innerHTML = `<div class="page"><p class="err">${esc(e.message)}</p></div>`; });
+      A.loadAgree().then(() => { if (A.view() === 'agreement') agreement(); }, (e) => { el.innerHTML = `<div class="page"><p class="err">${esc(e.message)}</p></div>`; });
     },
   };
 
   // ---------------------------------------------------------------- proposals
-  let P = { st: 'open', pq: '', p: null, sort: 'screens' };
-  const STATES = [['open', 'Open'], ['accepted', 'Accepted'], ['merged', 'Merged'], ['dismissed', 'Dismissed'], ['all', 'All']];
+  let P = {}; // the list's own values, as its part holds them
   function propRows() {
-    const w = P.pq.toLowerCase().split(/\s+/).filter(Boolean);
-    const rows = D.props.filter((g) => (P.st === 'all' || g[3] === P.st) && w.every((x) => (g[1] + ' ' + g[2]).toLowerCase().includes(x)));
-    rows.sort(P.sort === 'screens' ? (a, b) => b[5] - a[5] || b[6].length - a[6].length : P.sort === 'reports' ? (a, b) => b[6].length - a[6].length : (a, b) => b[0] - a[0]);
+    const w = P.search.toLowerCase().split(/\s+/).filter(Boolean);
+    const rows = D.props.filter((g) => (P.state === 'all' || g[3] === P.state) && w.every((x) => (g[1] + ' ' + g[2]).toLowerCase().includes(x)));
+    rows.sort(P.order === 'most-screens' ? (a, b) => b[5] - a[5] || b[6].length - a[6].length : P.order === 'most-reports' ? (a, b) => b[6].length - a[6].length : (a, b) => b[0] - a[0]);
     return rows;
   }
   function proposals() {
-    const el = vroot('proposals');
+    const el = A.part('proposals');
     const rows = propRows();
-    const cnt = {};
-    for (const g of D.props) cnt[g[3]] = (cnt[g[3]] || 0) + 1;
-    cnt.all = D.props.length;
-    if (!el.querySelector('.plistpane')) {
-      el.innerHTML = `<div class="split props"><aside class="pane rail plistpane"><label class="fsearch">${A.icon('search')}<input class="field" data-in="pp-q" placeholder="Find a proposal" value="${esc(P.pq)}"></label><div class="pfil"></div><ol class="prows"></ol></aside><section class="pane sheet pdetail"></section></div>`;
-    }
-    el.querySelector('.pfil').innerHTML = `<div class="chips">${STATES.filter(([k]) => cnt[k] || k === 'all').map(([k, l]) => `<button class="chip" data-act="pp-st" data-k="${k}" aria-pressed="${P.st === k}">${l}<span class="cn">${A.n(cnt[k] || 0)}</span></button>`).join('')}</div>
-      <div class="cbsort"><span class="faint small">${A.plural(rows.length, 'group')}</span><select class="field small" data-in="pp-sort">${[['screens', 'Most screens'], ['reports', 'Most reports'], ['new', 'Newest']].map(([k, l]) => `<option value="${k}"${P.sort === k ? ' selected' : ''}>${l}</option>`).join('')}</select></div>`;
-    el.querySelector('.prows').innerHTML = rows.slice(0, 400).map((g) => `<li${String(g[0]) === String(P.p) ? ' aria-current="true"' : ''}><button data-act="pp-open" data-p="${g[0]}"><b>${esc(g[1])}</b><span class="small muted">${esc(g[2])}</span><span class="small faint">${A.plural(g[6].length, 'report')} on ${A.plural(g[5], 'screen')}</span></button></li>`).join('') + (rows.length > 400 ? `<li class="faint small pad">${A.n(rows.length - 400)} more; narrow the search to see them.</li>` : '') || '<li class="empty pad">No proposal matches.</li>';
+    const cnt = { 'state all': D.props.length, groups: A.plural(rows.length, 'group') };
+    for (const g of D.props) cnt['state ' + g[3]] = (cnt['state ' + g[3]] || 0) + 1;
+    A.counts('proposals', cnt);
+    for (const b of el.querySelectorAll('[data-marble-do^="set state="]')) b.toggleAttribute('data-off', !cnt['state ' + b.dataset.marbleDo.slice(10)]);
+    el.querySelector('.prows').innerHTML = rows.slice(0, 400).map((g) => `<li${String(g[0]) === String(P.proposal) ? ' aria-current="true"' : ''}><button data-act="pp-open" data-p="${g[0]}"><b>${esc(g[1])}</b><span class="small muted">${esc(g[2])}</span><span class="small faint">${A.plural(g[6].length, 'report')} on ${A.plural(g[5], 'screen')}</span></button></li>`).join('') + (rows.length > 400 ? `<li class="faint small pad">${A.n(rows.length - 400)} more; narrow the search to see them.</li>` : '') || '<li class="empty pad">No proposal matches.</li>';
     A.reveal(el.querySelector('.plistpane'), el.querySelector('.prows [aria-current]'));
-    detail(el.querySelector('.pdetail'), D.props.find((g) => String(g[0]) === String(P.p)) || rows[0]);
+    detail(el.querySelector('.pdetail'), D.props.find((g) => String(g[0]) === String(P.proposal)) || rows[0]);
   }
   function detail(box, g) {
     if (!g) { box.innerHTML = `<div class="page"><p class="empty">Choose a proposal.</p></div>`; return; }
@@ -154,59 +148,43 @@
       </section></div>`;
     A.watch(box);
   }
-  const pupd = (p) => { Object.assign(P, p); A.set({ st: P.st !== 'open' ? P.st : undefined, pq: P.pq || undefined, p: P.p ?? undefined, ps: P.sort !== 'screens' ? P.sort : undefined }); };
-  A.act['pp-st'] = (el) => pupd({ st: el.dataset.k });
-  A.act['pp-open'] = (el) => pupd({ p: el.dataset.p });
-  A.inp['pp-sort'] = (el) => pupd({ sort: el.value });
-  let ppT = 0;
-  A.inp['pp-q'] = (el) => { clearTimeout(ppT); ppT = setTimeout(() => pupd({ pq: el.value }), 140); };
+  A.act['pp-open'] = (el) => A.set({ proposal: el.dataset.p });
   A.act['pp-rep'] = (el) => {
     const x = A.pList[+el.dataset.i];
-    A.openFrom('Proposal reports', [...new Set(A.pList.map((y) => y.s.i))], { id: x.s.id, tab: 'props' });
+    A.openFrom('Proposal reports', [...new Set(A.pList.map((y) => y.s.i))], { screen: x.s.id, panel: 'proposals' });
   };
   A.views.proposals = {
-    remember: () => ({ st: P.st !== 'open' ? P.st : undefined, p: P.p ?? undefined }),
-    show(st) {
-      P = { ...P, st: st.st || 'open', pq: st.pq || '', p: st.p ?? P.p, sort: st.ps || 'screens' };
-      const el = vroot('proposals');
+    show() {
+      P = A.vals('proposals');
       if (D.props) { proposals(); return; }
-      el.innerHTML = `<div class="page"><p class="skel-line" style="width:35%"></p><p class="skel-line" style="width:60%"></p><p class="skel-line" style="width:50%"></p></div>`;
-      A.get('proposals.json').then((x) => { D.props = x.groups; if (A.state.v === 'proposals') proposals(); }, (e) => { el.innerHTML = `<div class="page"><p class="err">${esc(e.message)}</p></div>`; });
+      const box = A.part('proposals').querySelector('.pdetail');
+      box.innerHTML = `<div class="page"><p class="skel-line" style="width:35%"></p><p class="skel-line" style="width:60%"></p><p class="skel-line" style="width:50%"></p></div>`;
+      A.get('proposals.json').then((x) => { D.props = x.groups; if (A.view() === 'proposals') proposals(); }, (e) => { box.innerHTML = `<div class="page"><p class="err">${esc(e.message)}</p></div>`; });
     },
   };
 
   // ---------------------------------------------------------------- marks
-  // The list is document content; each mark gets a transient head with its
-  // label, its kind and the buttons, drawn here and never saved.
-  const KIND = { screen: 'Screen', region: 'Region', entry: 'Entry', repeat: 'Repeated subtree', query: 'Search', proposal: 'Proposal', pair: 'Comparison' };
+  // Each mark is a part of its own: its kind, label, date and note are written
+  // on it, and the page shows, removes and reorders it without code. The one
+  // thing drawn here is the picture of a screen or a region, from the data.
   function decorate() {
-    const ol = document.querySelector('ol.marks');
-    if (!ol) return;
-    for (const li of ol.querySelectorAll('li.mark')) {
-      let head = li.querySelector(':scope > .mk-head');
-      if (!head) {
-        head = document.createElement('div');
-        head.className = 'mk-head';
-        head.setAttribute('data-marble-transient', '');
-        li.prepend(head);
-      }
-      const kind = li.dataset.kind, ref = li.dataset.ref;
-      let thumb = '';
-      if (D.core && (kind === 'screen' || kind === 'region')) {
-        const [id, k] = String(ref).split(':');
-        const s = D.byId.get(+id);
-        if (s) {
-          const r = k != null && D.labels ? A.regions(s.i)[+k] : null;
-          thumb = r ? A.crop(s, [r.x, r.y, r.w, r.h], 120, 76, { level: r.level }) : `<span class="mthumb" style="--c:#${s.color}"><img alt="" data-mt="${s.i}"></span>`;
-        }
-      }
-      head.innerHTML = `<button class="mk-open" data-act="open-mark">${thumb}<span class="mk-t"><span class="mk-k">${KIND[kind] || kind}</span><b>${esc(li.dataset.label || ref)}</b><span class="faint small">${esc(li.dataset.t || '')}</span></span></button><button class="btn-icon" data-act="unmark" title="Remove this mark (Mod+Z brings it back)">${A.icon('x')}</button>`;
-      const img = head.querySelector('img[data-mt]');
-      if (img) A.setImg(img, D.screens[+img.dataset.mt], 'm', 2);
-      A.fillCrops(head, 2);
+    if (!D.core) return;
+    for (const li of document.querySelectorAll('ol.marks > li.mark')) {
+      const { kind, ref } = li.dataset;
+      const box = li.querySelector('.mk-pic');
+      if (!box || (kind !== 'screen' && kind !== 'region')) continue;
+      const [id, k] = String(ref).split(':');
+      const s = D.byId.get(+id);
+      const r = s && k != null && D.labels && D.trees ? A.regions(s.i)[+k] : null;
+      const want = s ? `${ref}${r ? ' cropped' : ''}` : '';
+      if (box.dataset.has === want) continue;
+      box.dataset.has = want;
+      box.innerHTML = !s ? '' : r ? A.crop(s, [r.x, r.y, r.w, r.h], 120, 76, { level: r.level }) : `<span class="mthumb" style="--c:#${s.color}"><img alt=""></span>`;
+      const img = box.querySelector('.mthumb img');
+      if (img) A.setImg(img, s, 'm', 2);
+      A.fillCrops(box, 2);
     }
-    const empty = document.querySelector('.view[data-v="marks"] .mk-empty');
-    if (empty) empty.hidden = !!ol.querySelector('li.mark');
   }
   A.views.marks = { show: decorate, decorate };
+  document.addEventListener('dpd:shapes', decorate);
 })();

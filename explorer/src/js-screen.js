@@ -11,12 +11,15 @@
   const A = (window.DPD = window.DPD || {});
   const esc = (s) => A.esc(s);
   const D = A.D;
-  const root = () => document.querySelector('.view[data-v="screen"] .vbody');
+  const root = () => A.part('screen');
+  const LV = ['archetypes', 'patterns', 'components', 'unclassified'];
 
   let S = null;        // the screen
   let R = [];          // its regions
   let X = null;        // its detail file
-  let V = { tab: 'tree', layer: 'labels', levels: new Set([0, 1, 2, 3]), names: false, zoom: 'fit', sel: null, unit: null };
+  let V = {};          // the viewer's own values, as its part holds them
+  let unit = null;     // the vote group being pointed at, in this tab only
+  const levels = () => new Set(LV.map((k, i) => (V[k] ? i : -1)));
   A.cameFrom = null;
 
   const peerWords = (t) => ['next to', 'aligned with', 'before', 'repeats with', 'overlaps', 'same bounds as'][t];
@@ -25,12 +28,11 @@
     const el = root();
     const list = A.openList?.items?.length ? A.openList : { name: 'Screens', items: (A.screenList?.() || []).map((s) => s.i) };
     const pos = list.items.indexOf(S.i);
-    const back = A.cameFrom?.v && A.cameFrom.v !== 'screen' ? A.cameFrom.v : 'screens';
-    const backName = { overview: 'Overview', screens: 'Screens', codebook: 'Codebook', trees: 'Trees', agreement: 'Agreement', proposals: 'Proposals', marks: 'Marks' }[back] || 'Screens';
+    const back = A.cameFrom || 'screens';
+    const backName = back[0].toUpperCase() + back.slice(1);
     const src = S.source ? `${S.source[1]} · ${S.source[2]}` : S.repo;
-    el.innerHTML = `<div class="split one">
-      <section class="viewer">
-        <header class="shead">
+    el.querySelector('.missing').innerHTML = '';
+    el.querySelector('.shead').innerHTML = `
           <button class="btn quiet" data-act="sv-back">${A.icon('back')}${esc(backName)}</button>
           <div class="stitle"><b>${esc(A.screenName(S))}</b><span class="faint">${esc(src)}${S.route && S.route !== '/' ? ' · ' + esc(S.route) : ''} · #${S.id}</span></div>
           <div class="snav">${pos >= 0 ? `<span class="faint">${A.n(pos + 1)} of ${A.n(list.items.length)}</span>` : ''}
@@ -38,74 +40,55 @@
             <button class="btn-icon" data-act="sv-step" data-d="1" ${pos >= 0 && pos < list.items.length - 1 ? '' : 'disabled'} title="Next screen (→)">${A.icon('next')}</button>
             <button class="btn quiet" data-act="compare-with" data-id="${S.id}" title="Compare this screen's tree with another">${A.icon('compare')}<span class="w">Compare trees</span></button>
             ${A.starBtn('screen', String(S.id), A.screenName(S), false)}
-          </div>
-        </header>
-        <div class="vtools"></div>
-        <div class="stage" data-zoom="${V.zoom}"><div class="pic"><img class="full" alt="${esc(A.screenName(S))}"><div class="ovs"></div></div></div>
-      </section>
-      <aside class="panel">
-        <nav class="ptabs seg"></nav>
-        <div class="selcard"></div>
-        <div class="pbody pane"></div>
-      </aside>
-    </div>`;
+          </div>`;
+    el.querySelector('.ovs').innerHTML = '';
     const img = el.querySelector('img.full');
+    img.alt = A.screenName(S);
     A.setImg(img, S, 'm', 5);
     A.img(S, 'l', 6).then((u) => { if (img.isConnected && img.dataset.want?.startsWith(S.img)) img.src = u; }, () => {});
     // prefetch the neighbours' pictures
     for (const d of [1, -1]) { const n = list.items[pos + d]; if (n != null) A.img(D.screens[n], 'l', 0); }
   }
 
+  // the switch offers only what this screen has: its raters, its elements
   function tools() {
-    const box = root().querySelector('.vtools');
-    if (!box) return;
     const count = [0, 0, 0, 0];
     for (const r of R) count[r.level]++;
-    const raters = X?.raters || [];
-    const layers = [['labels', 'Agreed labels'], ...raters.map((_, i) => [`r${i}`, `Rater ${i + 1}`]), ...(X?.nodes?.length ? [['dom', 'Browser elements']] : [])];
-    box.innerHTML = `
-      <div class="seg" role="group" aria-label="What to draw">${layers.map(([k, l]) => `<button data-act="sv-layer" data-k="${k}" aria-pressed="${V.layer === k}">${l}</button>`).join('')}</div>
-      <div class="lvchips">${[0, 1, 2, 3].map((l) => `<button class="chip" data-act="sv-level" data-l="${l}" aria-pressed="${V.levels.has(l)}" ${V.layer === 'dom' ? 'disabled' : ''}><span class="lv" data-l="${l}"></span>${A.LEVELS_PL[l]}<span class="cn">${count[l]}</span></button>`).join('')}</div>
-      <span class="vt-r">
-        <button class="chip" data-act="sv-names" aria-pressed="${V.names}">Names</button>
-        <button class="btn-icon" data-act="sv-zoom" title="${V.zoom === 'fit' ? 'Actual size' : 'Fit to the window'}">${A.icon('fit')}</button>
-      </span>`;
+    A.counts('screen', { ...Object.fromEntries(count.map((n, i) => ['level ' + i, n])), proposals: X?.proposals?.length || '' });
+    for (const b of root().querySelectorAll('[data-marble-do^="set draw="]')) {
+      const k = b.dataset.marbleDo.slice(9);
+      b.toggleAttribute('data-off', k === 'browser' ? !X?.nodes?.length : k !== 'labels' && !X?.raters?.[+k.slice(6) - 1]);
+    }
   }
 
   function overlays() {
     const box = root().querySelector('.ovs');
     if (!box) return;
     let html = '';
-    if (V.layer === 'labels') {
+    const lv = levels();
+    const rater = V.draw.startsWith('rater-') ? X?.raters?.[+V.draw.slice(6) - 1] : null;
+    if (V.draw === 'browser' && X?.nodes?.length) {
+      html = A.boxes(X.nodes.map((n) => [3, n[2], n[3], n[4] - n[2], n[5] - n[3]]), 'dom', () => 3);
+    } else if (!rater) {
       const order = R.slice().sort((a, b) => b.w * b.h - a.w * a.h);
-      html = A.overlay(order, { levels: V.levels, sel: V.sel, labels: V.names, cls: 'main' + (V.sel != null ? ' has-sel' : ''), act: 'pick-region' });
-    } else if (V.layer === 'dom') {
-      html = A.boxes((X.nodes || []).map((n) => [3, n[2], n[3], n[4] - n[2], n[5] - n[3]]), 'dom', () => 3);
+      html = A.overlay(order, { levels: lv, sel: V.region, labels: V.names, cls: 'main' + (V.region != null ? ' has-sel' : ''), act: 'pick-region' });
     } else {
-      const r = +V.layer.slice(1);
-      const list = (X?.raters?.[r] || []).filter((b) => V.levels.has(A.entryLevel(b[0])));
-      html = A.overlay(R, { levels: V.levels, cls: 'ghost' }) + A.boxes(list, 'rater');
+      const list = rater.filter((b) => lv.has(A.entryLevel(b[0])));
+      html = A.overlay(R, { levels: lv, cls: 'ghost' }) + A.boxes(list, 'rater');
       if (V.names) html += `<svg class="ov names" viewBox="0 0 1280 800" preserveAspectRatio="none">${list.filter((b) => b[3] > 40 && b[4] > 14).map((b) => `<text x="${b[1] + 4}" y="${b[2] + 14}" data-l="${A.entryLevel(b[0])}">${esc(A.entryName(b[0], -1))}</text>`).join('')}</svg>`;
     }
-    if (V.unit != null && X?.units?.[V.unit]) {
-      const u = X.units[V.unit];
+    if (unit != null && X?.units?.[unit]) {
+      const u = X.units[unit];
       const bx = [0, 1, 2].map((r) => { const ix = u[3 + r]; const b = X.raters?.[r]?.[ix]; return ix >= 0 && b ? [b[0], b[1], b[2], b[3], b[4], r] : null; }).filter(Boolean);
       html += `<svg class="ov unit" viewBox="0 0 1280 800" preserveAspectRatio="none">${bx.map((b) => `<rect x="${b[1]}" y="${b[2]}" width="${b[3]}" height="${b[4]}" data-r="${b[5]}"/>`).join('')}</svg>`;
     }
     box.innerHTML = html;
   }
 
-  const TABS = [['tree', 'Tree'], ['votes', 'Votes'], ['source', 'Source'], ['props', 'Proposals']];
-  function tabs() {
-    const nav = root().querySelector('.ptabs');
-    const np = X?.proposals?.length || 0;
-    nav.innerHTML = TABS.map(([k, l]) => `<button data-act="sv-tab" data-k="${k}" aria-pressed="${V.tab === k}">${l}${k === 'props' && np ? ` <span class="cn">${np}</span>` : ''}</button>`).join('');
-  }
-
   function selcard() {
     const box = root().querySelector('.selcard');
     if (!box) return;
-    const r = V.sel != null ? R[V.sel] : null;
+    const r = V.region != null ? R[V.region] : null;
     if (!r) { box.innerHTML = ''; return; }
     const b = r.e >= 0 ? D.book[r.e] : null;
     const attrs = A.attrText(r);
@@ -140,15 +123,15 @@
   function body() {
     const box = root().querySelector('.pbody');
     if (!box) return;
-    if (V.tab === 'tree') {
+    if (V.panel === 'tree') {
       if (!R.length) { box.innerHTML = `<p class="empty pad">${S.exported ? (S.rated ? 'The raters agreed on no regions here.' : 'This screen has not been rated.') : 'This screen is not in the export, so it has no current labels.'}</p>`; return; }
-      box.innerHTML = `<div class="pad"><p class="small faint">${A.plural(R.length, 'region')}, nested by containment. Same-bounds regions hang under the broader one.</p>${A.outline(R, { sel: V.sel })}</div>`;
+      box.innerHTML = `<div class="pad"><p class="small faint">${A.plural(R.length, 'region')}, nested by containment. Same-bounds regions hang under the broader one.</p>${A.outline(R, { sel: V.region })}</div>`;
       A.reveal(box, box.querySelector('[data-sel]'));
       return;
     }
     if (!X) { box.innerHTML = `<div class="pad">${S.detail ? '<p class="skel-line"></p><p class="skel-line" style="width:70%"></p><p class="skel-line" style="width:80%"></p>' : '<p class="empty">No detail was copied for this screen.</p>'}</div>`; return; }
-    if (V.tab === 'votes') box.innerHTML = votes();
-    else if (V.tab === 'source') box.innerHTML = source();
+    if (V.panel === 'votes') box.innerHTML = votes();
+    else if (V.panel === 'source') box.innerHTML = source();
     else box.innerHTML = props();
   }
 
@@ -165,7 +148,7 @@
     });
     const split = rows.filter((r) => r.kind > 0).sort((a, b) => b.kind - a.kind);
     const agreed = rows.filter((r) => r.kind === 0);
-    const row = (r) => `<li data-u="${r.i}"${V.unit === r.i ? ' data-sel=""' : ''}><button data-act="sv-unit" data-u="${r.i}">
+    const row = (r) => `<li data-u="${r.i}"${unit === r.i ? ' data-sel=""' : ''}><button data-act="sv-unit" data-u="${r.i}">
       ${r.v.map((e, j) => `<span class="vote" data-l="${e === -2 ? 'none' : A.entryLevel(e)}" title="Rater ${j + 1}">${e === -2 ? '' : `<span class="lv" data-l="${A.entryLevel(e)}"></span>`}<span class="vt">${esc(name(e))}</span></span>`).join('')}
       <span class="vk">${['All three', 'Two of three', 'No majority'][r.kind]}</span></button></li>`;
     const dims = Object.entries(X.dims || {}).filter(([, d]) => d[1] != null && d[1] < 1).sort((a, b) => a[1][1] - b[1][1]);
@@ -223,15 +206,13 @@
   }
 
   // ---- drawing it all
-  function paintAll() { tools(); overlays(); tabs(); selcard(); body(); }
-  async function open(st) {
-    const s = D.byId.get(+st.id);
-    if (!s) { root().innerHTML = `<div class="page"><p class="err">There is no screen ${esc(st.id)}.</p></div>`; return; }
+  function paintAll() { tools(); overlays(); selcard(); body(); }
+  async function open() {
+    const s = D.byId.get(V.screen);
+    if (!s) { S = null; root().querySelector('.missing').innerHTML = `<div class="page"><p class="err">${V.screen == null ? 'Choose a screen in Screens.' : `There is no screen ${esc(V.screen)}.`}</p></div>`; return; }
     const same = S === s;
     S = s;
-    if (!same) { X = null; V.unit = null; if (V.layer !== 'labels' && V.layer !== 'dom') V.layer = 'labels'; }
-    V.sel = st.k != null && st.k !== '' ? +st.k : null;
-    if (st.tab) V.tab = st.tab;
+    if (!same) { X = null; unit = null; }
     R = A.regions(s.i);
     if (!same) frame();
     paintAll();
@@ -256,7 +237,7 @@
       const t = e.target.closest('[data-k]');
       if (t && t.dataset.k !== '') hot(t.dataset.k, true);
       const u = e.target.closest('li[data-u]');
-      if (u && X && V.unit == null) { V.unit = +u.dataset.u; overlays(); V.unit = null; }
+      if (u && X && unit == null) { unit = +u.dataset.u; overlays(); unit = null; }
       const p = e.target.closest('li[data-p]');
       if (p && X) {
         const b = X.proposals[+p.dataset.p]?.[2];
@@ -274,35 +255,25 @@
   }
 
   // ---- presses
-  const setSel = (k) => {
-    V.sel = k;
-    A.set({ id: S.id, k: k ?? undefined, tab: V.tab !== 'tree' ? V.tab : undefined });
-  };
   A.act['pick-region'] = (el) => {
-    if (A.state.v !== 'screen') return;
+    if (A.view() !== 'screen') return;
     const k = el.dataset.k === '' ? null : +el.dataset.k;
-    setSel(V.sel === k && el.closest('.ovs') ? null : k);
+    A.set({ region: V.region === k && el.closest('.ovs') ? null : k });
   };
-  A.act['sv-tab'] = (el) => { V.tab = el.dataset.k; A.set({ tab: V.tab !== 'tree' ? V.tab : undefined }); };
-  A.act['sv-layer'] = (el) => { V.layer = el.dataset.k; tools(); overlays(); };
-  A.act['sv-level'] = (el) => { const l = +el.dataset.l; V.levels.has(l) ? V.levels.delete(l) : V.levels.add(l); tools(); overlays(); };
-  A.act['sv-names'] = () => { V.names = !V.names; tools(); overlays(); };
-  A.act['sv-zoom'] = () => { V.zoom = V.zoom === 'fit' ? 'full' : 'fit'; root().querySelector('.stage').dataset.zoom = V.zoom; tools(); };
   A.act['sv-unit'] = (el) => {
     const u = +el.dataset.u;
-    V.unit = V.unit === u ? null : u;
-    if (V.layer !== 'labels') V.layer = 'labels';
-    for (const li of root().querySelectorAll('li[data-u]')) li.toggleAttribute('data-sel', +li.dataset.u === V.unit);
-    tools(); overlays();
+    unit = unit === u ? null : u;
+    for (const li of root().querySelectorAll('li[data-u]')) li.toggleAttribute('data-sel', +li.dataset.u === unit);
+    if (V.draw !== 'labels') A.set({ draw: 'labels' }); else overlays();
   };
-  A.act['sv-prop'] = (el) => A.go('proposals', { p: el.dataset.root });
+  A.act['sv-prop'] = (el) => A.openRef('proposal', el.dataset.root);
   A.act['sv-find'] = (el) => {
     const q = A.subtreeQuery(R, +el.dataset.k, 2);
-    A.go('trees', { t: 'find', q: A.qArr(q), from: `${S.id}:${el.dataset.k}` });
+    A.go('trees', { tab: 'find', query: JSON.stringify(A.qArr(q)), from: `${S.id}:${el.dataset.k}` });
   };
   A.act['sv-back'] = () => {
     if (A.cameFrom) history.back();
-    else A.go('screens', A.views.screens.remember());
+    else A.go('screens');
   };
   A.act['sv-step'] = (el) => step(+el.dataset.d);
   function step(d) {
@@ -310,30 +281,32 @@
     const pos = list.indexOf(S.i);
     const n = list[pos + d];
     if (pos < 0 || n == null) return;
-    A.go('screen', { id: D.screens[n].id }, 'replace');
+    A.go('screen', { screen: D.screens[n].id, region: null, ...(V.draw.startsWith('rater-') ? { draw: 'labels' } : {}) }, 'replace');
   }
 
   A.views.screen = {
-    show(st, prev) {
+    show(prev) {
       if (!built) { built = true; wire(); }
-      if (prev && prev.v && prev.v !== 'screen') {
+      if (prev && prev !== 'screen') {
         A.cameFrom = prev;
         if (!A.pendingList) A.openList = null;
+        S = null; // its header names where it was opened from
       }
       if (A.pendingList) { A.openList = A.pendingList; A.pendingList = null; }
-      open(st);
+      V = A.vals('screen');
+      open();
     },
     hide() { A.cameFrom = null; },
     key(e) {
       const k = e.key;
       if (k === 'ArrowRight' || k === 'j') { e.preventDefault(); step(1); }
       else if (k === 'ArrowLeft' || k === 'k') { e.preventDefault(); step(-1); }
-      else if (k === 'Escape') { e.preventDefault(); if (V.sel != null) setSel(null); else A.act['sv-back'](); }
-      else if (/^[1-4]$/.test(k)) { const l = +k - 1; V.levels.has(l) ? V.levels.delete(l) : V.levels.add(l); tools(); overlays(); }
-      else if (k === 'n') A.act['sv-names']();
+      else if (k === 'Escape') { e.preventDefault(); if (V.region != null) A.set({ region: null }); else A.act['sv-back'](); }
+      else if (/^[1-4]$/.test(k)) { const l = LV[+k - 1]; A.set({ [l]: !V[l] }); }
+      else if (k === 'n') A.set({ names: !V.names });
     },
   };
   // a view that opens a screen from its own list sets this first, so the
   // arrows step through that list
-  A.openFrom = (name, items, st) => { A.pendingList = { name, items }; A.go('screen', st); };
+  A.openFrom = (name, items, values) => { A.pendingList = { name, items }; A.go('screen', { region: null, ...values }); };
 })();
