@@ -1138,6 +1138,9 @@ test('assisted review uses approved corrections, protects evaluation data and re
   const mock = async (prompt, s) => {
     assert.ok(!prompt.includes('held secret'))
     assert.ok(prompt.includes('Check the form controls'))
+    assert.match(prompt, /identity avatar/)
+    assert.match(prompt, /Never give the placeholder its own region or proposal/)
+    assert.match(prompt, /"text-field":\[\["supporting"/)
     assert.equal(s.id, 203)
     return { answer: [{ index: 0, label: after[0] }], usage: {} }
   }
@@ -1426,4 +1429,38 @@ test('offline asset collection follows approved redirects and collects TrueType 
   assert.equal(Buffer.from(assets[font], 'base64').toString(), 'bytes')
   assert.ok(assets[sheet])
   assert.equal(assets[rejected], undefined)
+})
+
+test('ratings retain repeated child proposals and code a placeholder on its field', async () => {
+  const { rate } = await import('./rate.mjs')
+  const target = run(
+    "insert into screens(repo,nodes) values('nested-options','[]')",
+  ).lastInsertRowid
+  const avatar = ['Identity avatar', 'Recognize an identity by its initials or logo']
+  const detections = [
+    { id: 'choice-control', p: [0, 0, 400, 80] },
+    { id: '?', p: [24, 24, 56, 56], gap: avatar },
+    { id: '?', p: [224, 24, 256, 56], gap: avatar },
+    { id: 'text-field', p: [0, 100, 400, 150] },
+  ]
+  await rate({ target }, { rater: 1 }, async (prompt) => {
+    assert.match(prompt, /Never give the placeholder its own region or proposal/)
+    if (prompt.startsWith('Catalogue')) {
+      assert.match(prompt, /radio button, the identity avatar/)
+      assert.match(prompt, /stacked label and description/)
+      return { answer: detections, usage: {} }
+    }
+    const field = book().find((e) => e.id === 'text-field')
+    const supporting = field.dims.find((d) => d.key === 'supporting')
+    const index = supporting.values.indexOf('Placeholder')
+    return { answer: { R3: { supporting: [index] } }, usage: {} }
+  })
+  const row = one('select labels from ratings where screen=?', target)
+  const labels = JSON.parse(row.labels)
+  assert.equal(labels.length, 4)
+  assert.deepEqual(labels[3].attrs.supporting, ['Placeholder'])
+  const groups = grouped(target)
+  assert.equal(groups.length, 1)
+  assert.equal(groups[0].name, avatar[0])
+  assert.equal(groups[0].related.length, 1)
 })

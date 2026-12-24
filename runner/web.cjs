@@ -321,9 +321,10 @@ async function application(page, source, limit) {
     const nodes = dom
       .filter(
         ([, , tag, , label, attrs]) =>
-          label ||
-          attrs.role ||
-          /^(button|input|textarea|select|a|canvas|img|svg)$/.test(tag),
+          !attrs.proxy &&
+          (label ||
+            attrs.role ||
+            /^(button|input|textarea|select|a|canvas|img|svg)$/.test(tag)),
       )
       .slice(0, 100)
       .map(([, , tag, box, label, attrs]) => [

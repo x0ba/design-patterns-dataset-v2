@@ -380,3 +380,53 @@ test(
     }
   },
 )
+
+test('DOM snapshots keep late controls, shadow content and native inputs behind custom controls', async (t) => {
+  const { chromium } = await import('playwright-core')
+  const { default: snapshot } = await import('./runner/dom.cjs')
+  const browser = await chromium
+    .launch({ args: ['--no-sandbox'] })
+    .catch(() => null)
+  if (!browser) return t.skip('Chromium is not installed')
+  try {
+    const page = await browser.newPage({
+      viewport: { width: 1280, height: 800 },
+    })
+    await page.setContent(`<body style="margin:0">
+      <div id="cells" style="position:absolute;inset:0"></div>
+      <label style="position:absolute;top:10px;left:10px;width:120px;height:30px">
+        <input type="radio" checked style="position:absolute;opacity:0;width:1px;height:1px">Private</label>
+      <div style="opacity:0"><input type="checkbox" aria-label="Unseen"></div>
+      <x-field style="position:absolute;top:60px;left:10px"></x-field>
+      <div role="dialog" aria-modal="true" style="position:absolute;top:200px;left:300px;width:400px;height:200px">
+        <input role="combobox" aria-autocomplete="list" placeholder="Type a command"></div>
+      <script>
+        cells.innerHTML='<div style="width:9px;height:9px;float:left"></div>'.repeat(2500)
+        document.querySelector('x-field').attachShadow({mode:'open'}).innerHTML='<button>Inside</button>'
+      </script>`)
+    const rows = await page.evaluate(snapshot)
+    assert.equal(rows.length, 1500)
+    assert.ok(JSON.stringify(rows).length <= 96000)
+    rows.forEach(([id, parent], i) => {
+      assert.equal(id, 'D' + i)
+      assert.ok(parent === null || +parent.slice(1) < i)
+    })
+    const find = (test) => rows.find(([, , tag, , text, a]) => test(tag, text, a))
+    const field = find((_, __, a) => a.placeholder === 'Type a command')
+    const dialog = find((_, __, a) => a.role === 'dialog')
+    assert.equal(field[1], dialog[0])
+    assert.equal(field[5]['aria-autocomplete'], 'list')
+    const inside = find((tag, text) => tag === 'button' && text === 'Inside')
+    assert.equal(inside[1], find((tag) => tag === 'x-field')[0])
+    const radio = find((_, __, a) => a.type === 'radio')
+    assert.deepEqual(radio[3], [10, 10, 130, 40])
+    assert.equal(radio[5].proxy, true)
+    assert.equal(radio[5].checked, true)
+    assert.ok(!find((_, __, a) => a['aria-label'] === 'Unseen'))
+    const small = await page.evaluate(snapshot, { elements: 1500, chars: 700 })
+    assert.ok(JSON.stringify(small).length <= 700)
+    assert.ok(small.some((r) => r[5].role === 'combobox'))
+  } finally {
+    await browser.close()
+  }
+})

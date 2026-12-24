@@ -141,9 +141,14 @@ export function agreement(sets) {
     for (const b of items)
       if (a.r < b.r) {
         const iou = overlap(a.m, b.m)
-        if (iou >= 0.5) edges.push({ a, b, iou })
+        // Nested patterns can share one box. Pair equal labels first so a
+        // field and its autocomplete don't split each other's votes.
+        if (iou >= 0.5)
+          edges.push({ a, b, iou, same: iou >= 0.9 && a.l.id === b.l.id })
       }
-  for (const { a, b } of edges.sort((x, y) => y.iou - x.iou)) {
+  for (const { a, b } of edges.sort(
+    (x, y) => y.same - x.same || y.iou - x.iou,
+  )) {
     const A = groups.get(a),
       B = groups.get(b)
     if (A.some((x) => B.some((y) => x.r === y.r || overlap(x.m, y.m) < 0.5)))

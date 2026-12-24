@@ -7,7 +7,7 @@
   "scripts": {
     "start": "node server.mjs",
     "graphs": "node graphs.mjs",
-    "test": "node --test inference-test.mjs test.mjs access-test.mjs ai-test.mjs feedback-test.mjs web-test.mjs proposal-test.mjs counterfactual-test.mjs ui/evidence-test.mjs",
+    "test": "node --test inference-test.mjs test.mjs access-test.mjs ai-test.mjs feedback-test.mjs web-test.mjs coverage-test.mjs proposal-test.mjs counterfactual-test.mjs ui/evidence-test.mjs",
     "counterfactual": "node counterfactual.mjs",
     "runner": "docker build -t atlas-capture runner",
     "build": "next build ui --webpack",

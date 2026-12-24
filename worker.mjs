@@ -1,5 +1,6 @@
 import { collectWeb } from './web.mjs'
 import { assist } from './feedback.mjs'
+import { ratingPhase } from './coverage.mjs'
 import { scoreScreen } from './quality.mjs'
 import { requester, selection, quotaKey, authStatus } from './ai.mjs'
 import { queueMatching } from './proposals.mjs'
@@ -9,15 +10,32 @@ import { nextCapture } from './discovery.mjs'
 import { get, set, run, one, all, tx } from './db.mjs'
 import { discover, capture, recoverSetups } from './collect.mjs'
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+const proposalConcurrency = 5
 
 function nextJob(kind) {
   const now = Date.now()
-  if (kind !== 'setup' && kind !== 'capture')
-    return one(
+  if (kind !== 'setup' && kind !== 'capture') {
+    const j = one(
       "select * from jobs where stage='queued' and kind=? and due<=? order by id limit 1",
       kind,
       now,
     )
+    // Matching can regroup any report. Let it run alone, and serialize
+    // updates to the same proposal while independent groups run together.
+    if (
+      j &&
+      kind === 'proposal' &&
+      one(
+        `select 1 from jobs where kind='proposal' and stage='running'
+         and (target='Match reports' or ?='Match reports'
+           or json_extract(payload,'$.id')=json_extract(?,'$.id')) limit 1`,
+        j.target,
+        j.payload,
+      )
+    )
+      return
+    return j
+  }
   const queue = all(
     `select j.*,r.topic from jobs j join repos r on j.target=r.name
       where j.stage='queued' and j.kind=? and j.due<=?
@@ -75,13 +93,7 @@ export async function loop(kind, handler) {
       tx(() => {
         let phase = kind
         if (kind === 'rate' && payload?.rater != null)
-          phase = one(
-            'select 1 from ratings where screen=? and rater=?',
-            j.target,
-            payload.rater,
-          )
-            ? 'dimensions'
-            : 'detection'
+          phase = ratingPhase(j.target, payload.rater)
         run(
           'insert into job_failures(job,created,phase,error,retry,until) values(?,?,?,?,?,?)',
           j.id,
@@ -121,7 +133,8 @@ export function start(rate) {
   loop('capture', capture)
   if (rate) {
     queueMatching()
-    loop('proposal', (j, payload, ask) => processProposal(payload, ask))
+    for (let i = 0; i < proposalConcurrency; i++)
+      loop('proposal', (j, payload, ask) => processProposal(payload, ask))
     loop('setup', capture)
     loop('assist', (j, _, ask) => assist(j, ask))
     loop('quality', (j, _, ask) => scoreScreen(j, ask))

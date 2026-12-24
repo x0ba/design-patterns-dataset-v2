@@ -1,7 +1,13 @@
 import test from 'node:test'
 import { localSession } from './local-session.mjs'
 import assert from 'node:assert/strict'
-import { mkdtempSync, writeFileSync, rmSync } from 'node:fs'
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  writeFileSync,
+  rmSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
@@ -243,27 +249,19 @@ test('late dimensions trigger a second look at earlier screens and failed batche
   assert.deepEqual(active(28)[0].attrs.placement, ['Sidebar'])
 })
 
-test('server imports outstanding reports, runs acceptance, exports codings and rejects stale saves', async (t) => {
-  run('delete from jobs')
-  const a = add(101, 'Copy button'),
-    b = add(102, 'Copy to clipboard')
+async function startServer(t, respond) {
+  mkdirSync(dir + '/bin', { recursive: true })
   writeFileSync(
-    dir + '/claude-test',
+    dir + '/bin/claude',
     `#!/usr/bin/env node
 if(process.argv[2]==='auth'){console.log('{"loggedIn":true}');process.exit(0)}
 const data=JSON.parse(require('fs').readFileSync(0,'utf8')).message.content
 let result
-if(data[0].text.includes('Incoming reports')) result={${a}:${a},${b}:${a}}
-else if(data[0].text.includes('Find every equivalent')) result=[]
-else if(data.length===5 && data[2].source.media_type==='image/jpeg') result={dimensions:[${json(dim)}],regions:{${a}:{appearance:['Icon']},${b}:{appearance:['Text']}}}
-else throw Error('unexpected request')
+${respond}
 console.log(JSON.stringify({type:'result',modelUsage:{'claude-opus-5-5':{}},result:JSON.stringify(result)}))
 `,
     { mode: 0o755 },
   )
-  const { mkdirSync, symlinkSync } = await import('node:fs')
-  mkdirSync(dir + '/bin')
-  symlinkSync(dir + '/claude-test', dir + '/bin/claude')
   const child = spawn(process.execPath, ['server.mjs'], {
     env: {
       ...process.env,
@@ -280,7 +278,19 @@ console.log(JSON.stringify({type:'result',modelUsage:{'claude-opus-5-5':{}},resu
       await exited
     }
   })
-  const origin = (await once(child.stdout, 'data'))[0].toString().trim()
+  return (await once(child.stdout, 'data'))[0].toString().trim()
+}
+
+test('server imports outstanding reports, runs acceptance, exports codings and rejects stale saves', async (t) => {
+  run('delete from jobs')
+  const a = add(101, 'Copy button'),
+    b = add(102, 'Copy to clipboard')
+  const origin = await startServer(t, `
+if(data[0].text.includes('Incoming reports')) result={${a}:${a},${b}:${a}}
+else if(data[0].text.includes('Find every equivalent')) result=[]
+else if(data.length===5 && data[2].source.media_type==='image/jpeg') result={dimensions:[${json(dim)}],regions:{${a}:{appearance:['Icon']},${b}:{appearance:['Text']}}}
+else throw Error('unexpected request')
+  `)
   const cookie = await localSession(origin)
   const api = async (path, data) =>
     (
@@ -347,6 +357,52 @@ console.log(JSON.stringify({type:'result',modelUsage:{'claude-opus-5-5':{}},resu
   assert.deepEqual((await api('screen?id=102')).labels, [])
   assert.deepEqual(await api('graph?id=102'), { screen: 102, nodes: [], edges: [] })
   assert.deepEqual((await examples()).labels, [])
+})
+
+test('five proposal acceptances run together and the sixth waits for a slot', async (t) => {
+  run('delete from jobs')
+  const ids = Array.from({ length: 6 }, (_, i) => {
+    const name = 'Parallel example ' + i
+    const id = add(200 + i, name)
+    run('insert into proposal_links(report,root) values(?,?)', id, id)
+    review({ id, state: 'accepted', name, def: 'Example', level: 'component' })
+    return id
+  })
+  const started = dir + '/started'
+  writeFileSync(started, '')
+  await startServer(
+    t,
+    `
+if(data[0].text.includes('Find every equivalent')){
+  const fs = require('fs')
+  fs.appendFileSync(${json(started)}, 'x')
+  for(let i=0;i<200 && !fs.existsSync('release');i++)
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,50)
+  result=[]
+} else {
+  const id=JSON.parse(data[1].text.split('evidence]: ')[1])[0][0]
+  result={dimensions:[${json(dim)}],regions:{[id]:{appearance:['Icon']}}}
+}
+  `,
+  )
+  const count = (stage) =>
+    one("select count(*) n from jobs where kind='proposal' and stage=?", stage)
+      .n
+  try {
+    for (let i = 0; i < 100 && readFileSync(started).length < 5; i++)
+      await wait(50)
+    assert.equal(readFileSync(started).length, 5)
+    assert.equal(count('running'), 5)
+    assert.equal(count('queued'), 1)
+  } finally {
+    writeFileSync(dir + '/claude/release', '')
+  }
+  for (let i = 0; i < 100 && count('done') < 6; i++) await wait(50)
+  assert.equal(count('done'), 6)
+  assert.equal(readFileSync(started).length, 6)
+  const entries = book()
+  for (const id of ids)
+    assert.ok(entries.some((e) => e.id === 'addition-' + id))
 })
 
 test('matching never invents a report or uses excluded examples, including during an acceptance', async () => {

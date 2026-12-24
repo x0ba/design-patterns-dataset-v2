@@ -4,7 +4,7 @@ data-backup/
 pilot/
 node_modules/
 .DS_Store
-out/layout-shift/
+/out/
 
 ui/.next/
 ui/out/
