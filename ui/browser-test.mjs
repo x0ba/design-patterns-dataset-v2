@@ -9,7 +9,7 @@ import { agreement } from '../agreement.mjs'
 
 test(
   'research workflow from capture selection through saved review and comparison',
-  { timeout: 30000 },
+  { timeout: 60000 },
   async (t) => {
     const root = mkdtempSync(tmpdir() + '/atlas-ui-')
     process.env.ATLAS_DATA = root
@@ -425,6 +425,54 @@ test(
           .waitFor()
       },
     )
+    await t.test('α cutoffs filter screens independently', async (t) => {
+      const tab = await browser.newPage()
+      t.after(() => tab.close())
+      tab.setDefaultTimeout(4000)
+      tab.on('pageerror', (e) => errors.push(e.message))
+      const scores = [
+        { alpha: 0.8, observed: 0.9 },
+        { alpha: 0.799, observed: 0.9 },
+        { alpha: 0.667, observed: 0.8 },
+        { alpha: 0.666, observed: 0.95 },
+        { alpha: null, observed: 1 },
+        { alpha: null, observed: 0.9 },
+        { alpha: null, observed: null },
+      ]
+      await tab.route('**/state', async (route) => {
+        const state = await (await route.fetch()).json()
+        state.screens = scores.map((score, i) => ({
+          ...state.screens[0],
+          ...score,
+          id: i + 1,
+        }))
+        await route.fulfill({ json: state })
+      })
+      await unlock(tab)
+      await tab.locator('.rowList button').first().waitFor()
+      const shown = async () =>
+        (
+          await tab
+            .locator('.rowList button > .mono:first-child')
+            .allInnerTexts()
+        )
+          .map(Number)
+          .sort()
+      assert.deepEqual(await shown(), [1, 2, 3, 4, 5, 6, 7])
+      const filters = tab.locator('[aria-label="Filters"]')
+      await filters.click()
+      const low = tab.getByLabel('α 0.667 or higher')
+      const high = tab.getByLabel('α 0.8 or higher')
+      await low.check()
+      assert.deepEqual(await shown(), [1, 2, 3, 5])
+      await high.check()
+      assert.deepEqual(await shown(), [1, 5])
+      assert.match(await filters.innerText(), /\(2\)/)
+      await low.uncheck()
+      assert.deepEqual(await shown(), [1, 5])
+      await tab.getByText('Reset', { exact: true }).click()
+      assert.deepEqual(await shown(), [1, 2, 3, 4, 5, 6, 7])
+    })
     await t.test('touch filters and editor gestures at 320px', async (t) => {
       const phone = await browser.newPage({
         viewport: { width: 320, height: 640 },
