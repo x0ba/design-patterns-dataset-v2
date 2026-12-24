@@ -39,6 +39,18 @@ const cols = {
   observed: 'Agreement',
   alpha: 'α',
 }
+const toggles = {
+  unreviewed: 'Unreviewed',
+  unknown: 'Unknown regions',
+  low: 'Agreement below 50%',
+  alpha667: 'α 0.667 or higher',
+  alpha800: 'α 0.8 or higher',
+}
+// α is undefined when every vote is the same label. Keep those unanimous
+// screens, but not screens without a score to compare.
+function reaches(s, cutoff) {
+  return s.alpha == null ? s.observed === 1 : s.alpha >= cutoff
+}
 export function filterScreens(screens, options) {
   const {
     query = '',
@@ -50,6 +62,8 @@ export function filterScreens(screens, options) {
     unreviewed,
     unknown,
     low,
+    alpha667,
+    alpha800,
   } = options
   const q = query.trim().toLowerCase()
   return screens
@@ -62,6 +76,8 @@ export function filterScreens(screens, options) {
         (!unreviewed || !s.edits) &&
         (!unknown || s.unknown > 0) &&
         (!low || (s.observed != null && s.observed < 0.5)) &&
+        (!alpha667 || reaches(s, 0.667)) &&
+        (!alpha800 || reaches(s, 0.8)) &&
         (!q ||
           [
             s.id,
@@ -201,7 +217,7 @@ export default function Screens({
     window.addEventListener('keydown', key)
     return () => window.removeEventListener('keydown', key)
   })
-  const filters = ['unreviewed', 'unknown', 'low'].filter((k) => q[k]).length
+  const filters = Object.keys(toggles).filter((k) => q[k]).length
   const order = (key) =>
     update({
       sort: key,
@@ -286,11 +302,7 @@ export default function Screens({
         </div>
         {extra && (
           <div className="moreFilters flex">
-            {Object.entries({
-              unreviewed: 'Unreviewed',
-              unknown: 'Unknown regions',
-              low: 'Agreement below 50%',
-            }).map(([k, label]) => (
+            {Object.entries(toggles).map(([k, label]) => (
               <label key={k}>
                 <input
                   type="checkbox"
