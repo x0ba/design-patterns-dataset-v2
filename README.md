@@ -8,7 +8,7 @@ To browse the dataset without running the dashboard, use the [explorer](./explor
 
 Open [the dashboard](http://127.0.0.1:4317). If it is stopped, run `./launch.command` from this directory on macOS or Linux. It installs UI dependencies on first run, builds the Next.js dashboard and local Docker image, starts the service on loopback, and resumes unfinished work. Leave the process, network, and Docker running. Closing the dashboard is fine. Sleep suspends work. For a long foreground run, `caffeinate -i ./launch.command` (macOS) or `systemd-inhibit --what=idle ./launch.command` (Linux) prevents idle sleep for the duration. Stop with Ctrl+C. Use one process per dataset. No login item or system service is installed.
 
-Requires Node 24 with node:sqlite, Docker, curl, and one signed-in AI CLI. GitHub discovery also requires an authenticated GitHub CLI (`gh auth login`). The dashboard runs locally. Icons are from Lucide, see icons-LICENSE.
+Requires Node 24 with node:sqlite, curl, and one signed-in AI CLI. Docker is required to collect new screens from any source and to render designs. Without it, `launch.command` skips the image. You can still import and label batches, but those other jobs fail. GitHub discovery also requires an authenticated GitHub CLI (`gh auth login`). The dashboard runs locally. Icons are from Lucide, see icons-LICENSE.
 
 ## Dashboard passcode and Tailscale Funnel
 

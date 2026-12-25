@@ -913,7 +913,7 @@ test('both rating passes see the saved DOM and node references resolve to pixel 
   writeFileSync(
     bin + '/claude',
     `#!/usr/bin/env node
-const prompt = JSON.parse(require('node:fs').readFileSync(0,'utf8')).message.content[0].text
+const prompt = JSON.parse(require('node:fs').readFileSync(0,'utf8')).message.content.flatMap(b => b.text ?? []).join('')
 if (!prompt.includes('UniqueFormText') || prompt.includes('Human examples') || prompt.includes('calibration examples')) process.exit(2)
 const result = prompt.includes('Code the observable')
   ? ${json({ R0: { [key]: [0], gap: ['Contact form', 'Different fields'] } })}
