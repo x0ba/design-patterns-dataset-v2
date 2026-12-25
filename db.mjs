@@ -17,6 +17,8 @@ create table if not exists repos(name text primary key,batch int,topic text,lice
 create table if not exists screens(id integer primary key,repo text,route text,title text,image text,nodes text,version text,examples text,report text);
 create table if not exists capture_context(screen integer primary key, focus text, interaction text);
 create table if not exists screen_sources(screen integer primary key, metadata text not null);
+create table if not exists curated_batch_screens(screen integer primary key, batch integer not null);
+create table if not exists transfer_screens(screen integer primary key, batch integer not null, kind text not null);
 create table if not exists screen_dom(screen integer primary key, snapshot text not null);
 create table if not exists quality(screen integer primary key,job integer unique,state text,score integer,details text,usage text);
 create view if not exists eligible_screens as select * from screens

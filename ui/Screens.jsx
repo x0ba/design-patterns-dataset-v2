@@ -13,6 +13,7 @@ import {
   isInput,
 } from './shared'
 import VirtualList from './VirtualList'
+import { batchNames } from './Workbench'
 import { evidence, matchEvidence } from './evidence.mjs'
 
 const statuses = {
@@ -72,7 +73,7 @@ export function filterScreens(screens, options) {
         Boolean(s.excluded) === (status === 'Excluded') &&
         statuses[status](s) &&
         (!kind || kind === s.kind) &&
-        (!batch || s.batch == batch) &&
+        (!batch || s.batch == batch || s.curatedBatch == batch || s.transferBatch == batch) &&
         (!unreviewed || !s.edits) &&
         (!unknown || s.unknown > 0) &&
         (!low || (s.observed != null && s.observed < 0.5)) &&
@@ -135,7 +136,7 @@ export default function Screens({
     [focus, selectRegion] = useState(0)
   const [mobile, open] = useState(false)
   const batchOptions = useMemo(() => {
-    const options = new Map(state.batches.map((b) => [b.batch, kinds[b.kind]]))
+    const options = new Map(state.batches.map((b) => [b.batch, batchNames[b.kind]]))
     // Older servers list only batches with discovery jobs. Keep imported
     // screens selectable and use the original v1 batch name when available.
     for (const s of screens) {
@@ -432,7 +433,9 @@ export default function Screens({
                   href={
                     data?.source?.url ||
                     screen.href ||
-                    'https://github.com/' + screen.repo
+                    (screen.kind === 'github'
+                      ? 'https://github.com/' + screen.repo
+                      : undefined)
                   }
                 >
                   {screen.source} <Icon name="ExternalLink" size={15} />

@@ -45,7 +45,7 @@ export function assess(answer, product = false) {
   }
 }
 
-function queueRatings(s) {
+export function queueRatings(s) {
   for (let rater = 1; rater <= 3; rater++) job(s.batch, 'rate', s.id, { rater })
 }
 

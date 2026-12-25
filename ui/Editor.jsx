@@ -269,11 +269,14 @@ function Desk({
             ? 'Human'
             : s.assisted.length
               ? 'Assisted'
-              : 'Consensus'),
+              : s.report
+                ? 'Consensus'
+                : 'Unlabeled'),
       labels: s.labels,
     },
-    consensus: { name: 'Machine consensus', labels: s.report?.consensus || [] },
   }
+  if (s.report)
+    sources.consensus = { name: 'Machine consensus', labels: s.report.consensus || [] }
   for (const r of s.ratings)
     if (r.labels)
       sources['r' + r.rater] = { name: 'Rater ' + r.rater, labels: r.labels }

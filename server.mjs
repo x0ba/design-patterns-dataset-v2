@@ -17,6 +17,8 @@ import {setupReport} from './setup-report.mjs'
 import { grouped, review, queueMatching, recordReports } from './proposals.mjs'
 import { applyCodings } from './proposal-labels.mjs'
 import http from 'node:http'
+import { pipeline } from 'node:stream/promises'
+import { exportBatch, importBatch } from './transfer.mjs'
 import fs from 'node:fs'
 import { setImmediate as yieldToRequests } from 'node:timers/promises'
 import {
@@ -32,7 +34,7 @@ import {
   codings,
   diagrams,
 } from './db.mjs'
-import { webBatch, catalog } from './web.mjs'
+import { webBatch, catalog, curatedSources } from './web.mjs'
 import { batch } from './collect.mjs'
 import { defaultTopics } from './discovery.mjs'
 import { start, loop } from './worker.mjs'
@@ -153,6 +155,8 @@ function screenIndex(cache) {
   if (cache.index) return cache.index
   const screens =
     all(`select s.id,repo,route,title,image,topic,repos.batch,q.score,
+ (select batch from curated_batch_screens where screen=s.id) curatedBatch,
+ (select batch from transfer_screens where screen=s.id) transferBatch,
  (select json_extract(metadata,'$.id') from screen_sources where screen=s.id) sourceId,(select max(id) from assisted where screen=s.id) assisted,
  case when j.stage='failed' then 'failed' else q.state end quality,(select mocked from setups where id=(select setup from screen_setups where screen=s.id)) mocked,(select reason from excluded where repo=s.repo) excluded,report is not null done,json_extract(report,'$.alpha') alpha, json_extract(report,'$.observed') observed,
  (select count(*) from ratings where screen=s.id and labels is not null) raters,
@@ -191,6 +195,8 @@ function state(cache) {
     screens,
     topics: defaultTopics(),
     catalog,
+    curatedSources: curatedSources(),
+    batchTransfer: true,
     coverageAware: true,
     graphs: true,
     counterfactuals: true,
@@ -205,17 +211,31 @@ function state(cache) {
     jobs: all('select kind,stage,count(*) n from jobs group by kind,stage'),
     // Legacy imports have repository batches but no discovery history.
     batches: all(`with requests as (
-      select batch,coalesce(json_extract(payload,'$.kind'),'github') kind,count(*) requests
+      select batch,coalesce(json_extract(payload,'$.collection'),json_extract(payload,'$.kind'),'github') kind,count(*) requests
       from jobs where kind in ('discover','web') group by batch
     ), sources as (
       select batch,count(*) selected,
         count(*) filter(where e.repo is null and status in ('ready','labeled')) ready,
         count(*) filter(where e.repo is null and status='labeled') labeled
-      from repos r left join excluded e on e.repo=r.name where batch is not null group by batch
+      from repos r left join excluded e on e.repo=r.name where batch is not null
+        and batch not in (select batch from transfer_screens) group by batch
     )
     select batch,coalesce(kind,'legacy') kind,requests,coalesce(selected,0) selected,
       coalesce(ready,0) ready,coalesce(labeled,0) labeled
-    from requests full outer join sources using(batch) order by batch desc`),
+    from requests full outer join sources using(batch)
+    union all
+    select batch,'curated',count(*),count(*),sum(ready),sum(labeled) from (
+      select c.batch,json_extract(m.metadata,'$.id') source,
+        max(e.repo is null) ready,min(e.repo is null and s.report is not null) labeled
+      from curated_batch_screens c join screens s on s.id=c.screen
+      join screen_sources m on m.screen=s.id left join excluded e on e.repo=s.repo
+      group by c.batch,source
+    ) group by batch
+    union all
+    select t.batch,t.kind,count(*),count(*),sum(e.repo is null),sum(e.repo is null and s.report is not null)
+    from transfer_screens t join screens s on s.id=t.screen left join excluded e on e.repo=s.repo
+    group by t.batch
+    order by batch desc`),
     ...one(`select count(distinct case when parent.state='open' then l.root end) as open,
       count(*) filter(where l.root is null) as matching, count(*) as reports
       from proposals p join screens s on p.screen=s.id
@@ -296,7 +316,7 @@ function action(path, b) {
   switch (path) {
     case '/batch': {
       if ((b.kind !== undefined && b.kind !== 'github') || b.sources !== undefined)
-        return { batch: webBatch(b.kind, b.sources, b.limit) }
+        return { batch: webBatch(b.kind, b.sources, b.limit, b.mode) }
       const t = b.topics?.length ? b.topics : defaultTopics()
       check(
         Array.isArray(t) &&
@@ -444,6 +464,14 @@ const server = http.createServer(async (req, res) => {
       res.end(json(data))
     }
     if (req.method === 'POST') {
+      if (path === '/batch-import') {
+        check(req.headers['content-type'] === 'application/x-ndjson')
+        try {
+          return send(await importBatch(req, u.searchParams.get('kind')))
+        } finally {
+          req.resume()
+        }
+      }
       check(req.headers['content-type'] === 'application/json')
       let raw = ''
       req.setEncoding('utf8')
@@ -463,6 +491,12 @@ const server = http.createServer(async (req, res) => {
       return send(tx(() => action(path, JSON.parse(raw))))
     }
     check(req.method === 'GET')
+    if (path === '/batch-export') {
+      const { filename, lines } = exportBatch(u.searchParams)
+      res.setHeader('Content-Type', 'application/x-ndjson')
+      res.setHeader('Content-Disposition', 'attachment; filename=' + filename)
+      return await pipeline(lines, res)
+    }
     if (path === '/favicon.ico') {
       res.writeHead(204)
       return res.end()

@@ -7,6 +7,8 @@ export const kinds = {
   application: 'Public apps',
   documentation: 'Official documentation',
 }
+export const batchKinds = { ...kinds, curated: 'Curated UIs' }
+export const batchNames = { ...batchKinds, assignment: 'Labeling assignment', results: 'Imported results' }
 export const percent = (v) => (v == null ? '—' : (v * 100).toFixed(1) + '%')
 export { count } from './shared'
 export const matches = (query, ...values) =>

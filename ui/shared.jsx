@@ -178,6 +178,21 @@ export function Snapshot({
 }
 export function sourceInfo(s, catalog) {
   const item = catalog.find((x) => x.id === s.sourceId)
+  // A running server can predate an import's source registry. Preserve the
+  // recorded origin and use the product from the imported screen title.
+  if (
+    !item &&
+    s.sourceId &&
+    ['application', 'documentation'].includes(s.topic)
+  ) {
+    const parts = s.title?.split(' · ') || []
+    return {
+      ...s,
+      source: parts.length > 1 ? parts[0] : s.sourceId,
+      view: parts.at(-1) || s.route || 'Overview',
+      kind: s.topic,
+    }
+  }
   const company = item?.company,
     product = item?.product
   const source = item

@@ -102,6 +102,60 @@ test(
       await tab.getByRole('button', { name: 'Unlock' }).click()
     }
     await t.test(
+      'documentation link includes unrated imports missing from the server catalog',
+      async (t) => {
+        const tab = await browser.newPage()
+        t.after(() => tab.close())
+        tab.setDefaultTimeout(5000)
+        await tab.route('**/state', async (route) => {
+          const state = await (await route.fetch()).json()
+          Object.assign(state.screens[0], {
+            title: 'Demo calendar · Month view',
+            sourceId: 'demo-calendar-docs',
+            topic: 'documentation',
+            repo: 'web/demo-calendar-docs/1',
+            done: false,
+            raters: 0,
+            quality: 'approved',
+          })
+          await route.fulfill({ json: state })
+        })
+        await tab.route('**/screen?id=2', async (route) => {
+          const screen = await (await route.fetch()).json()
+          await route.fulfill({
+            json: {
+              ...screen,
+              quality: { state: 'approved' },
+              ratings: [],
+              labels: [],
+              report: null,
+            },
+          })
+        })
+        await unlock(tab)
+        await tab.locator('.navigation').waitFor()
+        await tab.goto(url + '/#screens/documentation')
+        await tab.reload()
+        const row = tab.locator('.rowList button')
+        await row.filter({ hasText: 'Demo calendar' }).waitFor()
+        assert.equal(await row.count(), 1)
+        assert.match(await row.innerText(), /Month view/)
+        assert.equal(
+          await tab.getByLabel('Source', { exact: true }).inputValue(),
+          'documentation',
+        )
+        assert.equal(
+          await tab.getByLabel('Status', { exact: true }).inputValue(),
+          'All statuses',
+        )
+        await tab.getByRole('link', { name: 'Open editor' }).click()
+        const choices = tab.getByLabel('Annotation source').locator('option')
+        await choices.first().waitFor({ state: 'attached' })
+        assert.deepEqual(await choices.allTextContents(), ['Current · Unlabeled'])
+        assert.ok(await tab.getByRole('button', { name: 'Box', exact: true }).isEnabled())
+      },
+    )
+    await t.test(
       'capability-gated screen and repeated pattern graphs',
       async (t) => {
         const tab = await browser.newPage()
@@ -870,6 +924,134 @@ test(
         assert.equal(get('paused'), '1')
       },
     )
+    await t.test('curated batches reuse saved screens or discover new ones', async () => {
+      const { job, all, one } = await import('../db.mjs')
+      const repo = 'web/linear-docs/5'
+      const ids = [9001, 9002, 9003, 9004]
+      run("insert into repos values(?,5,'documentation',null,null,'ready',4)", repo)
+      for (const id of ids) {
+        run("insert into screens(id,repo,title,image,nodes) values(?,?,?,?,'[]')",
+          id, repo, 'Saved view ' + id, image)
+        run('insert into screen_sources values(?,?)', id,
+          json({ id: 'linear-docs', kind: 'documentation' }))
+        const q = job(5, 'quality', id, { review: 'visual-selection', automaticRatings: false })
+        run("update jobs set stage='done' where id=?", q)
+        run("insert into quality(screen,job,state) values(?,?,'approved')", id, q)
+      }
+      await page.reload()
+      const open = async () => {
+        await click('button:has-text("New batch")')
+        await find('dialog select[aria-label="Collection source"]').selectOption('curated')
+      }
+      const queue = async () => {
+        const result = page.waitForResponse(url + '/batch')
+        await click('dialog button:has-text("Queue batch")')
+        const response = await result
+        assert.ok(response.ok())
+        return (await response.json()).batch
+      }
+      await open()
+      const limit = find('dialog select[name=limit]')
+      const mode = find('dialog select[aria-label="Curated screens"]')
+      assert.equal(await limit.inputValue(), 'all')
+      await find('dialog:has-text("4 screens available across 1 source")').waitFor()
+      await find('dialog input[type=search]').fill('linear')
+      await click('dialog button:has-text("Select matches")')
+      await find('dialog:has-text("1 selected · 4 screens")').waitFor()
+      await limit.selectOption('3')
+      await find('dialog:has-text("1 selected · 3 screens")').waitFor()
+      await mode.selectOption('discover')
+      assert.equal(await limit.inputValue(), '3')
+      await mode.selectOption('saved')
+      assert.equal(await limit.inputValue(), 'all')
+      await find('dialog:has-text("1 selected · 4 screens")').waitFor()
+      assert.equal(await find('dialog a[download]').getAttribute('href'),
+        '/batch-export?limit=all&source=linear-docs')
+      const batch = await queue()
+      const queued = all('select * from jobs where batch=? order by id', batch)
+      assert.deepEqual(queued.map((j) => j.target), ids.flatMap((id) => Array(3).fill(String(id))))
+      assert.ok(queued.every((j) => j.kind === 'rate' && j.stage === 'queued'))
+      assert.equal(one('select repo from screens where id=9001').repo, repo)
+      assert.equal(get('paused'), '1')
+      await page.reload()
+      await open()
+      assert.equal(await mode.inputValue(), 'discover')
+      assert.ok(await find('dialog .batchSources input').count() >= 113)
+      await mode.selectOption('saved')
+      await find('dialog:has-text("No saved screens")').waitFor()
+      await mode.selectOption('discover')
+      assert.equal(await limit.inputValue(), '3')
+      await find('dialog input[type=search]').fill('linear')
+      await find('dialog .batchSources input').check()
+      const next = await queue()
+      const j = one('select * from jobs where batch=?', next)
+      assert.equal(j.kind, 'web')
+      assert.deepEqual(JSON.parse(j.payload), {
+        id: 'linear-docs', kind: 'documentation', collection: 'curated',
+      })
+      await page.reload()
+      await click('a[href="#screens"]')
+      await find('select[aria-label="Status"]').selectOption({ label: 'All statuses' })
+      await find('select[aria-label="Batch"]').selectOption(String(batch))
+      await find('.indexTitle output:text-is("4")').waitFor()
+    })
+    await t.test('download an assignment and import collaborator results from the dashboard', async () => {
+      const { job, hash, one } = await import('../db.mjs')
+      const { default: sharp } = await import('sharp')
+      const jpeg = await sharp({
+        create: { width: 1280, height: 800, channels: 3, background: 'navy' },
+      }).jpeg().toBuffer()
+      const digest = hash(jpeg)
+      const { writeFileSync } = await import('node:fs')
+      writeFileSync(root + '/screens/' + digest + '.jpg', jpeg)
+      run("insert into screens(id,repo,title,image,nodes) values(9010,'web/linear-docs/5','Shared',?,'[]')", digest)
+      const asset = 'https://webassets.linear.app/view.png'
+      run('insert into screen_sources values(9010,?)', json({
+        id: 'linear-docs', kind: 'documentation', url: 'https://linear.app/docs/view',
+        asset, originalUrl: asset, originalHash: digest, capturedAt: 123,
+        type: 'image/png', width: 1280, height: 800, bounds: [0, 0, 1280, 800],
+      }))
+      const q = job(5, 'quality', 9010, { review: 'visual-selection', automaticRatings: false })
+      run("update jobs set stage='done' where id=?", q)
+      run("insert into quality(screen,job,state) values(9010,?,'approved')", q)
+      await page.reload()
+      await click('button:has-text("New batch")')
+      await find('dialog select[aria-label="Collection source"]').selectOption('curated')
+      await click('dialog button:has-text("Select all")')
+      const downloading = page.waitForEvent('download')
+      await click('dialog a:has-text("Export for labeling")')
+      const download = await downloading
+      const file = await download.path()
+      const rows = readFileSync(file, 'utf8').trim().split('\n').map(JSON.parse)
+      assert.equal(rows[0].kind, 'assignment')
+      assert.equal(rows[0].count, 1)
+      assert.equal(rows[2].image, digest)
+      await click('dialog button:has-text("Import batch")')
+      const input = find('dialog input[type=file]')
+      await input.setInputFiles(file)
+      await find('dialog button:text-is("Import and queue ratings")').waitFor()
+      assert.equal(one("select count(*) n from jobs where target='9010' and kind='rate'").n, 0)
+      const labels = [{ id: 'form', attrs: {}, p: [[1,1],[25,1],[25,20],[1,20]] }]
+      rows[0].kind = 'results'
+      rows[2].ratings = [1,2,3].map(rater => ({ rater, labels, raw: labels, models: [] }))
+      await input.setInputFiles({
+        name: 'results.jsonl', mimeType: 'application/x-ndjson',
+        buffer: Buffer.from(rows.map(json).join('\n')+'\n'),
+      })
+      await click('dialog button:text-is("Merge results")')
+      await find('dialog [role=status]:has-text("1 matched")').waitFor()
+      await click('dialog button:text-is("View merged screens")')
+      await find('.indexTitle output:text-is("1")').waitFor()
+      await find('.rowList button:has-text("Shared")').first().waitFor()
+      await navigate('pipeline')
+      await click('button:text-is("Batches")')
+      const results = find('tr:has-text("Imported results") a[download]').first()
+      const exporting = page.waitForEvent('download')
+      await results.click()
+      const merged = readFileSync(await (await exporting).path(), 'utf8').trim().split('\n').map(JSON.parse)
+      assert.equal(merged[0].kind, 'results')
+      assert.equal(merged[2].ratings.length, 3)
+    })
     await t.test('sign out and clearing cookies both return to the lock screen', async () => {
       await page.getByRole('button', { name: 'Sign out' }).click()
       await page.getByLabel('Passcode').waitFor()

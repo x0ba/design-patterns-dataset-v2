@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react'
+import ImportBatch from './ImportBatch'
 import {
   Snapshot,
   Icon,
@@ -21,12 +22,13 @@ import {
   useAction,
   useList,
   useKeys,
-  kinds,
+  batchNames,
   matches,
   count,
   percent,
 } from './Workbench'
 const tasks = {
+  import: 'Import',
   proposal: 'Proposals',
   rate: 'Rating',
   quality: 'Quality',
@@ -103,7 +105,7 @@ function Progress({ batch: b, setTab }) {
         </button>
       </div>
       <div className="flex inset wrap">
-        <strong>{kinds[b.kind]}</strong>
+        <strong>{batchNames[b.kind]}</strong>
         <small className="push">Started {time(b.batch)}</small>
       </div>
       <div className="padded">
@@ -246,11 +248,32 @@ function Job({ job: j, state, change, refresh }) {
     </>
   )
 }
-function Reporting({ tab, state, batch, setBatch, change }) {
+function Reporting({ tab, state, batch, setBatch, change, refresh }) {
   const { data, error } = useData(tab === 2 && 'setup-report', state)
-  if (tab === 1)
+  const [importing, showImport] = useState(false)
+  if (tab === 1) {
+    const completed = new Map()
+    for (const s of state.screens) {
+      if (!s.sourceId || s.excluded || !s.done || s.raters !== 3) continue
+      for (const id of new Set([s.batch, s.curatedBatch, s.transferBatch])) {
+        if (id) completed.set(id, (completed.get(id) || 0) + 1)
+      }
+    }
     return (
       <div className="listing">
+        {state.batchTransfer && (
+          <div className="flex wrap padded">
+            <button onClick={() => showImport(true)}>Import batch</button>
+            <small>Export includes only screens with all three ratings.</small>
+          </div>
+        )}
+        {importing && (
+          <ImportBatch
+            state={state}
+            refresh={refresh}
+            close={() => showImport(false)}
+          />
+        )}
         <p className="padded muted">
           Across all batches · {sum(state.batches, 'selected')} selected ·{' '}
           {sum(state.batches, 'ready')} ready · {sum(state.batches, 'labeled')}{' '}
@@ -260,6 +283,7 @@ function Reporting({ tab, state, batch, setBatch, change }) {
           head={[
             'Created',
             'Source',
+            ...(state.batchTransfer ? ['Results'] : []),
             'Requested',
             'Selected',
             'Ready',
@@ -276,7 +300,22 @@ function Reporting({ tab, state, batch, setBatch, change }) {
             >
               {stamp(b.batch)}
             </button>,
-            kinds[b.kind] ?? 'Legacy import',
+            batchNames[b.kind] ?? 'Legacy import',
+            ...(state.batchTransfer
+              ? [
+                  completed.has(b.batch) ? (
+                    <a
+                      className="link"
+                      download
+                      href={'/batch-export?batch=' + b.batch}
+                    >
+                      Export {count(completed.get(b.batch), 'screen')}
+                    </a>
+                  ) : (
+                    '—'
+                  ),
+                ]
+              : []),
             b.requests ?? '—',
             b.selected,
             b.ready,
@@ -285,6 +324,7 @@ function Reporting({ tab, state, batch, setBatch, change }) {
         />
       </div>
     )
+  }
   if (tab === 2)
     return data ? (
       <div className="listing">
@@ -347,7 +387,14 @@ function Reporting({ tab, state, batch, setBatch, change }) {
     </div>
   )
 }
-export default function Pipeline({ screens, entries, state, refresh, target }) {
+export default function Pipeline({
+  screens,
+  entries,
+  state,
+  refresh,
+  target,
+  batches,
+}) {
   const { data, error } = useData('jobs', state),
     pause = useAction(refresh)
   const total = (stage) =>
@@ -355,7 +402,7 @@ export default function Pipeline({ screens, entries, state, refresh, target }) {
       state.jobs.filter((j) => j.stage === stage),
       'n',
     )
-  const [tab, setTab] = useState(0),
+  const [tab, setTab] = useState(batches ? 1 : 0),
     [stage, status] = useState(
       target
         ? 'all'
@@ -500,7 +547,7 @@ export default function Pipeline({ screens, entries, state, refresh, target }) {
       </Tabs>
       {tab ? (
         <Reporting
-          {...{ tab, state, batch, change }}
+          {...{ tab, state, batch, change, refresh }}
           setBatch={(b) => {
             setBatch(b)
             status('all')

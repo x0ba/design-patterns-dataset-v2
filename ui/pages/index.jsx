@@ -203,6 +203,19 @@ export default function Workspace() {
     section === 'graphs' && !dataset?.state.graphs ? 'screens' : section
   useSectionMotion(hash, !!dataset)
 
+  // A source link opens the full collection, including unrated imports.
+  const ready = !!dataset
+  useEffect(() => {
+    if (ready && section === 'screens' && id === 'batch' && +region)
+      setIndex({ batch: region, status: 'All statuses' })
+    if (
+      ready &&
+      section === 'screens' &&
+      ['application', 'documentation', 'github'].includes(id)
+    )
+      setIndex({ kind: id, status: 'All statuses' })
+  }, [ready, section, id, region])
+
   useEffect(() => {
     function change() {
       const next = readHash()
@@ -365,7 +378,7 @@ export default function Workspace() {
         <Proposals {...common} key={hash} target={+id} />
       )}
       {dataset && route === 'pipeline' && (
-        <Pipeline {...common} key={hash} target={+id} />
+        <Pipeline {...common} key={hash} target={+id} batches={id === 'batches'} />
       )}
       {dataset && route === 'design' && (
         <Design
