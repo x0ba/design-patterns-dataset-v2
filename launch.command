@@ -27,6 +27,10 @@ export PATH
 node -e 'require("node:sqlite")'
 [ -x node_modules/.bin/next ] || npm ci
 npm run build
-docker build -t atlas-capture runner
+if command -v docker >/dev/null 2>&1; then
+  docker build -t atlas-capture runner
+else
+  echo 'Docker is not installed. Importing and labeling batches work. Collecting new screens and rendering designs will fail.' >&2
+fi
 mkdir -p "${ATLAS_DATA:-data}"
 exec node server.mjs
