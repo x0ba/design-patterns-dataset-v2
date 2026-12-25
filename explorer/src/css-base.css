@@ -1,0 +1,183 @@
+  /* ------------------------------------------------------------------ tokens
+     The drive's own tokens, each colour once as a light-dark() pair. The
+     four level colours are this app's only additions: archetype, pattern,
+     component and unclassified are the dataset's own categories, and every
+     view that draws a region draws it in its level's colour. Two sets: the
+     ink set follows the scheme; the overlay set is fixed, because a region is
+     drawn on a screenshot, and a screenshot does not change in the dark. */
+  :root {
+    color-scheme: light dark;
+    --ink: light-dark(#111111, #e8e6e1);
+    --muted: light-dark(#5a5a5a, #a3a7ab);
+    --faint: light-dark(#8a8a8a, #71767a);
+    --placeholder: light-dark(#767676, #8d9296);
+    --line: light-dark(#e6e2d8, #272c30);
+    --paper: light-dark(#fafaf7, #16181a);
+    --paper-2: light-dark(#f3f1ea, #1e2124);
+    --paper-3: light-dark(#eceae1, #262a2e);
+    --well: light-dark(#efece3, #101214);
+    --card: light-dark(#ffffff, #1c1f22);
+    --accent: light-dark(#9bb6cf, #7fa8c9);
+    --accent-soft: light-dark(#f1f5f8, #1d2932);
+    --accent-ink: light-dark(#738698, #9dc0dc);
+    --danger: light-dark(#b4533e, #e08a74);
+    --caution: light-dark(#a07a2c, #d9b25e);
+    --shadow: 0 1px 2px light-dark(rgba(74,66,52,.05), rgba(0,0,0,.28)), 0 2px 4px light-dark(rgba(74,66,52,.03), rgba(0,0,0,.18));
+    --shadow-rest: 0 1px 2px light-dark(rgba(74,66,52,.06), rgba(0,0,0,.40)), 0 6px 16px light-dark(rgba(74,66,52,.08), rgba(0,0,0,.28));
+    --shadow-lift: 0 2px 6px light-dark(rgba(74,66,52,.07), rgba(0,0,0,.32)), 0 8px 18px light-dark(rgba(74,66,52,.08), rgba(0,0,0,.26));
+    --r: 12px; --r-pane: 16px; --r-sheet: 14px; --r-sm: 8px; --r-text: 4px; --pill: 999px;
+    --ease-out: cubic-bezier(.22, 1, .36, 1);
+    --ease: cubic-bezier(.22, .61, .36, 1);
+    --snap: cubic-bezier(.4, 0, .2, 1);
+    --t-fast: 110ms; --t: 200ms; --t-slow: 340ms;
+    --ui: "Google Sans", Roboto, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+    --chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M4 6.5 8 10.5 12 6.5' fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+    /* the dataset's levels, as ink */
+    --lv0: light-dark(#a06c1c, #dcae66);
+    --lv1: light-dark(#3a6d9d, #90b9dd);
+    --lv2: light-dark(#3b7f5c, #86c3a1);
+    --lv3: light-dark(#777777, #9aa0a5);
+    /* and as marks on a screenshot */
+    --ov0: #c27c12; --ov1: #2f6db0; --ov2: #1f8a57; --ov3: #6b6b6b;
+    --topbar: 3.25rem;
+  }
+
+  html { container: app / inline-size; }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body {
+    margin: 0; height: calc(100dvh - var(--marble-shell-top, 0px)); overflow: hidden;
+    background: var(--paper); color: var(--ink);
+    font: 14px/1.5 var(--ui); -webkit-font-smoothing: antialiased;
+    font-variant-numeric: tabular-nums;
+  }
+  .app { display: grid; grid-template-rows: auto minmax(0, 1fr); height: 100%; }
+  button, input, select, textarea { font: inherit; color: inherit; }
+  button { cursor: pointer; }
+  :focus-visible { outline: 2px solid var(--accent-ink); outline-offset: 2px; }
+  a { color: inherit; text-underline-offset: 2px; text-decoration-color: var(--line); }
+  a:hover { text-decoration-color: currentColor; }
+  kbd { font: 500 11px/1 var(--mono); color: var(--faint); border: 1px solid var(--line); border-radius: 5px; padding: 2px 5px; background: var(--card); }
+  svg.i { width: 18px; height: 18px; flex: none; display: block; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+
+  /* ------------------------------------------------------------------ the bar
+     Plain paper with one hairline: it never floats over content, because
+     every view scrolls inside its own panes. */
+  .top {
+    display: flex; align-items: center; gap: 1rem; min-width: 0;
+    height: var(--topbar); padding: 0 1rem 0 1.25rem;
+    border-bottom: 1px solid var(--line); background: var(--paper);
+  }
+  .top h1 { margin: 0; font-size: 15px; font-weight: 600; letter-spacing: -.005em; white-space: nowrap; }
+  .top .snap { color: var(--faint); font-size: 12.5px; white-space: nowrap; }
+  .brand { display: flex; align-items: baseline; gap: .55rem; min-width: 0; }
+  .tabs { display: flex; gap: 2px; padding: 2px; border-radius: var(--pill); background: var(--paper-3); border: 1px solid var(--line); min-width: 0; overflow-x: auto; scrollbar-width: none; }
+  .tabs::-webkit-scrollbar { display: none; }
+  .tabs > button {
+    appearance: none; border: 0; background: none; color: var(--muted);
+    padding: .28rem .8rem; border-radius: var(--pill); font-size: 13px; font-weight: 500; white-space: nowrap;
+    transition: color var(--t) var(--ease), background var(--t) var(--ease), box-shadow var(--t) var(--ease);
+  }
+  .tabs > button:hover { color: var(--ink); }
+  .tabs > button[aria-current="page"] { color: var(--ink); background: var(--card); box-shadow: var(--shadow); }
+  .tools { margin-left: auto; display: flex; align-items: center; gap: .5rem; }
+  .find {
+    display: inline-flex; align-items: center; gap: .55rem; min-width: 15rem; height: 2rem; padding: 0 .5rem 0 .7rem;
+    border: 1px solid var(--line); border-radius: var(--pill); background: var(--card); color: var(--placeholder); font-size: 13px;
+  }
+  .find:hover { border-color: color-mix(in srgb, var(--ink) 18%, var(--line)); }
+  .find kbd { margin-left: auto; }
+  .status { font-size: 12.5px; color: var(--faint); white-space: nowrap; display: inline-flex; align-items: center; gap: .45rem; }
+  .status:empty { display: none; }
+  .status .bar { width: 4.5rem; height: 3px; border-radius: 3px; background: var(--paper-3); overflow: hidden; }
+  .status .bar > i { display: block; height: 100%; background: var(--accent-ink); width: var(--p, 0%); transition: width var(--t) var(--ease-out); }
+  .status[data-state="error"] { color: var(--danger); }
+
+  /* ------------------------------------------------------------------ buttons */
+  .btn, .btn-icon, .chip, .seg > button {
+    appearance: none; border: 1px solid var(--line); background: var(--card); color: var(--ink);
+    border-radius: var(--pill); font-size: 13px; line-height: 1.2;
+    transition: background var(--t) var(--ease), color var(--t) var(--ease), border-color var(--t) var(--ease);
+  }
+  .btn { display: inline-flex; align-items: center; gap: .4rem; padding: .38rem .8rem; white-space: nowrap; }
+  .btn:hover, .btn-icon:hover { background: var(--paper-2); }
+  .btn:active, .btn-icon:active, .chip:active { background: var(--paper-3); }
+  .btn.quiet { border-color: transparent; background: none; color: var(--muted); }
+  .btn.quiet:hover { color: var(--ink); background: var(--paper-3); }
+  .btn.fill { background: var(--ink); color: var(--paper); border-color: var(--ink); }
+  .btn.fill:hover { background: color-mix(in srgb, var(--ink) 86%, var(--paper)); }
+  .btn[disabled] { opacity: .45; cursor: default; }
+  .btn-icon { width: 2rem; height: 2rem; padding: 0; display: inline-grid; place-items: center; border-color: transparent; background: none; color: var(--muted); }
+  .btn-icon:hover { color: var(--ink); }
+  .btn-icon[aria-pressed="true"] { color: var(--caution); }
+  .star[aria-pressed="true"] svg { fill: currentColor; }
+  .seg { display: inline-flex; gap: 2px; padding: 2px; border-radius: var(--pill); background: var(--paper-3); border: 1px solid var(--line); }
+  .seg > button { border: 0; background: none; color: var(--muted); padding: .26rem .7rem; font-weight: 500; white-space: nowrap; }
+  .seg > button:hover { color: var(--ink); }
+  .seg > button[aria-pressed="true"] { background: var(--card); color: var(--ink); box-shadow: var(--shadow); }
+  .chip { display: inline-flex; align-items: center; gap: .35rem; padding: .2rem .6rem; font-size: 12.5px; color: var(--muted); }
+  .chip:hover { color: var(--ink); background: var(--paper-2); }
+  .chip[aria-pressed="true"] { color: var(--ink); background: var(--accent-soft); border-color: var(--accent); }
+  .chip .x { opacity: .6; }
+  .field { height: 2.1rem; width: 100%; padding: 0 .7rem; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--card); font-size: 13.5px; }
+  .field::placeholder { color: var(--placeholder); }
+  select.field { appearance: none; padding-right: 1.8rem; background: var(--card) no-repeat right .55rem center / 14px; background-image: var(--chevron); }
+  @media (prefers-color-scheme: dark) { select.field { background-image: none; } }
+
+  /* the level swatch, the one mark for which level a thing is */
+  .lv { display: inline-block; flex: none; width: 9px; height: 9px; border-radius: 2px; background: var(--lv3); }
+  .lv[data-l="0"] { background: var(--lv0); } .lv[data-l="1"] { background: var(--lv1); }
+  .lv[data-l="2"] { background: var(--lv2); } .lv[data-l="3"] { background: transparent; border: 1.5px dashed var(--lv3); }
+  .lvt { font-size: 12px; color: var(--muted); }
+
+  /* ------------------------------------------------------------------ views
+     One view at a time: the one the page's part names (.app[data-view]). Each view owns its
+     scrolling; the page itself never scrolls. */
+  main.views { min-height: 0; position: relative; }
+  .view { display: none; height: 100%; min-height: 0; }
+  .app[data-view="overview"] .v-overview,
+  .app[data-view="screens"] .v-screens,
+  .app[data-view="screen"] .v-screen,
+  .app[data-view="codebook"] .v-codebook,
+  .app[data-view="trees"] .v-trees,
+  .app[data-view="agreement"] .v-agreement,
+  .app[data-view="proposals"] .v-proposals,
+  .app[data-view="marks"] .v-marks { display: block; }
+  [data-off] { display: none !important; }
+  .vbody { height: 100%; min-height: 0; }
+  .scroll { overflow: auto; overscroll-behavior: contain; min-height: 0; }
+  .split { display: grid; height: 100%; min-height: 0; }
+  .pane { min-height: 0; overflow: auto; overscroll-behavior: contain; }
+  .rail { border-right: 1px solid var(--line); background: var(--paper); }
+  .sheet { background: var(--card); }
+  .page { max-width: 72rem; margin: 0 auto; padding: 1.75rem 2rem 5rem; }
+  h2 { font-size: 20px; font-weight: 600; letter-spacing: -.01em; margin: 0 0 .25rem; }
+  h3 { font-size: 13px; font-weight: 600; margin: 0 0 .5rem; color: var(--ink); }
+  .sub { color: var(--muted); margin: 0; }
+  .faint { color: var(--faint); }
+  .muted { color: var(--muted); }
+  .num { font-variant-numeric: tabular-nums; }
+  .sec { margin-top: 1.75rem; }
+  .sec > header { display: flex; align-items: baseline; gap: .75rem; margin-bottom: .6rem; }
+  .sec > header h3 { margin: 0; }
+  .sec > header .sub { font-size: 12.5px; }
+  .empty { color: var(--faint); padding: 1.25rem 0; }
+  .err { color: var(--danger); padding: 1rem 0; }
+
+  /* the shimmer-free skeleton: a quiet block in the colour of what will
+     arrive, so loading reads as the page filling in, not as a spinner */
+  .skel { background: var(--paper-3); border-radius: var(--r-sm); }
+  .skel-line { height: .8rem; border-radius: 4px; background: var(--paper-3); margin: .45rem 0; }
+
+  @container app (max-width: 900px) {
+    .find { min-width: 0; width: 2.2rem; padding: 0; justify-content: center; }
+    .find .w, .find kbd { display: none; }
+    .top .snap { display: none; }
+  }
+  @container app (max-width: 640px) {
+    .top { flex-wrap: wrap; height: auto; padding: .5rem .75rem; row-gap: .45rem; }
+    .tabs { order: 3; width: 100%; }
+    .page { padding: 1.1rem 1rem 5rem; }
+  }
+  @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }

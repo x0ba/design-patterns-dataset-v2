@@ -1,0 +1,158 @@
+<body data-marble-id="d0072a2c">
+<div class="app" data-marble-id="dpd-app" data-marble-part="explorer { view: overview | screens | screen | codebook | trees | agreement | proposals | marks, look }" data-view="overview">
+<header class="top" data-marble-id="dpd-top">
+  <div class="brand" data-marble-id="dpd-brand"><h1 data-marble-id="8ed56b4d">Design Patterns Dataset</h1><span class="snap" data-marble-transient></span></div>
+  <nav class="tabs" aria-label="Views" data-marble-id="dpd-nav">
+    <button data-marble-do="set view=overview" data-marble-id="nav-overview">Overview</button>
+    <button data-marble-do="set view=screens" data-marble-id="nav-screens">Screens</button>
+    <button data-marble-do="set view=codebook" data-marble-id="nav-codebook">Codebook</button>
+    <button data-marble-do="set view=trees" data-marble-id="nav-trees">Trees</button>
+    <button data-marble-do="set view=agreement" data-marble-id="nav-agreement">Agreement</button>
+    <button data-marble-do="set view=proposals" data-marble-id="nav-proposals">Proposals</button>
+    <button data-marble-do="set view=marks" data-marble-id="nav-marks">Marks</button>
+  </nav>
+  <div class="tools" data-marble-id="dpd-tools">
+    <span class="status" role="status" data-marble-transient></span>
+    <button class="find" data-act="palette" data-marble-id="dpd-find"><svg class="i" viewBox="0 0 20 20" aria-hidden="true"><circle cx="9" cy="9" r="5.5"/><path d="m13.2 13.2 3.8 3.8"/></svg><span class="w" data-marble-id="dpd-find-w">Search</span><kbd data-marble-id="dpd-find-k">/</kbd></button>
+    <button class="btn-icon" data-act="about" title="About this copy of the data" aria-label="About this copy of the data" data-marble-id="dpd-about-btn"><svg class="i" viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="7.2"/><path d="M10 9v4.6M10 6.4v.1"/></svg></button>
+  </div>
+</header>
+<main class="views" data-marble-id="a69439d3">
+  <section class="view v-overview" data-marble-id="v-overview"><div class="vbody scroll" data-marble-transient></div></section>
+  <section class="view v-screens" data-marble-id="v-screens" data-marble-part="gallery { search: string, look; show: 'In the export' | 'All screens' | 'Not in the export', look; from: tags, look; contains: tags, look; unclassified: yes/no, look; rated: any | rated | 'Not yet', look; agreement: any | low | middle | high | none, look; alpha-from: number, look; alpha-to: number, look; topic: string, look; batch: string, look; order: 'Newest first' | 'Oldest first' | 'Least agreement first' | 'Most regions first' | 'Most unclassified first' | 'Most proposals first', look; outlines: none | hover | all, look; tiles: small | medium | large, look }" data-show="in-the-export" data-rated="any" data-agreement="any" data-order="newest-first" data-outlines="hover" data-tiles="medium">
+    <div data-marble-id="sc-01" class="split screens">
+      <aside data-marble-id="sc-02" class="pane rail srail">
+        <label data-marble-id="sc-03" class="fsearch"><svg data-marble-id="sc-04" class="i" viewBox="0 0 20 20" aria-hidden="true"><circle cx="9" cy="9" r="5.5"/><path d="m13.2 13.2 3.8 3.8"/></svg><input data-marble-id="sc-05" class="field" type="search" data-marble-field="search" data-live placeholder="Title, repository, route, product" aria-label="Title, repository, route, product" autocomplete="off" spellcheck="false"></label>
+        <div data-marble-id="sc-06" class="fg"><h4 data-marble-id="sc-07">Show</h4><div data-marble-id="sc-08" class="chips"><button data-marble-id="sc-09" class="chip" data-marble-do="set show=in-the-export">In the export<span class="cn" data-marble-transient data-count="show in-the-export"></span></button><button data-marble-id="sc-10" class="chip" data-marble-do="set show=all-screens">All screens<span class="cn" data-marble-transient data-count="show all-screens"></span></button><button data-marble-id="sc-11" class="chip" data-marble-do="set show=not-in-the-export">Not in the export<span class="cn" data-marble-transient data-count="show not-in-the-export"></span></button></div></div>
+        <div data-marble-id="sc-12" class="fg"><h4 data-marble-id="sc-13">Where from</h4><div class="chips col d-from" data-marble-transient></div></div>
+        <div data-marble-id="sc-14" class="fg"><h4 data-marble-id="sc-15">Contains</h4>
+          <div data-marble-id="sc-16" class="chips"><div class="chips d-contains" data-marble-transient></div><button data-marble-id="sc-17" class="chip" data-marble-do="toggle unclassified">Unclassified regions<span class="cn" data-marble-transient data-count="unclassified"></span></button></div>
+          <input data-marble-id="sc-18" class="field" data-in="sc-entry" list="dpd-entries" placeholder="Add an entry" aria-label="Add an entry" autocomplete="off"><datalist id="dpd-entries" data-marble-transient></datalist>
+        </div>
+        <div data-marble-id="sc-19" class="fg"><h4 data-marble-id="sc-20">Rated by three raters</h4><div data-marble-id="sc-21" class="chips"><button data-marble-id="sc-22" class="chip" data-marble-do="set rated=any">Any<span class="cn" data-marble-transient data-count="rated any"></span></button><button data-marble-id="sc-23" class="chip" data-marble-do="set rated=rated">Rated<span class="cn" data-marble-transient data-count="rated rated"></span></button><button data-marble-id="sc-24" class="chip" data-marble-do="set rated=not-yet">Not yet<span class="cn" data-marble-transient data-count="rated not-yet"></span></button></div></div>
+        <div data-marble-id="sc-25" class="fg"><h4 data-marble-id="sc-26">Agreement</h4><div class="chips d-alpha" data-marble-transient></div><div data-marble-id="sc-27" class="chips"><button data-marble-id="sc-28" class="chip" data-marble-do="set agreement=any">Any<span class="cn" data-marble-transient data-count="agreement any"></span></button><button data-marble-id="sc-29" class="chip" data-marble-do="set agreement=low">Below .4<span class="cn" data-marble-transient data-count="agreement low"></span></button><button data-marble-id="sc-30" class="chip" data-marble-do="set agreement=middle">.4 to .8<span class="cn" data-marble-transient data-count="agreement middle"></span></button><button data-marble-id="sc-31" class="chip" data-marble-do="set agreement=high">.8 and up<span class="cn" data-marble-transient data-count="agreement high"></span></button><button data-marble-id="sc-32" class="chip" data-marble-do="set agreement=none">No α yet<span class="cn" data-marble-transient data-count="agreement none"></span></button></div></div>
+        <div data-marble-id="sc-33" class="fg"><h4 data-marble-id="sc-34">Topic</h4><select data-marble-id="sc-35" class="field" data-marble-field="topic" aria-label="Topic"></select></div>
+        <div data-marble-id="sc-36" class="fg"><h4 data-marble-id="sc-37">Collection batch</h4><select data-marble-id="sc-38" class="field" data-marble-field="batch" aria-label="Collection batch"></select></div>
+        <div class="d-clear" data-marble-transient></div>
+      </aside>
+      <section data-marble-id="sc-39" class="results">
+        <div data-marble-id="sc-40" class="rhead"><b class="rcount" data-marble-transient></b>
+          <button data-marble-id="sc-41" class="btn narrow-only" data-act="sc-filters"><svg data-marble-id="sc-42" class="i" viewBox="0 0 20 20" aria-hidden="true"><path d="M3.5 5h13M6 10h8M8.5 15h3"/></svg>Filters</button>
+          <div data-marble-id="sc-43" class="rtools"><select data-marble-id="sc-44" class="field small" data-marble-field="order" aria-label="Order"></select>
+            <div data-marble-id="sc-45" class="seg" role="group" aria-label="Regions on tiles"><button data-marble-id="sc-46" data-marble-do="set outlines=none">No regions</button><button data-marble-id="sc-47" data-marble-do="set outlines=hover">On hover</button><button data-marble-id="sc-48" data-marble-do="set outlines=all">All regions</button></div>
+            <div data-marble-id="sc-49" class="seg" role="group" aria-label="Tile size"><button data-marble-id="sc-50" data-marble-do="set tiles=small">S</button><button data-marble-id="sc-51" data-marble-do="set tiles=medium">M</button><button data-marble-id="sc-52" data-marble-do="set tiles=large">L</button></div></div></div>
+        <div class="gscroll pane" data-marble-transient><div class="gsizer"></div></div>
+      </section>
+    </div>
+  </section>
+  <section class="view v-screen" data-marble-id="v-screen" data-marble-part="viewer { screen: number, look; region: number, look; panel: tree | votes | source | proposals, look; draw: labels | rater-1 | rater-2 | rater-3 | browser, look; archetypes: yes/no, default yes, look; patterns: yes/no, default yes, look; components: yes/no, default yes, look; unclassified: yes/no, default yes, look; names: yes/no, look; zoom: fit | actual, look }" data-panel="tree" data-draw="labels" data-archetypes="" data-patterns="" data-components="" data-unclassified="" data-zoom="fit">
+    <div class="missing" data-marble-transient></div>
+    <div data-marble-id="sv-01" class="split one">
+      <section data-marble-id="sv-02" class="viewer">
+        <header class="shead" data-marble-transient></header>
+        <div data-marble-id="sv-03" class="vtools">
+          <div data-marble-id="sv-04" class="seg" role="group" aria-label="What to draw"><button data-marble-id="sv-05" data-marble-do="set draw=labels">Agreed labels</button><button data-marble-id="sv-06" data-marble-do="set draw=rater-1">Rater 1</button><button data-marble-id="sv-07" data-marble-do="set draw=rater-2">Rater 2</button><button data-marble-id="sv-08" data-marble-do="set draw=rater-3">Rater 3</button><button data-marble-id="sv-09" data-marble-do="set draw=browser">Browser elements</button></div>
+          <div data-marble-id="sv-10" class="lvchips"><button data-marble-id="sv-11" class="chip" data-marble-do="toggle archetypes"><span data-marble-id="sv-12" class="lv" data-l="0"></span>Archetypes<span class="cn" data-marble-transient data-count="level 0"></span></button><button data-marble-id="sv-13" class="chip" data-marble-do="toggle patterns"><span data-marble-id="sv-14" class="lv" data-l="1"></span>Patterns<span class="cn" data-marble-transient data-count="level 1"></span></button><button data-marble-id="sv-15" class="chip" data-marble-do="toggle components"><span data-marble-id="sv-16" class="lv" data-l="2"></span>Components<span class="cn" data-marble-transient data-count="level 2"></span></button><button data-marble-id="sv-17" class="chip" data-marble-do="toggle unclassified"><span data-marble-id="sv-18" class="lv" data-l="3"></span>Unclassified<span class="cn" data-marble-transient data-count="level 3"></span></button></div>
+          <span data-marble-id="sv-19" class="vt-r"><button data-marble-id="sv-20" class="chip" data-marble-do="toggle names">Names</button><button data-marble-id="sv-21" class="btn-icon" data-marble-do="cycle zoom fit actual" title="Fit the window, or actual size" aria-label="Fit the window, or actual size"><svg data-marble-id="sv-22" class="i" viewBox="0 0 20 20" aria-hidden="true"><path d="M3.5 7.5v-4h4M16.5 7.5v-4h-4M3.5 12.5v4h4M16.5 12.5v4h-4"/></svg></button></span>
+        </div>
+        <div class="stage" data-marble-transient><div class="pic"><img class="full" alt=""><div class="ovs"></div></div></div>
+      </section>
+      <aside data-marble-id="sv-23" class="panel">
+        <div data-marble-id="sv-24" class="ptabs seg" role="group" aria-label="About this screen"><button data-marble-id="sv-25" data-marble-do="set panel=tree">Tree</button><button data-marble-id="sv-26" data-marble-do="set panel=votes">Votes</button><button data-marble-id="sv-27" data-marble-do="set panel=source">Source</button><button data-marble-id="sv-28" data-marble-do="set panel=proposals">Proposals<span class="cn" data-marble-transient data-count="proposals"></span></button></div>
+        <div class="selcard" data-marble-transient></div>
+        <div class="pbody pane" data-marble-transient></div>
+      </aside>
+    </div>
+  </section>
+  <section class="view v-codebook" data-marble-id="v-codebook" data-marble-part="codebook { entry: string, look; level: all | archetypes | patterns | components, look; health: any | empty | thin | split, look; search: string, look; order: 'Most screens' | 'A to Z' | 'Least agreement', look; value: string, look; group-by: string, look; tray: list of pick; must: count(tray) <= 4 'Four fit side by side. Take one out first.' }" data-level="all" data-health="any" data-order="most-screens">
+    <div data-marble-id="cb-01" class="split codebook">
+      <aside data-marble-id="cb-02" class="pane rail cblist">
+        <label data-marble-id="cb-03" class="fsearch"><svg data-marble-id="cb-04" class="i" viewBox="0 0 20 20" aria-hidden="true"><circle cx="9" cy="9" r="5.5"/><path d="m13.2 13.2 3.8 3.8"/></svg><input data-marble-id="cb-05" class="field" type="search" data-marble-field="search" data-live placeholder="Find an entry" aria-label="Find an entry" autocomplete="off" spellcheck="false"></label>
+        <div data-marble-id="cb-06" class="cbfilters">
+          <div data-marble-id="cb-07" class="seg wide" role="group" aria-label="Level"><button data-marble-id="cb-08" data-marble-do="set level=all">All</button><button data-marble-id="cb-09" data-marble-do="set level=archetypes">Archetypes</button><button data-marble-id="cb-10" data-marble-do="set level=patterns">Patterns</button><button data-marble-id="cb-11" data-marble-do="set level=components">Components</button></div>
+          <div data-marble-id="cb-12" class="chips"><button data-marble-id="cb-13" class="chip" data-marble-do="set health=any">Any use</button><button data-marble-id="cb-14" class="chip" data-marble-do="set health=empty">No regions<span class="cn" data-marble-transient data-count="health empty"></span></button><button data-marble-id="cb-15" class="chip" data-marble-do="set health=thin">One or two screens<span class="cn" data-marble-transient data-count="health thin"></span></button><button data-marble-id="cb-16" class="chip" data-marble-do="set health=split">Raters split<span class="cn" data-marble-transient data-count="health split"></span></button></div>
+          <div data-marble-id="cb-17" class="cbsort"><span class="faint small cbn" data-marble-transient data-count="entries"></span><select data-marble-id="cb-18" class="field small" data-marble-field="order" aria-label="Order"></select></div>
+        </div>
+        <ol class="cbrows" data-marble-transient></ol>
+      </aside>
+      <div class="pane sheet cbpage" data-marble-transient></div>
+      <aside class="basket" data-marble-id="dpd-tray-box">
+        <header data-marble-id="cb-19"><b data-marble-id="cb-20">Comparing <output data-marble-id="cb-21" data-marble-field="count(tray)"></output></b><span data-marble-id="cb-22" class="faint small bk-n">up to four regions</span><button data-marble-id="cb-23" class="btn quiet" data-act="cb-basket-clear">Clear</button></header>
+        <ol class="bk" data-marble-id="dpd-tray" data-marble-field="tray"><template><li class="bki" data-marble-part="pick { screen: number, locked; region: number, locked }"><div class="bkp" data-marble-transient></div><button class="btn-icon sm" data-marble-do="remove" title="Take out of the comparison" aria-label="Take out of the comparison"><svg class="i" viewBox="0 0 20 20" aria-hidden="true"><path d="m5 5 10 10M15 5 5 15"/></svg></button></li></template></ol>
+        <div class="bkd" data-marble-transient></div>
+      </aside>
+    </div>
+  </section>
+  <section class="view v-trees" data-marble-id="v-trees" data-marble-part="trees { tab: repeats | find | compare | map, look; repeat: number, look; search: string, look; order: 'Most often' | 'Most screens' | largest, look; query: string, look; near-misses: yes/no, look; layout: screens | 'Lined up', look; from: string, look; left: number, look; right: number, look; alike: percent, 0 to 80, step 5, default 20, look; rows: all | same | relabelled | left-only | right-only, look; colour: origin | agreement | search, look }" data-tab="repeats" data-order="most-often" data-layout="screens" data-alike="20" data-rows="all" data-colour="origin">
+    <div data-marble-id="tr-01" class="trees">
+      <div data-marble-id="tr-02" class="trtabs seg" role="group" aria-label="Ways to read the trees"><button data-marble-id="tr-03" data-marble-do="set tab=repeats">Repeats</button><button data-marble-id="tr-04" data-marble-do="set tab=find">Find</button><button data-marble-id="tr-05" data-marble-do="set tab=compare">Compare</button><button data-marble-id="tr-06" data-marble-do="set tab=map">Map</button></div>
+      <div data-marble-id="tr-07" class="trbody">
+        <div data-marble-id="tr-08" class="tb t-repeats split trsplit"><aside data-marble-id="tr-09" class="pane rail replist">
+            <label data-marble-id="tr-10" class="fsearch"><svg data-marble-id="tr-11" class="i" viewBox="0 0 20 20" aria-hidden="true"><circle cx="9" cy="9" r="5.5"/><path d="m13.2 13.2 3.8 3.8"/></svg><input data-marble-id="tr-12" class="field" type="search" data-marble-field="search" data-live placeholder="Find a subtree by an entry in it" aria-label="Find a subtree by an entry in it" autocomplete="off" spellcheck="false"></label>
+            <div data-marble-id="tr-13" class="seg wide" role="group" aria-label="Order"><button data-marble-id="tr-14" data-marble-do="set order=most-often">Most often</button><button data-marble-id="tr-15" data-marble-do="set order=most-screens">Most screens</button><button data-marble-id="tr-16" data-marble-do="set order=largest">Largest</button></div>
+            <p class="small faint" data-marble-transient data-count="repeats"></p>
+            <ol class="reps" data-marble-transient></ol>
+          </aside><div class="pane sheet repdetail" data-marble-transient></div></div>
+        <div data-marble-id="tr-17" class="tb t-find pane sheet"><div data-marble-id="tr-18" class="page">
+          <header data-marble-id="tr-19" class="ehead"><div data-marble-id="tr-20"><h2 data-marble-id="tr-21">Find screens that contain a subtree</h2><p data-marble-id="tr-22" class="sub">Start from an entry, then say what it holds. Every screen whose tree has that shape is listed, with the matched regions shaded.</p></div></header>
+          <div data-marble-id="tr-23" class="qed"><ol class="qtree" data-marble-transient></ol>
+            <div data-marble-id="tr-24" class="qfoot"><button data-marble-id="tr-25" class="chip" data-marble-do="toggle near-misses">Include near misses</button><span class="d-qacts" data-marble-transient></span></div></div>
+          <div data-marble-id="tr-26" class="rsum"><span class="d-found" data-marble-transient></span><div data-marble-id="tr-27" class="seg sm" role="group" aria-label="How to list them"><button data-marble-id="tr-28" data-marble-do="set layout=screens">Screens</button><button data-marble-id="tr-29" data-marble-do="set layout=lined-up">Lined up</button></div></div>
+          <div class="fres" data-marble-transient></div></div></div>
+        <div class="tb t-compare pane sheet" data-marble-transient></div>
+        <div data-marble-id="tr-30" class="tb t-map mapwrap"><div data-marble-id="tr-31" class="maptools">
+            <span data-marble-id="tr-32" class="small faint">Each dot is a screen, placed by how alike its tree is to the others. Lines join each screen to its nearest neighbour in a spanning tree.</span>
+            <div data-marble-id="tr-33" class="seg sm" role="group" aria-label="What the colour shows"><button data-marble-id="tr-34" data-marble-do="set colour=origin">Origin</button><button data-marble-id="tr-35" data-marble-do="set colour=agreement">Agreement</button><button data-marble-id="tr-36" data-marble-do="set colour=search">Last search</button></div>
+            <span class="mlegend" data-marble-transient></span>
+            <button data-marble-id="tr-37" class="btn quiet" data-act="tr-mapfit">Fit</button></div>
+          <div class="mapbox" data-marble-transient><canvas class="map"></canvas><div class="mtip" hidden></div></div></div>
+      </div>
+    </div>
+  </section>
+  <section class="view v-agreement" data-marble-id="v-agreement" data-marble-part="agreement { pair: string, look; entries: least | most, look; attributes: least | most, look }" data-entries="least" data-attributes="least">
+    <div class="vbody" data-marble-transient></div>
+  </section>
+  <section class="view v-proposals" data-marble-id="v-proposals" data-marble-part="proposals { proposal: number, look; state: open | accepted | merged | dismissed | all, look; search: string, look; order: 'Most screens' | 'Most reports' | newest, look }" data-state="open" data-order="most-screens">
+    <div data-marble-id="pp-01" class="split props">
+      <aside data-marble-id="pp-02" class="pane rail plistpane">
+        <label data-marble-id="pp-03" class="fsearch"><svg data-marble-id="pp-04" class="i" viewBox="0 0 20 20" aria-hidden="true"><circle cx="9" cy="9" r="5.5"/><path d="m13.2 13.2 3.8 3.8"/></svg><input data-marble-id="pp-05" class="field" type="search" data-marble-field="search" data-live placeholder="Find a proposal" aria-label="Find a proposal" autocomplete="off" spellcheck="false"></label>
+        <div data-marble-id="pp-06" class="pfil"><div data-marble-id="pp-07" class="chips"><button data-marble-id="pp-08" class="chip" data-marble-do="set state=open">Open<span class="cn" data-marble-transient data-count="state open"></span></button><button data-marble-id="pp-09" class="chip" data-marble-do="set state=accepted">Accepted<span class="cn" data-marble-transient data-count="state accepted"></span></button><button data-marble-id="pp-10" class="chip" data-marble-do="set state=merged">Merged<span class="cn" data-marble-transient data-count="state merged"></span></button><button data-marble-id="pp-11" class="chip" data-marble-do="set state=dismissed">Dismissed<span class="cn" data-marble-transient data-count="state dismissed"></span></button><button data-marble-id="pp-12" class="chip" data-marble-do="set state=all">All<span class="cn" data-marble-transient data-count="state all"></span></button></div>
+          <div data-marble-id="pp-13" class="cbsort"><span class="faint small" data-marble-transient data-count="groups"></span><select data-marble-id="pp-14" class="field small" data-marble-field="order" aria-label="Order"></select></div></div>
+        <ol class="prows" data-marble-transient></ol>
+      </aside>
+      <div class="pane sheet pdetail" data-marble-transient></div>
+    </div>
+  </section>
+  <section class="view v-marks" data-marble-id="v-marks" data-marble-part="shelf { marks: list of mark }">
+    <div class="marks-head" data-marble-id="marks-head"><h2 data-marble-id="marks-h">Marks</h2><p data-marble-id="marks-sub">What you starred: screens, regions, entries, subtrees, searches and comparisons. Notes you write here are saved in this document.</p></div>
+    <p class="mk-empty" data-marble-id="marks-empty">Nothing starred yet. Press the star on a screen, a region, an entry or a subtree to keep it here.</p>
+    <ol class="marks" data-marble-id="marks-list" data-marble-field="marks">
+      <template><li class="mark" data-marble-part="mark { kind: screen | region | entry | subtree | search | proposal | comparison, locked; ref: string, locked; label: words, locked; note: words; starred: date, locked }" data-marble-fit="full compact"><button class="mk-open" data-act="open-mark"><span class="mk-pic" data-marble-transient data-marble-hold="yield"></span><span class="mk-t"><output class="mk-k" data-marble-field="kind"></output><b data-marble-field="label"></b><output class="faint small" data-marble-field="starred"></output></span></button><button class="btn-icon" data-marble-do="remove" title="Remove this mark (Mod+Z brings it back)" aria-label="Remove this mark"><svg class="i" viewBox="0 0 20 20" aria-hidden="true"><path d="m5 5 10 10M15 5 5 15"/></svg></button><p class="mk-note" data-marble-field="note"></p></li></template>
+    </ol>
+  </section>
+</main>
+</div>
+<div class="about" popover data-marble-id="dpd-about">
+  <button class="btn-icon ab-close" data-act="about-close" aria-label="Close" data-marble-id="ab-close"><svg class="i" viewBox="0 0 20 20" aria-hidden="true"><path d="m5 5 10 10M15 5 5 15"/></svg></button>
+  <h2 data-marble-id="ab-h">About this copy</h2>
+  <p data-marble-id="ab-p1">This app reads a copy of an Atlas Lab dashboard’s dataset (the repository <a href="https://github.com/x0ba/design-patterns-dataset-v2" target="_blank" rel="noopener" data-marble-id="ab-repo">x0ba/design-patterns-dataset-v2</a>), made through the dashboard’s read-only views: every screen and screenshot, the current labels, each rater’s votes, the codebook, the inferred screen trees, the repeated subtrees and the proposals.</p>
+  <p data-marble-id="ab-p2">Nothing here writes back to Atlas Lab. The data sits in the folder “Design Patterns Dataset data” beside this document, which git leaves out; kit/pull.py and kit/build.py make it.</p>
+  <h3 data-marble-id="ab-h2">Getting newer data</h3>
+  <p data-marble-id="ab-p3">The dashboard keeps labelling. Copying again takes a few minutes and only fetches screenshots that are new.</p>
+  <div class="ab-run" data-marble-id="ab-run"><button class="btn" data-marble-id="ab-refresh" data-marble-run="Refresh this explorer’s data from Atlas Lab, read-only. In the folder kit beside this document, run: python3 -I pull.py --refresh, then: uv run -q --with pillow --with numpy --with scikit-learn python -I build.py. pull.py uses only the dashboard’s GET views; never press anything or start a job on the dashboard. If pull.py says LOCKED, stop and tell the owner the dashboard needs its passcode (ATLAS_PASSCODE). When done, say how many screens, regions and proposals the new copy has, and what changed since the last copy."" data-marble-scope="a69439d3" data-marble-on="press">Copy the latest data</button><span class="faint" data-marble-id="ab-run-note">Runs when pressed. The Overview says when the data was copied.</span></div>
+  <h3 data-marble-id="ab-h3">What this document keeps</h3>
+  <p data-marble-id="ab-p4">Your marks and their notes, the regions you set side by side, and where you are: the view, its filters and its order. Each open tab keeps its own place, and Undo leaves places alone. The address bar carries the same place, so a link opens it.</p>
+  <h3 data-marble-id="ab-h4">Ideas taken from other scientists’ interfaces</h3>
+  <p data-marble-id="ab-p5">Found through the AstaUI knowledge base, by the work they support:</p>
+  <ul data-marble-id="ab-credits">
+    <li data-marble-id="ab-c1"><b data-marble-id="ab-c1b">iwac-sentiment-dashboard</b>, comparing several model annotators: unanimous, two-to-one and split counts, agreement for each pair of raters, and agreement kept apart by version.</li>
+    <li data-marble-id="ab-c2"><b data-marble-id="ab-c2b">second-read-annotation</b>, double reading in medical imaging: a second reader’s regions drawn dashed over the first.</li>
+    <li data-marble-id="ab-c3"><b data-marble-id="ab-c3b">vgg-image-annotator</b> and <b data-marble-id="ab-c3c">hieratische-palaeographie-db</b>: examples grouped by an attribute value, each value a filter, every example a crop that opens in place on its page, and a basket to compare a few.</li>
+    <li data-marble-id="ab-c4"><b data-marble-id="ab-c4b">thematic-analysis</b>, qualitative coding: health marks on thin codes, and pairs of codes that get confused.</li>
+    <li data-marble-id="ab-c5"><b data-marble-id="ab-c5b">amr-islands-dashboard</b>, comparative genomics: every occurrence of a structure lined up on its anchor, what it sits inside, and where it appears against the whole collection.</li>
+    <li data-marble-id="ab-c6"><b data-marble-id="ab-c6b">mols2img-structure-sheets</b>, chemistry: a query structure shaded on every result.</li>
+    <li data-marble-id="ab-c7"><b data-marble-id="ab-c7b">wissi-viz-histology-viewer</b>: “find all like these” with a strictness slider.</li>
+    <li data-marble-id="ab-c8"><b data-marble-id="ab-c8b">cladeforge-phylo-editor</b>, phylogenetics: two trees side by side with a node mapping list filtered by what is matched and what is not.</li>
+    <li data-marble-id="ab-c9"><b data-marble-id="ab-c9b">chemviz-chemical-space</b>: a map of every item by similarity, joined by a spanning tree, with the item drawn on hover.</li>
+  </ul>
+</div>
