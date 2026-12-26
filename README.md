@@ -6,7 +6,7 @@ Read the [dataset brief](./DATASET-BRIEF.md) for a worked example, collection me
 
 To browse the dataset without running the dashboard, use the [explorer](./explorer/README.md). It is a Marble app that reads a read-only copy of the dashboard's data: screens with their regions and votes, the codebook, agreement, proposals, and the screen trees, including subtree search and tree comparison.
 
-Open [the dashboard](http://127.0.0.1:4317). If it is stopped, run `./launch.command` from this directory on macOS or Linux. It installs UI dependencies on first run, builds the Next.js dashboard and local Docker image, starts the service on loopback, and resumes unfinished work. Leave the process, network, and Docker running. Closing the dashboard is fine. Sleep suspends work. For a long foreground run, `caffeinate -i ./launch.command` (macOS) or `systemd-inhibit --what=idle ./launch.command` (Linux) prevents idle sleep for the duration. Stop with Ctrl+C. Use one process per dataset. No login item or system service is installed.
+Open [the dashboard](http://127.0.0.1:4317). If it is stopped, run `./launch.command` from this directory on macOS or Linux. It installs UI dependencies on first run, builds the Next.js dashboard when needed and builds the local Docker image, starts the service on loopback, and resumes unfinished work. Leave the process, network, and Docker running. Closing the dashboard is fine. Sleep suspends work. For a long foreground run, `caffeinate -i ./launch.command` (macOS) or `systemd-inhibit --what=idle ./launch.command` (Linux) prevents idle sleep for the duration. Stop with Ctrl+C. Use one process per dataset. No login item or system service is installed.
 
 Requires Node 24 with node:sqlite, Docker, curl, and one signed-in AI CLI. GitHub discovery also requires an authenticated GitHub CLI (`gh auth login`). The dashboard runs locally. Icons are from Lucide, see icons-LICENSE.
 
@@ -182,7 +182,7 @@ Two batches requested 16 and 8 repositories. All 24 rendered after improving dep
 
 ## Dashboard UI checks
 
-The Next.js pages in `ui/` export static files to `ui/out/`. The existing server serves the build and the local API on the same port. Use `npm ci` after dependency changes and `npm run build` after UI edits. `npm start` builds before launching. A direct `node server.mjs` uses the last build or the original dashboard if no build exists. Restart an older server to pick up API changes.
+The Next.js pages in `ui/` export static files to `ui/out/`. The existing server serves the build and the local API on the same port. Use `npm ci` after dependency changes. Both `./launch.command` and `npm start` reuse the last successful export only if the checkout, UI sources, installed dependencies, build environment and exported files still match. Changes or an interrupted build trigger a rebuild. Run `npm run build` to force a fresh export or `npm run prestart` to check the UI without starting the server. Run `npm run test:build` for isolated launch checks. A direct `node server.mjs` uses the last build or the original dashboard if no build exists. Restart an older server to pick up API changes.
 
 Run `npm run test:ui` with Chromium installed for Playwright Core or set `CHROME_PATH` to a local Chromium executable. The test creates a temporary dataset, draws and undoes an annotation, saves a review, checks the original votes and compares examples. It also exercises design controls, feedback, proposal dismissal, retrying a failed job, and mobile navigation.
 

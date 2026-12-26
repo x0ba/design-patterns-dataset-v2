@@ -26,7 +26,7 @@ done
 export PATH
 node -e 'require("node:sqlite")'
 [ -x node_modules/.bin/next ] || npm ci
-npm run build
+npm run prestart
 docker build -t atlas-capture runner
 mkdir -p "${ATLAS_DATA:-data}"
 exec node server.mjs
