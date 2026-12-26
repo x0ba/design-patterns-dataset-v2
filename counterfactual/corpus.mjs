@@ -1,5 +1,6 @@
 import { all, one, db, book, get, hash, json, retainedLabels } from '../db.mjs'
 import { masi } from '../agreement.mjs'
+import { summarize } from './summary.mjs'
 
 db.exec(`create table if not exists cf_replays(screen integer primary key,sha text,image text,detail text,created int);
 create table if not exists cf_runs(id integer primary key,screen int,parent int,spec text,phase text,record text,updated int);
@@ -383,24 +384,7 @@ export function audit() {
       }
     }
   return {
-    summary: {
-      captured: one('select count(*) n from screens').n,
-      eligible: screens.length,
-      rated: screens.filter((s) => s.rated).length,
-      repositories: new Set(screens.filter((s) => s.rated).map((s) => s.repo))
-        .size,
-      regions: regions.length,
-      recognized: regions.filter((r) => r.l.entry).length,
-      unclassified: regions.filter((r) => !r.l.entry).length,
-      entries: books.get(latest).size,
-      observedEntries: new Set(
-        regions.filter((r) => r.l.entry).map((r) => r.l.id),
-      ).size,
-      dimensions: dimensions.length,
-      observedDimensions: dimensions.filter((d) => d.observed.length).length,
-      values: dimensions.reduce((a, d) => a + d.choices.length, 0),
-      observedValues: dimensions.reduce((a, d) => a + d.observed.length, 0),
-    },
+    summary: summarize(screens, regions, books.get(latest), dimensions),
     dimensions,
     ranked: ranked.sort((a, b) => b.score - a.score),
     opportunities: opportunities(latest, books.get(latest), dimensions),
