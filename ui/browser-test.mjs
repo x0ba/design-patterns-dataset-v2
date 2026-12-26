@@ -7,6 +7,11 @@ import { once } from 'node:events'
 import { chromium } from 'playwright-core'
 import { agreement } from '../agreement.mjs'
 
+const focus = process.argv[2]
+const cases = ['docs', 'graphs', 'alpha', 'touch', 'workflow']
+if (process.argv.length > 3 || (focus !== undefined && !cases.includes(focus)))
+  throw Error('Choose one UI case from ' + cases.join(', '))
+
 test(
   'research workflow from capture selection through saved review and comparison',
   { timeout: 60000 },
@@ -101,7 +106,12 @@ test(
       await tab.getByLabel('Passcode').fill(passcode)
       await tab.getByRole('button', { name: 'Unlock' }).click()
     }
-    await t.test(
+    // These cases own their tabs. The remaining workflow shares one page
+    // and must always run in order.
+    const isolated = (name, ...args) =>
+      !focus || focus === name ? t.test(...args) : undefined
+    await isolated(
+      'docs',
       'documentation link includes unrated imports missing from the server catalog',
       async (t) => {
         const tab = await browser.newPage()
@@ -155,7 +165,8 @@ test(
         assert.ok(await tab.getByRole('button', { name: 'Box', exact: true }).isEnabled())
       },
     )
-    await t.test(
+    await isolated(
+      'graphs',
       'capability-gated screen and repeated pattern graphs',
       async (t) => {
         const tab = await browser.newPage()
@@ -479,7 +490,7 @@ test(
           .waitFor()
       },
     )
-    await t.test('α cutoffs filter screens independently', async (t) => {
+    await isolated('alpha', 'α cutoffs filter screens independently', async (t) => {
       const tab = await browser.newPage()
       t.after(() => tab.close())
       tab.setDefaultTimeout(4000)
@@ -527,7 +538,7 @@ test(
       await tab.getByText('Reset', { exact: true }).click()
       assert.deepEqual(await shown(), [1, 2, 3, 4, 5, 6, 7])
     })
-    await t.test('touch filters and editor gestures at 320px', async (t) => {
+    await isolated('touch', 'touch filters and editor gestures at 320px', async (t) => {
       const phone = await browser.newPage({
         viewport: { width: 320, height: 640 },
         isMobile: true,
@@ -571,6 +582,10 @@ test(
         320,
       )
     })
+    if (focus && focus !== 'workflow') {
+      assert.deepEqual(errors, [])
+      return
+    }
     await page.route('**/ai/status', (r) =>
       r.fulfill({ json: { signedIn: true } }),
     )
