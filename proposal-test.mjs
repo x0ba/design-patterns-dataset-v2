@@ -528,3 +528,92 @@ test('matching never invents a report or uses excluded examples, including durin
   assert.equal(active(401)[0].id, '?')
   assert.equal(grouped().find((g) => g.id === first).related.length, 0)
 })
+
+function link(report, root) {
+  run('insert into proposal_links(report,root) values(?,?)', report, root)
+}
+
+test('review requires a visible, ready member even when its siblings are ready', (t) => {
+  db.exec('begin')
+  t.after(() => db.exec('rollback'))
+  const root = add(501, 'Unmatched root')
+  const child = add(502, 'Visible child')
+  const hidden = add(503, 'Excluded child')
+  run("update screens set repo='hidden' where id=503")
+  run("insert into excluded(repo) values('hidden')")
+  link(child, root)
+  link(hidden, root)
+
+  const dismiss = (id) => review({ id, state: 'dismissed' })
+  for (const id of [root, hidden, String(child), null, undefined, {}, [child]])
+    assert.throws(() => dismiss(id), /already reviewed or being processed/)
+  run("update proposals set state='accepted' where id=?", root)
+  assert.throws(() => dismiss(child), /already reviewed/)
+  run("update screens set repo='hidden' where id=501")
+  assert.throws(() => dismiss(child), /already reviewed/)
+  run('delete from proposals where id=?', root)
+  assert.throws(() => dismiss(root), /already reviewed/)
+  dismiss(child)
+  assert.equal(
+    one('select root from proposal_links where report=?', child).root,
+    child,
+  )
+  assert.equal(
+    one('select state from proposals where id=?', hidden).state,
+    'open',
+  )
+})
+
+test('review follows one link even when the root belongs to another group', (t) => {
+  db.exec('begin')
+  t.after(() => db.exec('rollback'))
+  const first = add(504, 'First visible member')
+  const root = add(505, 'Linked elsewhere')
+  const second = add(506, 'Second visible member')
+  const other = add(507, 'Other group')
+  link(root, other)
+  link(other, other)
+  link(first, root)
+  link(second, root)
+
+  review({ id: second, state: 'dismissed' })
+  assert.equal(
+    one('select root from proposal_links where report=?', second).root,
+    first,
+  )
+  for (const id of [root, other])
+    assert.equal(
+      one('select state from proposals where id=?', id).state,
+      'open',
+    )
+})
+
+test('review checks the latest task per member, root first, and supersedes only the selected failure', (t) => {
+  db.exec('begin')
+  t.after(() => db.exec('rollback'))
+  const child = add(508, 'Earlier member')
+  const root = add(509, 'Later root')
+  link(child, root)
+  link(root, root)
+  const task = (id, stage) =>
+    run(
+      "insert into jobs(kind,stage,payload) values('proposal',?,?)",
+      stage,
+      json({ id }),
+    ).lastInsertRowid
+  const dismiss = () => review({ id: child, state: 'dismissed' })
+  const queued = task(child, 'queued')
+  assert.throws(dismiss, /being processed/)
+  task(root, 'running')
+  const failed = task(root, 'failed')
+  task(root, 'done')
+  dismiss()
+  const result = one('select stage,error from jobs where id=?', failed)
+  assert.equal(result.stage, 'done')
+  assert.equal(result.error, 'Superseded')
+  assert.equal(one('select stage from jobs where id=?', queued).stage, 'queued')
+  assert.equal(
+    one('select root from proposal_links where report=?', child).root,
+    root,
+  )
+})
