@@ -30,7 +30,7 @@ export const roles = (nodes) => JSON.stringify(nodes.map((node) => node[0]))
 // This disposable cache lives outside the database so warming it doesn't
 // invalidate dashboard responses. Bump the version if thumbnailJpeg changes.
 const folder = dir + '/fingerprints-v1'
-async function load(image) {
+async function load(image, decode) {
   const bytes = await fs.readFile(dir + '/screens/' + image + '.jpg')
   const key = hash(bytes)
   const path = folder + '/' + key
@@ -46,7 +46,7 @@ async function load(image) {
   } catch {
     // A missing or unreadable cache must not block collection.
   }
-  const pixels = await fingerprint(bytes)
+  const pixels = await decode(bytes)
   try {
     await fs.mkdir(folder, { recursive: true })
     await fs.writeFile(
@@ -61,14 +61,14 @@ async function load(image) {
 
 // Exact matches use image hashes alone. Only a matching role sequence can
 // produce a near duplicate, including the empty sequence for documentation.
-export async function indexScreens(wanted) {
+export async function indexScreens(wanted, decode = fingerprint) {
   for (const { image, nodes } of all('select image,nodes from screens')) {
     if (cache.has(image) || !wanted.has(roles(JSON.parse(nodes) || [])))
       continue
     if (!pending.has(image))
       pending.set(
         image,
-        load(image).finally(() => pending.delete(image)),
+        load(image, decode).finally(() => pending.delete(image)),
       )
     try {
       cache.set(image, await pending.get(image))
