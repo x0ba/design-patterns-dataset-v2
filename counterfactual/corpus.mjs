@@ -4,7 +4,9 @@ import { masi } from '../agreement.mjs'
 db.exec(`create table if not exists cf_replays(screen integer primary key,sha text,image text,detail text,created int);
 create table if not exists cf_runs(id integer primary key,screen int,parent int,spec text,phase text,record text,updated int);
 create index if not exists cf_screen on cf_runs(screen,id);
-create table if not exists cf_events(id integer primary key,created int,screen int,branch int,kind text,detail text);`)
+create table if not exists cf_events(id integer primary key,created int,screen int,branch int,kind text,detail text);
+create index if not exists cf_reviews on cf_events(branch) where kind='review';
+create index if not exists cf_matrices on cf_events(screen) where kind='matrix';`)
 
 export function check(ok, msg) {
   if (!ok) throw Error(msg)
