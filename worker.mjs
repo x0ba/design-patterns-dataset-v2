@@ -7,7 +7,7 @@ import { queueMatching } from './proposals.mjs'
 import { processProposal } from './proposal-worker.mjs'
 import { policy } from './resilience.mjs'
 import { nextCapture } from './discovery.mjs'
-import { get, set, run, one, all, tx } from './db.mjs'
+import { db, get, set, run, one, all, tx } from './db.mjs'
 import { discover, capture, recoverSetups } from './collect.mjs'
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 const proposalConcurrency = 5
@@ -49,6 +49,19 @@ function nextJob(kind) {
   return j
 }
 
+// Count only the directly updated row of an autocommitted claim. Trigger
+// writes and changes in a transaction still invalidate the full dashboard.
+export let jobClaims = 0
+export function claimJob(j) {
+  const { changes } = run(
+    "update jobs set stage='running',payload=? where id=? and stage='queued'",
+    j.payload,
+    j.id,
+  )
+  if (!db.isTransaction) jobClaims += changes
+  return changes
+}
+
 export async function loop(kind, handler) {
   while (true) {
     await sleep(kind === 'discover' ? 2200 : 600)
@@ -59,15 +72,7 @@ export async function loop(kind, handler) {
     if (get('paused') === '1' || Number(get(quota + 'Until')) > Date.now())
       continue
     const j = nextJob(kind)
-    if (!j) continue
-    if (
-      !run(
-        "update jobs set stage='running',payload=? where id=? and stage='queued'",
-        j.payload,
-        j.id,
-      ).changes
-    )
-      continue
+    if (!j || !claimJob(j)) continue
     if (ai) {
       const status = await authStatus(ai.provider)
       if (!status.signedIn) {

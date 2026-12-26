@@ -150,3 +150,96 @@ test('Funnel requires an unlocked browser for all dashboard reads and actions', 
   assert.equal(limited.statusCode, 429)
   assert.ok(Number(limited.headers['retry-after']) > 0)
 })
+
+test('only local worker claims preserve dataset responses and the screen index', async (t) => {
+  const dir = fs.mkdtempSync(tmpdir() + '/atlas-claims-')
+  const previous = process.env.ATLAS_DATA
+  process.env.ATLAS_DATA = dir
+  const { DatabaseSync } = await import('node:sqlite')
+  const { db, job, run } = await import('./db.mjs')
+  t.after(() => {
+    db.close()
+    if (previous === undefined) delete process.env.ATLAS_DATA
+    else process.env.ATLAS_DATA = previous
+    fs.rmSync(dir, { recursive: true, force: true })
+  })
+  const { prepare, state } = await import('./server.mjs')
+  const { claimJob } = await import('./worker.mjs')
+  const queue = (kind) => ({ id: job(1, kind, 'fixture'), payload: '{}' })
+  const proposal = queue('proposal')
+  const quality = queue('quality')
+  const rate = queue('rate')
+  const retry = queue('rate')
+  run("insert into repos(name) values ('fixture')")
+  run("insert into screens(id,repo,title) values (1,'fixture','Old')")
+  run("insert into quality(screen,job,state) values (1,?,'pending')", quality.id)
+
+  let current
+  const read = () => prepare('/state', cache => (current = state(cache)))
+  await read()
+  const screens = current.screens
+  assert.equal(current.proposalTasks[0].stage, 'queued')
+  const stable = ['/patterns', '/agreement', '/book']
+  for (const votes of [false, true])
+    for (const models of [false, true]) stable.push('/labels' + votes + models)
+  const live = ['/jobs', '/cf/design', '/proposals', '/feedback', '/setup-report']
+  const load = key => prepare(key, () => key)
+  const responses = new Map([...stable, ...live].map(key => [key, load(key)]))
+  await Promise.all(responses.values())
+  assert.equal(claimJob(proposal), 1)
+  const running = read()
+  await running
+  assert.equal(current.proposalTasks[0].stage, 'running')
+  assert.equal(current.screens, screens)
+  assert.equal(claimJob(proposal), 0)
+  assert.equal(read(), running)
+  for (const key of stable) assert.equal(load(key), responses.get(key))
+  for (const key of live) assert.notEqual(load(key), responses.get(key))
+
+  // A claim mixed with any dataset write must still refresh everything.
+  run("update screens set title='New' where id=1")
+  claimJob(quality)
+  await read()
+  for (const key of stable) assert.notEqual(load(key), responses.get(key))
+  assert.equal(current.screens[0].title, 'New')
+  assert.equal(current.screens[0].quality, 'pending')
+  run("update jobs set stage='failed' where id=?", quality.id)
+  await read()
+  assert.equal(current.screens[0].quality, 'failed')
+
+  const other = new DatabaseSync(db.location())
+  other.exec("update screens set title='External' where id=1")
+  other.close()
+  claimJob(rate)
+  await read()
+  assert.equal(current.screens[0].title, 'External')
+
+  const before = load('/book')
+  db.exec('begin')
+  claimJob(retry)
+  db.exec('rollback')
+  assert.notEqual(load('/book'), before)
+  await read()
+  db.exec(`create trigger edit after update on jobs begin
+    update screens set title='Trigger' where id=1;
+  end`)
+  assert.equal(claimJob(retry), 1)
+  await read()
+  assert.equal(current.screens[0].title, 'Trigger')
+
+  db.exec('drop trigger edit')
+  const last = queue('rate')
+  const slow = Promise.withResolvers()
+  const pending = prepare('/patterns', () => slow.promise)
+  const stale = prepare('/jobs', () => slow.promise)
+  await Promise.resolve()
+  claimJob(last)
+  assert.equal(load('/patterns'), pending)
+  const fresh = load('/jobs')
+  assert.notEqual(fresh, stale)
+  slow.reject(Error('retry'))
+  await assert.rejects(pending, /retry/)
+  await assert.rejects(stale, /retry/)
+  assert.notEqual(load('/patterns'), pending)
+  assert.equal(load('/jobs'), fresh)
+})
