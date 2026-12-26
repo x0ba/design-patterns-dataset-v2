@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   FormError,
   Snapshot,
@@ -302,7 +302,7 @@ function Desk({
             s.ratings[p.rater - 1]?.labels?.[info.indices[p.rater - 1]]?.p,
           ),
     )
-  function choose(i, number = -1) {
+  const choose = useCallback((i, number = -1) => {
     setPreview(-1)
     select(i)
     setVote(number)
@@ -310,7 +310,7 @@ function Desk({
     if (!body) return
     body.scrollTop = 0
     if (body.getBoundingClientRect().top < 0) window.scrollTo(0, 0)
-  }
+  }, [])
   function commit(next, i = active) {
     stack((u) => [...u.slice(-49), { labels, active }])
     setLabels(next)
@@ -853,7 +853,14 @@ function VoteCount({ info, detailed = false }) {
   )
 }
 
-function RegionList({ names, matches, units, choose, setPreview }) {
+// Preview changes update the canvas without rebuilding every row and vote count.
+const RegionList = memo(function RegionList({
+  names,
+  matches,
+  units,
+  choose,
+  setPreview,
+}) {
   const [query, setQuery] = useState('')
   const term = query.trim().toLowerCase()
   const rows = names
@@ -932,7 +939,7 @@ function RegionList({ names, matches, units, choose, setPreview }) {
       )}
     </>
   )
-}
+})
 
 function Properties({ selected: l, entry, update, commit, labels, active }) {
   function set(d, vs) {
