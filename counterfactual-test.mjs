@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
+import { execFileSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { agreement } from './agreement.mjs'
 process.env.ATLAS_DATA = fs.mkdtempSync(tmpdir() + '/atlas-design-')
@@ -400,6 +401,26 @@ test('model path repairs a failed target, recodes without target leakage, branch
       .quality,
     4,
   )
+})
+
+test('Design CLI and setup replays honor model capacity before starting work', async () => {
+  const { pauseKey, selection } = await import('./ai.mjs')
+  const [id] = tx(() => submit({ ...input, engine: 'ai' }).ids)
+  const error = Error('Selected model is at capacity')
+  const key = pauseKey(selection(), error)
+  set(key + 'Until', Date.now() + 60000)
+  set(key + 'Reason', error.message)
+  try {
+    const row = execFileSync(process.execPath, ['counterfactual.mjs', 'run', String(id)])
+    assert.deepEqual(JSON.parse(row), { id, stage: 'queued', reason: error.message })
+    assert.throws(
+      () => execFileSync(process.execPath, ['replay-setups.mjs'], { stdio: 'pipe' }),
+      /paused until/,
+    )
+  } finally {
+    set(key + 'Until', 0)
+    cancel(id)
+  }
 })
 
 test('Design defers Codex limits independently, then retries on the selected provider', async () => {

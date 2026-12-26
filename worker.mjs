@@ -2,7 +2,14 @@ import { collectWeb } from './web.mjs'
 import { assist } from './feedback.mjs'
 import { ratingPhase } from './coverage.mjs'
 import { scoreScreen } from './quality.mjs'
-import { requester, selection, quotaKey, authStatus } from './ai.mjs'
+import {
+  requester,
+  selection,
+  quotaKey,
+  pauseKey,
+  modelPause,
+  authStatus,
+} from './ai.mjs'
 import { queueMatching } from './proposals.mjs'
 import { processProposal } from './proposal-worker.mjs'
 import { policy } from './resilience.mjs'
@@ -55,9 +62,9 @@ export async function loop(kind, handler) {
     const ai = ['rate', 'setup', 'quality', 'assist', 'proposal'].includes(kind)
       ? selection()
       : null
-    const quota = ai ? quotaKey(ai) : kind
-    if (get('paused') === '1' || Number(get(quota + 'Until')) > Date.now())
-      continue
+    if (get('paused') === '1') continue
+    const until = ai ? modelPause(ai).until : Number(get(kind + 'Until'))
+    if (until > Date.now()) continue
     const j = nextJob(kind)
     if (!j) continue
     if (
@@ -72,11 +79,12 @@ export async function loop(kind, handler) {
       const status = await authStatus(ai.provider)
       if (!status.signedIn) {
         run("update jobs set stage='queued' where id=?", j.id)
+        const provider = quotaKey(ai)
         set(
-          quota + 'Until',
-          Math.max(Number(get(quota + 'Until') || 0), Date.now() + 60000),
+          provider + 'Until',
+          Math.max(Number(get(provider + 'Until') || 0), Date.now() + 60000),
         )
-        set(quota + 'Reason', status.message)
+        set(provider + 'Reason', status.message)
         continue
       }
     }
@@ -104,6 +112,7 @@ export async function loop(kind, handler) {
           until,
         )
         if (until) {
+          const quota = ai ? pauseKey(ai, e) : kind
           set(
             quota + 'Until',
             Math.max(until, Number(get(quota + 'Until') || 0)),

@@ -17,17 +17,17 @@ const failures = original
   .all()
 const settings = original
   .prepare(
-    "select * from settings where key in ('aiModel', 'rateUntil', 'codexUntil')",
+    "select * from settings where key in ('aiModel', 'rateUntil', 'codexUntil') or key glob 'capacity:*Until'",
   )
   .all()
 original.close()
 process.env.ATLAS_DATA = fs.mkdtempSync(path.join(source, 'replay-'))
 console.log('Replay directory', process.env.ATLAS_DATA)
-const { all, run, job, get, set } = await import('./db.mjs')
+const { all, run, job, set } = await import('./db.mjs')
 for (const { key, value } of settings) set(key, value)
-const { requester, selection, quotaKey } = await import('./ai.mjs')
+const { requester, selection, modelPause } = await import('./ai.mjs')
 const ai = selection()
-const until = Number(get(quotaKey(ai) + 'Until'))
+const { until } = modelPause(ai)
 if (until > Date.now())
   throw Error(ai.label + ' paused until ' + new Date(until).toISOString())
 const ask = requester(ai)
