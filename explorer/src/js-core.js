@@ -235,8 +235,10 @@
   // The grid replaces its priorities on each render. Keep requests from
   // other views on the same job, with their own priority, even after a scroll.
   const gallery = new Map();
+  const galleryRequests = new WeakMap();
   const galleryOnly = -Infinity;
   A.galleryImages = (tiles) => {
+    tiles = tiles.filter(({ img }) => img.isConnected);
     gallery.clear();
     for (const { s, prio } of tiles) gallery.set(s.img, Math.max(gallery.get(s.img) || 0, prio));
     for (let i = queue.length - 1; i >= 0; i--) {
@@ -245,7 +247,13 @@
     }
     // An idle queue starts immediately, so submit visible tiles first.
     for (const { img, s } of tiles.sort((a, b) => b.prio - a.prio)) {
-      if (!img.dataset.want) A.setImg(img, s, 'm', galleryOnly);
+      if (img.dataset.ok != null) continue;
+      // A failure removes its cache entry. Retry on the next render, but
+      // never attach twice to the same request or retry from a rejection.
+      const entry = IMG.m.get(s.img);
+      if (entry && galleryRequests.get(img) === entry) continue;
+      A.setImg(img, s, 'm', galleryOnly);
+      galleryRequests.set(img, IMG.m.get(s.img));
     }
   };
   const priority = (job) => job.size === 'm' ? Math.max(job.prio, gallery.get(job.key) ?? -Infinity) : job.prio;

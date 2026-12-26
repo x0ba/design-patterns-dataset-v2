@@ -45,7 +45,7 @@ function gallery(drop) {
 }
 
 const tile = (img, prio = 3) => ({
-  img: { dataset: {}, removeAttribute() {} },
+  img: { dataset: {}, isConnected: true, removeAttribute() {} },
   s: { img },
   prio,
 })
@@ -88,16 +88,39 @@ test('leaving the gallery preserves other consumers and their priority', async (
   await Promise.all([first, second, large])
 })
 
-test('a dropped thumbnail frees its slot and can be requested again', async () => {
-  const { A, drain } = gallery('m/lost')
+test('a dropped visible thumbnail retries on the next render of the same tile', async () => {
+  const { A, drain, started } = gallery('m/lost')
+  const lost = tile('lost')
   const last = tile('last')
-  A.galleryImages([tile('lost'), tile('one'), tile('two'), last])
+  const tiles = [lost, tile('one'), tile('two'), last]
+  A.galleryImages(tiles)
   await drain()
   assert.ok(last.img.src)
-  const retry = tile('lost')
-  A.galleryImages([retry])
+  assert.equal(lost.img.src, undefined)
+  const attempts = () => started.filter((key) => key === 'm/lost').length
+  assert.equal(attempts(), 1)
+  A.galleryImages(tiles)
+  A.galleryImages(tiles)
   await drain()
-  assert.ok(retry.img.src)
+  assert.equal(attempts(), 2)
+  assert.ok(lost.img.src)
+})
+
+test('a failed tile skips detached renders and can join another consumer’s retry', async () => {
+  const { A, drain, started } = gallery('m/lost')
+  const lost = tile('lost')
+  A.galleryImages([lost])
+  await drain()
+  lost.img.isConnected = false
+  A.galleryImages([lost])
+  await drain()
+  assert.equal(started.length, 4)
+  lost.img.isConnected = true
+  const retry = A.img(lost.s)
+  A.galleryImages([lost])
+  await drain()
+  assert.equal(started.length, 5)
+  assert.equal(lost.img.src, await retry)
 })
 
 test('cache pressure settles evictions and keeps active requests shared', async () => {
