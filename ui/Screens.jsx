@@ -52,25 +52,38 @@ const toggles = {
 function reaches(s, cutoff) {
   return s.alpha == null ? s.observed === 1 : s.alpha >= cutoff
 }
-// The workspace replaces the screens array when it rebuilds the rows.
-// Cache by position in that snapshot, before filtering and sorting.
-const searchIndexes = new WeakMap()
-function searchIndex(screens) {
-  let texts = searchIndexes.get(screens)
-  if (!texts) {
-    texts = new Array(screens.length)
-    searchIndexes.set(screens, texts)
-  }
-  return texts
-}
 function searchText(s) {
   return [s.id, '#' + s.id, s.repo, s.source, s.title, s.view, s.topic, s.route]
     .join(' ')
     .toLowerCase()
 }
-export function filterScreens(screens, options) {
+// The workspace replaces the screens array when it rebuilds the rows.
+// Keep only a few recent result lists for typing and backspacing.
+const searches = new WeakMap()
+export function filterScreens(screens, { query = '', ...options }) {
+  const q = query.trim().toLowerCase()
+  if (!q) {
+    searches.delete(screens)
+    return selectScreens(screens, options, q)
+  }
+
+  const key = JSON.stringify(options)
+  const previous = searches.get(screens)
+  const recent = previous?.key === key ? previous.recent : []
+  const hit = recent.find((entry) => entry.q === q)
+  if (hit) return hit.rows
+
+  // A longer substring can only narrow the earlier matches. Filtering the
+  // already sorted rows preserves their order, including ties.
+  const prior = recent.find((entry) => q.includes(entry.q))
+  const rows = prior
+    ? prior.rows.filter((s) => searchText(s).includes(q))
+    : selectScreens(screens, options, q)
+  searches.set(screens, { key, recent: [{ q, rows }, ...recent.slice(0, 3)] })
+  return rows
+}
+function selectScreens(screens, options, q) {
   const {
-    query = '',
     kind,
     status = 'All statuses',
     batch,
@@ -82,11 +95,9 @@ export function filterScreens(screens, options) {
     alpha667,
     alpha800,
   } = options
-  const q = query.trim().toLowerCase()
-  const texts = q && searchIndex(screens)
   return screens
     .filter(
-      (s, i) =>
+      (s) =>
         Boolean(s.excluded) === (status === 'Excluded') &&
         statuses[status](s) &&
         (!kind || kind === s.kind) &&
@@ -96,7 +107,7 @@ export function filterScreens(screens, options) {
         (!low || (s.observed != null && s.observed < 0.5)) &&
         (!alpha667 || reaches(s, 0.667)) &&
         (!alpha800 || reaches(s, 0.8)) &&
-        (!q || (texts[i] ??= searchText(s)).includes(q)),
+        (!q || searchText(s).includes(q)),
     )
     .sort((a, b) => {
       const x = a[sort],
