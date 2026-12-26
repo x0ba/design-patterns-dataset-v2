@@ -61,7 +61,7 @@ Both people run the same revision of Atlas with separate data directories. Each 
 3. **Return the ratings.** In **Pipeline → Batches**, use **Export** in the Results column for the relevant batch. It includes only retained web screenshots with three completed votes. Check the count before sending. Partial exports are safe to merge again when more screens finish.
 4. **Merge on the owner’s machine.** Use **New batch → Import batch → Merge results**, then **View merged screens**. Atlas recomputes agreement from the three votes without calling a model. It attaches results to untouched screens with the same JPEG hash and source, adds new screens, and skips duplicates, excluded screens, existing reviews, ratings and work in progress. Screens with incompatible definitions or dimension values are counted separately. The original capture batch stays intact.
 
-Use the batch-specific JSONL files for this workflow. The navigation bar’s **Export** downloads the full dataset in a different format. Only import files from trusted collaborators. Each file includes the relevant codebook snapshots, annotation JPEGs, source metadata and available DOM evidence. Results also carry the raw detections, coded votes, model identifiers and control coverage. Gaps in the votes become proposals grouped by name within the import. Human edits, assisted reviews, proposal decisions, usage charges, original image downloads and GitHub repository captures are outside this transfer. Files are limited to 1,000 screens and 512 MiB.
+Use the batch-specific JSONL files for this workflow. The navigation bar’s **Export** downloads the full dataset in a different format. Only import files from trusted collaborators. Each file includes the relevant codebook snapshots, annotation JPEGs, source metadata and available DOM evidence. Results also carry the raw detections, coded votes, model identifiers, control coverage and any [settled labels](#settling-disagreements). Gaps in the votes become proposals grouped by name within the import. Human edits, other assisted reviews, proposal decisions, usage charges, original image downloads and GitHub repository captures are outside this transfer. Files are limited to 1,000 screens and 512 MiB.
 
 ## Public applications and official documentation
 
@@ -131,6 +131,19 @@ The original Pattern Atlas.html stays intact. Its embedded JSON supplies the 119
 Independent ratings and assisted reviews look inside each repeated component. A choice group can contain several option cards, each with its own radio button, avatar and paired name and description. Each of those roles gets a region when visible. An enclosing pattern can also record those features in its dimensions. A missing child pattern can be proposed independently.
 
 For text entry, label the editing surface inside the larger field. Record an in-field prompt as `Placeholder` in the text field’s `supporting` dimension. Reserve separate help regions for independently useful explanations, such as matching rules below the field.
+
+### Settling disagreements
+
+Independent raters disagree most on dense screens. Usually one rater skipped a repeated part, or two of them chose different names for the same kind. `npm run settle -- 0.5` queues every unreviewed screen whose α is below 0.5 for a closer look. The running dashboard then works through the queue, three screens at a time:
+
+1. **Decide.** The model gets every region that any rater drew, six enlarged close-ups with rulers, the codebook and the proposals already named on other screens. It decides one kind of part at a time, under the written rules in `settle.mjs`, and must account for every candidate.
+2. **Check.** A fresh request looks for mistakes in the outlined result: wrong names, loose boxes and missed instances. This repeats once if it changed anything.
+3. **Sweep.** Another request lists the visible parts without seeing the labels. Each listed part that has no matching label then gets one, or is dropped under a numbered rule.
+4. **Code.** Dimensions are coded three times. A value needs two matching codings.
+
+The close-ups come from the full-size original image when its host and checksum match the saved source, and from the 1280 × 800 screenshot otherwise. The result is saved as an assisted review whose context has `method: 'settle'` and the history of steps. The three votes and their agreement do not change, and a human review still takes priority. Settling costs about as much as ten ratings, so choose the cutoff with care.
+
+Settled labels come from a model and have not been checked by a person. Do not count them as independent votes.
 
 ### Control coverage check
 

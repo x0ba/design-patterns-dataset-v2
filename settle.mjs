@@ -40,6 +40,10 @@ Choosing the entry
 - A glyph button with or without a caption is an Icon button, including one that stays pressed.
 - A chevron or triangle that expands its row or group is a Disclosure chevron, whatever it expands.
 - Avatar group needs two or more people. One person is a single avatar, labeled apart from the name beside it.
+- A window's close, minimize and zoom buttons get one region for the cluster, Window control buttons, plus one each: Close button, Minimize button and Window zoom button.
+- A table's or grid's header line is one Table header row, and every visible column title in it is a Column header, with or without a type icon. Use Clickable column header sort instead for the one showing a sort arrow, and Column header menu for one showing a caret.
+- A box that selects one row or switches one independent option is a Checkbox. Choice control is the whole set, or a closed dropdown.
+- Scrollbar covers both directions. A heading over a group of items or settings is a Section header.
 - In one dialog footer, form or button row, the filled or emphasized action is the primary one and its plainer companions, such as Cancel, are Secondary action buttons. Buttons of equal weight are all Button.
 Boxes
 16. An item in a vertical list, tree, menu, sidebar or table covers its whole row: the full width of the list and the full row height, even with no visible background.

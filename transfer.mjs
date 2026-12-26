@@ -298,6 +298,8 @@ function validateVotes(ratings, entries, current) {
   return compatible
 }
 
+const historyCounts = ['changes', 'listed', 'added']
+
 function validateSettled(s, entries, current) {
   check(
     s &&
@@ -307,8 +309,8 @@ function validateSettled(s, entries, current) {
       s.history.length <= 10 &&
       s.history.every(
         (h) =>
-          ['decide', 'check'].includes(h?.step) &&
-          [h.regions, h.changes ?? 0].every(
+          ['decide', 'check', 'sweep'].includes(h?.step) &&
+          [h.regions, ...historyCounts.map((k) => h[k] ?? 0)].every(
             (n) => Number.isSafeInteger(n) && n >= 0,
           ),
       ),
@@ -593,9 +595,11 @@ function saveSettled(id, { labels, history, models }, version, groups) {
     json(labels),
     json({
       method: 'settle',
-      history: history.map(({ step, changes, regions }) => ({
+      history: history.map(({ step, changes, listed, added, regions }) => ({
         step,
         changes,
+        listed,
+        added,
         regions,
       })),
       examples: [],

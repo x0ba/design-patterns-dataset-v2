@@ -208,7 +208,10 @@ test('a collaborator labels an assignment on an independent dashboard and sends 
         inputTokens: 5,
       },
     ],
-    history: [{ step: 'decide', regions: 2 }],
+    history: [
+      { step: 'decide', regions: 2 },
+      { step: 'sweep', listed: 4, added: 0, regions: 2 },
+    ],
   })
   const result = await (
     await helper.read('/batch-export?batch=' + received.batch)
