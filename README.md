@@ -145,6 +145,8 @@ The close-ups come from the full-size original image when its host and checksum 
 
 The sweep looks for parts without a label. It does not look for a second role on a part that already has one. That is left to the check.
 
+A cutoff of `1` covers every screen whose raters disagreed at all. Settling also helps screens that already agree fairly well. On the 347 assignment screens that scored 0.5 or higher, it raised the number of labeled parts from 14,952 to 20,017. On 24 of those screens drawn at random, two settled runs from separate ratings agreed at α 0.84, against 0.72 for two majority votes.
+
 Settled labels come from a model and have not been checked by a person. Do not count them as independent votes.
 
 ### Control coverage check
