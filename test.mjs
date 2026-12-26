@@ -1430,7 +1430,7 @@ test('offline asset collection follows approved redirects and collects TrueType 
   assert.ok(assets[sheet])
   assert.equal(assets[rejected], undefined)
 
-  const { statSync, utimesSync, writeFileSync } = await import('node:fs')
+  const { readFileSync, statSync, utimesSync, writeFileSync } = await import('node:fs')
   const { dir, hash } = await import('./db.mjs')
   const path = dir + '/assets/' + hash(sheet)
   utimesSync(path, 1, 1)
@@ -1440,10 +1440,12 @@ test('offline asset collection follows approved redirects and collects TrueType 
   assert.deepEqual(cached, assets)
   assert.equal(statSync(path).mtimeMs, 1000)
   writeFileSync(path, 'Redirecting to ' + pinned)
+  utimesSync(path, 1, 1)
   const refreshed = await collectAssets({}, '"' + sheet + '"', async () =>
     Buffer.from('body {}\n'),
   )
   assert.equal(Buffer.from(refreshed[sheet], 'base64').toString(), 'body {}')
+  assert.equal(readFileSync(path, 'utf8'), 'body {}')
   assert.notEqual(statSync(path).mtimeMs, 1000)
 })
 
