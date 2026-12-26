@@ -2,6 +2,7 @@
 #
 #   python3 -I assemble.py            writes ../Design Patterns Dataset.mrbl
 #   python3 -I assemble.py out.html   writes somewhere else (for a test copy)
+#   python3 -I assemble.py --standalone out.html   for a static site without Marble
 #
 # The document is one Marble 0.4 app. body.html holds the page and everything
 # declared on it (data-marble-part); every <style> and <script> below carries a
@@ -11,13 +12,19 @@
 #
 # Marble's runtime for parts is carried over too. A file without one gets it
 # from Marble itself:  npx @bdhmin/marble parts runtime "<file>"
+import argparse
 import os
 import re
-import sys
 
 SRC = os.path.dirname(os.path.abspath(__file__))
 DOC = os.path.join(os.path.dirname(SRC), 'Design Patterns Dataset.mrbl')
-OUT = sys.argv[1] if len(sys.argv) > 1 else DOC
+parser = argparse.ArgumentParser()
+parser.add_argument('output', nargs='?', default=DOC)
+parser.add_argument('--standalone', action='store_true', help='read data/ immediately, without a Marble host')
+args = parser.parse_args()
+OUT = args.output
+if args.standalone and not OUT.endswith('.html'):
+    parser.error('--standalone requires a separate .html output file')
 
 STYLES = ['css-base', 'css-views', 'css-panes', 'css-more']
 SCRIPTS = ['js-fresh', 'js-core', 'js-draw', 'js-input', 'js-overview', 'js-screens', 'js-screen', 'js-codebook', 'js-trees', 'js-review']
@@ -40,7 +47,8 @@ runtime = ''
 if os.path.exists(DOC):
     with open(DOC, encoding='utf-8') as f:
         was = f.read()
-    for field in LISTS:
+    # A static export should not include someone's saved notes or comparison tray.
+    for field in ([] if args.standalone else LISTS):
         kept = items(field).search(was)
         if kept and kept.group(2).strip():
             body = items(field).sub(lambda m: m.group(1) + kept.group(2) + m.group(3), body, count=1)
@@ -48,6 +56,8 @@ if os.path.exists(DOC):
     runtime = found.group(0).rstrip('\n') + '\n' if found else ''
 
 parts = [read('head.html')]
+if args.standalone:
+    parts.append('<meta name="dpd-standalone" content="true">\n')
 parts += [f'<style data-marble-id="{s}">\n{read(s + ".css")}</style>\n' for s in STYLES]
 parts.append('</head>\n')
 parts.append(body)

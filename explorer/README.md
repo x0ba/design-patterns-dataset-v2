@@ -43,6 +43,23 @@ uv run --with pillow --with numpy --with scikit-learn python -I build.py
 
 In Marble, the About sheet has a "Copy the latest data" button that runs both steps.
 
+## Opening a standalone copy
+
+For a private static site with no Marble host, generate an HTML copy from `explorer/` after building the data.
+
+```sh
+site=$(mktemp -d)
+python3 -I src/assemble.py --standalone "$site/index.html"
+ln -s "$PWD/Design Patterns Dataset data" "$site/data"
+python3 -m http.server --bind 127.0.0.1 --directory "$site" 8000
+```
+
+Open `http://127.0.0.1:8000/`. Keep this directory private. It exposes the entire export, including screenshots. The HTML starts with an empty tray and no saved marks. Changes live only in the tab, and the refresh button requires Marble.
+
+The standalone copy requests `data/manifest.json` as soon as the page is parsed. Use the regular `.mrbl` for hosts that can connect later, even in a top-level window. A ready carrier or Marble's injected script or version marker takes priority. An unmarked regular page still waits up to four seconds before using `data/`. All later requests and retries use the source chosen at startup.
+
+Run `node --test boot-test.mjs` from this directory with Playwright Chromium installed to exercise both startup paths using local fixtures.
+
 ## Changing the app
 
 The app is written in the Marble 0.4 language. Each view is a part that declares its own values (`data-marble-part` in `src/body.html`): the gallery's filters, the screen and region that are open, the codebook entry, the subtree being searched for. A button or field that changes a value names it (`data-marble-do`, `data-marble-field`), and Marble's runtime saves it, undoes it and keeps its rules, such as four regions at most in the tray. The scripts only draw the dataset from those values, so an edit to a value from anywhere, including an agent's, moves the page.

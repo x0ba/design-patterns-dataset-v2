@@ -931,13 +931,12 @@ if (window.DPD) location.reload();
   A.icon = (name, cls = '') => `<svg class="i ${cls}" viewBox="0 0 20 20" aria-hidden="true">${P[name] || ''}</svg>`;
 
   // ---- where the data is
-  function folder() {
-    const app = String(window.marble?.app ?? '');
-    return app.includes('/') ? app.split('/').slice(0, -1).join('/') : '';
-  }
-  A.dataDir = () => (folder() ? folder() + '/' : '') + 'Design Patterns Dataset data/';
+  // Choose once, before the manifest. A carrier appearing during a slow read
+  // must not redirect subsequent shards, screenshots or retries.
+  let folder = null, cachePrefix;
+  A.dataDir = () => (folder ? folder + '/' : '') + 'Design Patterns Dataset data/';
   A.url = (name) =>
-    window.marble?.app != null ? '/drive/file?path=' + encodeURIComponent(A.dataDir() + name) : 'data/' + name;
+    folder != null ? '/drive/file?path=' + encodeURIComponent(A.dataDir() + name) : 'data/' + name;
 
   // ---- the status line in the bar: what is still arriving, and errors
   const loading = new Map(); // name -> {got, total}
@@ -962,7 +961,7 @@ if (window.DPD) location.reload();
   let manifest = null;
   const files = new Map();
   async function cacheFor() {
-    try { return 'caches' in window ? await caches.open('dpd-' + manifest.stamp) : null; } catch { return null; }
+    try { return 'caches' in window ? await caches.open(cachePrefix + manifest.stamp) : null; } catch { return null; }
   }
   async function read(name) {
     const total = manifest?.files?.[name] || 0;
@@ -993,8 +992,9 @@ if (window.DPD) location.reload();
     } else text = await res.text();
     loading.delete(name);
     paintStatus();
+    const data = JSON.parse(text);
     if (store) store.put(key, new Response(text, { headers: { 'Content-Type': 'application/json' } })).catch(() => {});
-    return JSON.parse(text);
+    return data;
   }
   A.get = (name) => {
     if (!files.has(name)) {
@@ -1333,7 +1333,10 @@ if (window.DPD) location.reload();
       if (!res.ok) throw new Error(`The data folder is missing (${res.status}).`);
       manifest = await res.json();
       for (const old of (await window.caches?.keys?.().catch(() => [])) || []) {
-        if (old.startsWith("dpd-") && old !== "dpd-" + manifest.stamp) window.caches.delete(old);
+        // Before folder scoping, caches used just the ten hex digits from kit/build.py.
+        const legacy = /^dpd-[0-9a-f]{10}$/.test(old);
+        const stale = old.startsWith(cachePrefix) && old !== cachePrefix + manifest.stamp;
+        if (legacy || stale) window.caches.delete(old).catch(() => {});
       }
       const core = await A.get('core.json');
       index(core);
@@ -1363,20 +1366,30 @@ if (window.DPD) location.reload();
   };
 
   A.ORDER = ORDER;
-  const start = () => {
-    if (window.marble?.pageOnly) window.marble.pageOnly('aria-current', 'aria-pressed', 'data-sel', 'data-hot', 'data-filters', 'data-off');
+  let started = false;
+  const start = (host) => {
+    if (started || !window.marbleRecords) return;
+    started = true;
+    paintStatus();
+    if (host) folder = String(host.app).split('/').slice(0, -1).join('/');
+    // Two copies on the same origin can have the same stamp.
+    const source = host ? A.url('') : new URL('data/', document.baseURI).pathname;
+    cachePrefix = 'dpd-' + encodeURIComponent(source) + ':';
+    host?.pageOnly?.('aria-current', 'aria-pressed', 'data-sel', 'data-hot', 'data-filters', 'data-off');
     A.boot();
   };
-  // Start once the page is parsed (so every view's script has registered)
-  // and the carrier is here; a page opened with no host still reads its data.
-  let started = false;
-  const go = () => { if (!started && window.marbleRecords) { started = true; start(); } };
+  // A top-level page can still be waiting for a carrier. Only a static
+  // export explicitly opts out of that wait. Marble injects its own markers.
   const parsed = () => {
-    if (window.marble) go();
-    else {
-      addEventListener('marble:ready', go, { once: true });
-      setTimeout(() => { if (!window.marble) go(); }, 4000);
-    }
+    if (window.marble?.app != null) return start(window.marble);
+    const hosted = window.marble || $('script[data-marble-app], meta[name="marble-version"]');
+    if (!hosted && $('meta[name="dpd-standalone"][content="true"]')) return start();
+    addEventListener('marble:ready', (e) => {
+      const host = e.detail?.app != null ? e.detail : window.marble;
+      if (host?.app != null) start(host);
+    });
+    if (hosted) $('.top .status').textContent = 'Waiting for Marble…';
+    else setTimeout(() => { if (!window.marble || window.marble.app != null) start(window.marble); }, 4000);
   };
   if (document.readyState === 'loading') addEventListener('DOMContentLoaded', parsed, { once: true });
   else parsed();
@@ -1907,6 +1920,7 @@ if (window.DPD) location.reload();
   }
   A.palette = {
     open() {
+      if (!D.core) return; // Don't request proposals before the data source is known.
       ensure();
       if (!pop.matches(':popover-open')) pop.showPopover();
       const input = pop.querySelector('input');
