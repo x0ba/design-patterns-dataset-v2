@@ -564,7 +564,7 @@ test('near duplicates require matching roles and are removed before rating', asy
 })
 
 test('a nested Next project without root HTML goes straight to AI setup', async () => {
-  const { batch, discover, recoverSetups } = await import('./collect.mjs')
+  const { batch, discover } = await import('./collect.mjs')
   const batchId = tx(() => batch(1, ['storefront'], 3))
   const j = one('select * from jobs where batch=?', batchId)
   const api = async (path) =>
@@ -580,15 +580,32 @@ test('a nested Next project without root HTML goes straight to AI setup', async 
     one("select kind from jobs where target='sample/next'").kind,
     'setup',
   )
-  run("insert into repos values('old',1,'example','MIT','sha','failed',2)")
-  run(
-    "insert into jobs(batch,kind,target,stage,error) values(1,'capture','old','failed','No usable local interface')",
-  )
-  assert.equal(recoverSetups(), 1)
+})
+
+test('setup recovery keeps duplicate failures in order and skips handled repos', async () => {
+  const { recoverSetups } = await import('./collect.mjs')
+  const { all } = await import('./db.mjs')
+  const targets = ['old', 'handled', 'screened', 'excluded', 'old']
+  for (const name of new Set(targets))
+    run("insert into repos(name,status) values(?,'failed')", name)
+  for (const [batch, target] of targets.entries())
+    run(
+      `insert into jobs(batch,kind,target,stage,error)
+       values(?,'capture',?,'failed','No usable local interface')`,
+      batch,
+      target,
+    )
+  run(`insert into jobs(kind,target,stage)
+       values('setup','handled','done'),('setup',null,'done')`)
+  run("insert into screens(repo,nodes) values('screened','[]')")
+  run("insert into excluded(repo) values('excluded')")
+
+  assert.equal(recoverSetups(), 2)
   assert.equal(recoverSetups(), 0)
-  assert.equal(
-    one("select stage from jobs where target='old' and kind='setup'").stage,
-    'queued',
+  assert.deepEqual(
+    all(`select batch from jobs where target='old' and kind='setup'
+         and stage='queued' order by id`).map((j) => j.batch),
+    [0, 4],
   )
 })
 
