@@ -52,6 +52,22 @@ test('newly accepted names participate in default discovery', async () => {
   }
 })
 
+test('captures with a shared focus keep the first job and only expose current entries', async () => {
+  const { nextCapture } = await import('./discovery.mjs')
+  const first = { id: 1, topic: 'snackbar', payload: json({ focus: 'banner' }) }
+  const second = { id: 2, topic: 'alert-banner', payload: first.payload }
+  assert.equal(nextCapture([]), undefined)
+  const expected = { ...first, focus: 'banner' }
+  assert.deepEqual(nextCapture([first]), expected)
+  assert.deepEqual(nextCapture([first, second]), expected)
+  assert.ok(!('focus' in first))
+
+  const stale = { ...first, payload: json({ focus: 'retired' }) }
+  assert.equal(nextCapture([stale]), stale)
+  assert.equal(nextCapture([stale, { ...stale, id: 2 }]), stale)
+  assert.deepEqual(nextCapture([stale, second]), { ...second, focus: 'banner' })
+})
+
 test('pending requests spread effort without counting as labels, then release on failure', async () => {
   const { planRequests, coverage, nextCapture } =
     await import('./discovery.mjs')
@@ -80,6 +96,13 @@ test('pending requests spread effort without counting as labels, then release on
     const legacy = (topic) => ({ topic, payload: '{}' })
     const queue = [legacy('alert-banner'), legacy('snackbar')]
     assert.equal(nextCapture(queue).focus, 'toast')
+    const banner = { topic: 'snackbar', payload: json({ focus: 'banner' }) }
+    const toast = { topic: 'alert-banner', payload: json({ focus: 'toast' }) }
+    assert.deepEqual(nextCapture([banner, queue[1]]), {
+      ...queue[1],
+      focus: 'toast',
+    })
+    assert.deepEqual(nextCapture([banner, toast]), { ...toast, focus: 'toast' })
     assert.equal(
       nextCapture([{ topic: 'snackbar', payload: json({ focus: 'popover' }) }])
         .focus,
@@ -95,9 +118,12 @@ test('pending requests spread effort without counting as labels, then release on
       ).lastInsertRowid
       run("insert into capture_context(screen,focus) values(?,'toast')", screen)
       for (let rater = 1; rater <= 3; rater++) job(1, 'rate', screen, { rater })
-      assert.equal(first(), repo === 'one' ? 'toast' : 'banner')
+      const expected = repo === 'one' ? 'toast' : 'banner'
+      assert.equal(first(), expected)
+      assert.equal(nextCapture([toast, banner]).focus, expected)
     }
     run("insert into excluded(repo) values('one')")
+    assert.equal(nextCapture([toast, banner]).focus, 'toast')
     assert.equal(first(), 'toast')
   } finally {
     db.exec('rollback to spread; release spread')
