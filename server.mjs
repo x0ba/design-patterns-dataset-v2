@@ -47,6 +47,29 @@ const parse = (s) => (s ? JSON.parse(s) : null)
 function check(test, msg = 'Invalid request') {
   if (!test) throw Error(msg)
 }
+// Project the resolved screen so reviews, assisted labels and accepted
+// proposals have exactly the same precedence as in the editor.
+function compactScreen({ source, quality, labels, report, ratings, history, assisted }) {
+  const region = ({ id, p }) => ({ id, p })
+  return {
+    source: source && { url: source.url },
+    quality: quality && { details: { reason: quality.details?.reason } },
+    labels: labels.map(region),
+    report: report && {
+      units: report.units?.map(({ votes, indices }) => ({ votes, indices })),
+      consensus: report.consensus?.map(region),
+    },
+    // Vote indices refer to the original rating order and label positions.
+    ratings: ratings.map(({ rater, labels }) => ({
+      rater,
+      labels: labels?.map(({ p }) => ({ p })),
+    })),
+    history: history.map(({ id, created, note, labels }) => ({
+      id, created, note, labelCount: labels.length,
+    })),
+    assisted: assisted.map(({ id, created }) => ({ id, created })),
+  }
+}
 function screen(id) {
   const s = one(
     'select s.*,r.batch,r.topic,r.sha,r.license,(select plan from setups where id=(select setup from screen_setups where screen=s.id)) setup,(select reason from excluded where repo=s.repo) excluded from screens s join repos r on r.name=s.repo where s.id=?',
@@ -130,29 +153,6 @@ function screen(id) {
     entry: parse(p.entry),
   }))
   return s
-}
-// Project the resolved screen so reviews, assisted labels and accepted
-// proposals have exactly the same precedence as in the editor.
-function compactScreen({ source, quality, labels, report, ratings, history, assisted }) {
-  const region = ({ id, p }) => ({ id, p })
-  return {
-    source: source && { url: source.url },
-    quality: quality && { details: { reason: quality.details?.reason } },
-    labels: labels.map(region),
-    report: report && {
-      units: report.units?.map(({ votes, indices }) => ({ votes, indices })),
-      consensus: report.consensus?.map(region),
-    },
-    // Vote indices refer to the original rating order and label positions.
-    ratings: ratings.map(({ rater, labels }) => ({
-      rater,
-      labels: labels?.map(({ p }) => ({ p })),
-    })),
-    history: history.map(({ id, created, note, labels }) => ({
-      id, created, note, labelCount: labels.length,
-    })),
-    assisted: assisted.map(({ id, created }) => ({ id, created })),
-  }
 }
 // total_changes covers this connection (including workers); data_version
 // covers commits by other processes. Keep only the current dataset snapshot.
