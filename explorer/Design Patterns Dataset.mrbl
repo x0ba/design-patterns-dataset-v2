@@ -3198,7 +3198,19 @@ if (window.DPD) location.reload();
     at(Q, parts.join('.')).kids.splice(i, 1);
     setQ(Q);
   };
-  A.act['tr-fmore'] = () => { foundN += 120; paint(); };
+  A.act['tr-fmore'] = (btn) => {
+    const box = btn.parentElement;
+    const grid = btn.previousElementSibling;
+    const full = A.lastHits.filter((h) => h.full);
+    const start = foundN;
+    foundN += 120;
+    grid.insertAdjacentHTML('beforeend', full.slice(start, foundN).map(tileFor).join(''));
+    if (document.activeElement === btn) grid.children[start].focus({ preventScroll: true });
+    if (foundN >= full.length) btn.remove();
+    // Rewatch unsuccessful loads in both grids. Pending requests share the image queue.
+    for (const img of box.querySelectorAll('img[data-want]:not([data-ok])')) delete img.closest('.tile').dataset.w;
+    A.watch(box);
+  };
   A.act['tr-from'] = () => A.openRef('region', T.from);
   const side = (el, id) => A.set({ [el.dataset.side === 'a' ? 'left' : 'right']: id });
   A.act['tr-cclear'] = (el) => side(el, null);
