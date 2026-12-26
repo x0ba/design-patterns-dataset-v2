@@ -1,4 +1,4 @@
-import { selection, quotaKey } from './ai.mjs'
+import { selection, modelPause } from './ai.mjs'
 import fs from 'node:fs'
 import { once } from 'node:events'
 import { json, tx, get, run, one } from './db.mjs'
@@ -30,9 +30,9 @@ async function execute(ids) {
   let failed = false
   for (const id of ids.filter(Boolean)) {
     const { spec } = readRun(id)
-    const quota = quotaKey(selection())
-    if (spec.engine !== 'recipe' && Number(get(quota + 'Until')) > Date.now()) {
-      await write({ id, stage: 'queued', reason: get(quota + 'Reason') })
+    const { key, until } = modelPause(selection())
+    if (spec.engine !== 'recipe' && until > Date.now()) {
+      await write({ id, stage: 'queued', reason: get(key + 'Reason') })
       continue
     }
     await generate(id)
