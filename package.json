@@ -12,6 +12,7 @@
     "runner": "docker build -t atlas-capture runner",
     "build": "next build ui --webpack",
     "prestart": "npm run build",
+    "test:explorer": "node --test explorer/*-test.mjs",
     "test:ui": "npm run build && node --test ui/browser-test.mjs"
   },
   "dependencies": {
