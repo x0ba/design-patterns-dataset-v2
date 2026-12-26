@@ -721,6 +721,48 @@ test('quality checks gate ratings and handle mixed outcomes and retries', async 
   )
 })
 
+test('screenshot previews share a resize only while the source and width match', async () => {
+  const { sendShot } = await import('./responses.mjs')
+  const { default: sharp } = await import('sharp')
+  const { rename, unlink, readFile } = await import('node:fs/promises')
+  const name = 'a'.repeat(64) + '.jpg'
+  const file = process.env.ATLAS_DATA + '/screens/' + name
+  const image = (background) =>
+    sharp({ create: { width: 640, height: 400, channels: 3, background } })
+  async function shot(width, headers = {}) {
+    const res = {
+      setHeader(key, value) {
+        this[key] = value
+      },
+      end(body) {
+        this.body = body
+      },
+    }
+    await sendShot({ headers }, res, file, width)
+    return res
+  }
+
+  await image('red').jpeg().toFile(file)
+  const [first, concurrent] = await Promise.all([shot(112), shot(112)])
+  assert.equal(first.body, concurrent.body)
+  assert.equal(first.body, (await shot(112)).body)
+  assert.equal(first.ETag, `"${name}-112"`)
+  assert.equal(first['Cache-Control'], 'private, no-cache')
+  assert.equal((await sharp(first.body).metadata()).width, 112)
+  const large = await shot(480)
+  assert.equal((await sharp(large.body).metadata()).width, 480)
+  assert.deepEqual((await shot(0)).body, await readFile(file))
+
+  await image('blue').jpeg().toFile(file + '.new')
+  await rename(file + '.new', file)
+  assert.notDeepEqual((await shot(112)).body, first.body)
+  await unlink(file)
+  await assert.rejects(shot(112), /Input file is missing/)
+  const validated = await shot(112, { 'if-none-match': first.ETag })
+  assert.equal(validated.statusCode, 304)
+  assert.equal(validated.body, undefined)
+})
+
 test('server accepts forwarded loopback hosts and rejects non-loopback or mismatched origins', async () => {
   const { spawn } = await import('node:child_process')
   const { once } = await import('node:events')
