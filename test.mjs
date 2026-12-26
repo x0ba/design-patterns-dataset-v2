@@ -1429,6 +1429,24 @@ test('offline asset collection follows approved redirects and collects TrueType 
   assert.equal(Buffer.from(assets[font], 'base64').toString(), 'bytes')
   assert.ok(assets[sheet])
   assert.equal(assets[rejected], undefined)
+
+  const { readFileSync, statSync, utimesSync, writeFileSync } = await import('node:fs')
+  const { dir, hash } = await import('./db.mjs')
+  const path = dir + '/assets/' + hash(sheet)
+  utimesSync(path, 1, 1)
+  const cached = await collectAssets({}, '"' + sheet + '"', async () => {
+    throw Error('Unexpected download')
+  })
+  assert.deepEqual(cached, assets)
+  assert.equal(statSync(path).mtimeMs, 1000)
+  writeFileSync(path, 'Redirecting to ' + pinned)
+  utimesSync(path, 1, 1)
+  const refreshed = await collectAssets({}, '"' + sheet + '"', async () =>
+    Buffer.from('body {}\n'),
+  )
+  assert.equal(Buffer.from(refreshed[sheet], 'base64').toString(), 'body {}')
+  assert.equal(readFileSync(path, 'utf8'), 'body {}')
+  assert.notEqual(statSync(path).mtimeMs, 1000)
 })
 
 test('ratings retain repeated child proposals and code a placeholder on its field', async () => {
