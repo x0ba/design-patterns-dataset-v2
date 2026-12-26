@@ -43,16 +43,20 @@
     rows.sort(C.order === 'a-to-z' ? (a, b) => a.name.localeCompare(b.name) : C.order === 'least-agreement' ? (a, b) => ag(a) - ag(b) || b.screens - a.screens : (a, b) => b.screens - a.screens || a.name.localeCompare(b.name));
     return rows;
   }
-  function paintList() {
-    const box = root().querySelector('.cblist');
+  function drawList(list) {
     const rows = listRows();
     A.counts('codebook', { entries: A.plural(rows.length, 'entry', 'entries'), ...Object.fromEntries(['empty', 'thin', 'split'].map((k) => ['health ' + k, D.book.filter((b) => health(b).some(([x]) => x === k)).length])) });
     const max = Math.max(1, ...D.book.map((b) => b.screens));
-    box.querySelector('.cbrows').innerHTML = rows.map((b) => `<li${b.id === C.entry ? ' aria-current="true"' : ''}><button data-act="cb-open" data-e="${esc(b.id)}">
+    list.innerHTML = rows.map((b) => `<li><button data-act="cb-open" data-e="${esc(b.id)}">
       <span class="lv" data-l="${b.level}"></span><span class="cbn">${esc(b.name)}</span>
       ${health(b).map(([k, l]) => `<span class="hc" data-h="${k}">${l}</span>`).join('')}
       <span class="cbc">${b.screens ? A.n(b.screens) : ''}</span><span class="cbb"><i style="width:${((b.screens / max) * 100).toFixed(1)}%" data-l="${b.level}"></i></span></button></li>`).join('') || `<li class="empty">No entry matches.</li>`;
-    A.reveal(box, box.querySelector('[aria-current]'));
+    return rows;
+  }
+  function paintList() {
+    const list = root().querySelector('.cbrows');
+    const rows = A.drawIfChanged(list, [D.book, D.agree, C.search, C.level, C.health, C.order], drawList);
+    A.selectRow(list, rows.findIndex((b) => b.id === C.entry));
   }
 
   // ---- one entry

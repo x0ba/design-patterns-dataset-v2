@@ -32,6 +32,25 @@
     if (r.top < p.top) pane.scrollTop += r.top - p.top - 8;
     else if (r.bottom > p.bottom) pane.scrollTop += r.bottom - p.bottom + 8;
   };
+  // Keep transient content (and focus) until its inputs change or the host
+  // clears it. Data shards are replaced as a unit, so compare by identity.
+  A.drawIfChanged = (el, inputs, draw) => {
+    const prev = el._drawn;
+    if (prev && prev.first === el.firstElementChild && prev.count === el.childElementCount &&
+        inputs.length === prev.inputs.length && inputs.every((x, i) => x === prev.inputs[i])) return prev.result;
+    const result = draw(el);
+    el._drawn = { inputs, result, first: el.firstElementChild, count: el.childElementCount };
+    return result;
+  };
+  A.selectRow = (list, index) => {
+    const prev = list.querySelector('[aria-current]');
+    const next = index < 0 ? null : list.children[index];
+    if (prev !== next) {
+      prev?.removeAttribute('aria-current');
+      next?.setAttribute('aria-current', 'true');
+    }
+    A.reveal(list.closest('.pane'), next);
+  };
   A.plural = (n, one, many) => `${A.n(n)} ${n === 1 ? one : many || one + 's'}`;
   A.LEVELS = ['Archetype', 'Pattern', 'Component', 'Unclassified'];
   A.LEVELS_PL = ['Archetypes', 'Patterns', 'Components', 'Unclassified'];

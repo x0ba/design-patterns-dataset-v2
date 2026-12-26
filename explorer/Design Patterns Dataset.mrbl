@@ -886,6 +886,25 @@ if (window.DPD) location.reload();
     if (r.top < p.top) pane.scrollTop += r.top - p.top - 8;
     else if (r.bottom > p.bottom) pane.scrollTop += r.bottom - p.bottom + 8;
   };
+  // Keep transient content (and focus) until its inputs change or the host
+  // clears it. Data shards are replaced as a unit, so compare by identity.
+  A.drawIfChanged = (el, inputs, draw) => {
+    const prev = el._drawn;
+    if (prev && prev.first === el.firstElementChild && prev.count === el.childElementCount &&
+        inputs.length === prev.inputs.length && inputs.every((x, i) => x === prev.inputs[i])) return prev.result;
+    const result = draw(el);
+    el._drawn = { inputs, result, first: el.firstElementChild, count: el.childElementCount };
+    return result;
+  };
+  A.selectRow = (list, index) => {
+    const prev = list.querySelector('[aria-current]');
+    const next = index < 0 ? null : list.children[index];
+    if (prev !== next) {
+      prev?.removeAttribute('aria-current');
+      next?.setAttribute('aria-current', 'true');
+    }
+    A.reveal(list.closest('.pane'), next);
+  };
   A.plural = (n, one, many) => `${A.n(n)} ${n === 1 ? one : many || one + 's'}`;
   A.LEVELS = ['Archetype', 'Pattern', 'Component', 'Unclassified'];
   A.LEVELS_PL = ['Archetypes', 'Patterns', 'Components', 'Unclassified'];
@@ -2521,16 +2540,20 @@ if (window.DPD) location.reload();
     rows.sort(C.order === 'a-to-z' ? (a, b) => a.name.localeCompare(b.name) : C.order === 'least-agreement' ? (a, b) => ag(a) - ag(b) || b.screens - a.screens : (a, b) => b.screens - a.screens || a.name.localeCompare(b.name));
     return rows;
   }
-  function paintList() {
-    const box = root().querySelector('.cblist');
+  function drawList(list) {
     const rows = listRows();
     A.counts('codebook', { entries: A.plural(rows.length, 'entry', 'entries'), ...Object.fromEntries(['empty', 'thin', 'split'].map((k) => ['health ' + k, D.book.filter((b) => health(b).some(([x]) => x === k)).length])) });
     const max = Math.max(1, ...D.book.map((b) => b.screens));
-    box.querySelector('.cbrows').innerHTML = rows.map((b) => `<li${b.id === C.entry ? ' aria-current="true"' : ''}><button data-act="cb-open" data-e="${esc(b.id)}">
+    list.innerHTML = rows.map((b) => `<li><button data-act="cb-open" data-e="${esc(b.id)}">
       <span class="lv" data-l="${b.level}"></span><span class="cbn">${esc(b.name)}</span>
       ${health(b).map(([k, l]) => `<span class="hc" data-h="${k}">${l}</span>`).join('')}
       <span class="cbc">${b.screens ? A.n(b.screens) : ''}</span><span class="cbb"><i style="width:${((b.screens / max) * 100).toFixed(1)}%" data-l="${b.level}"></i></span></button></li>`).join('') || `<li class="empty">No entry matches.</li>`;
-    A.reveal(box, box.querySelector('[aria-current]'));
+    return rows;
+  }
+  function paintList() {
+    const list = root().querySelector('.cbrows');
+    const rows = A.drawIfChanged(list, [D.book, D.agree, C.search, C.level, C.health, C.order], drawList);
+    A.selectRow(list, rows.findIndex((b) => b.id === C.entry));
   }
 
   // ---- one entry
@@ -2779,16 +2802,25 @@ if (window.DPD) location.reload();
     const key = { 'most-often': (x) => -x.r[1], 'most-screens': (x) => -x.r[2], largest: (x) => -A.qSize(x.q) * 1000 - x.r[1] }[T.order];
     return rows.sort((a, b) => key(a) - key(b));
   }
-  function repeats(el) {
+  function drawRepeats(list) {
     const rows = repRows();
+    A.counts('trees', { repeats: A.plural(rows.length, 'repeated subtree') });
+    list.innerHTML = rows.map(({ r, i, q }) => `<li><button data-act="tr-rep" data-r="${i}">${A.miniTree(q)}<span class="rc"><b>${r[1]}</b><span class="faint">on ${r[2]}</span></span></button></li>`).join('') || '<li class="empty pad">No repeated subtree has that entry.</li>';
+    return rows;
+  }
+  function repeats(el) {
+    const list = el.querySelector('.reps');
+    const rows = A.drawIfChanged(list, [D.trees.rep, D.book, D.core, T.search, T.order], drawRepeats);
     const cur = D.trees.rep[T.repeat] ? T.repeat : rows[0]?.i ?? 0;
     const r = D.trees.rep[cur];
-    A.counts('trees', { repeats: A.plural(rows.length, 'repeated subtree') });
-    el.querySelector('.reps').innerHTML = rows.map(({ r, i, q }) => `<li${i === cur ? ' aria-current="true"' : ''}><button data-act="tr-rep" data-r="${i}">${A.miniTree(q)}<span class="rc"><b>${r[1]}</b><span class="faint">on ${r[2]}</span></span></button></li>`).join('') || '<li class="empty pad">No repeated subtree has that entry.</li>';
-    A.reveal(el.querySelector('.replist'), el.querySelector('.reps [aria-current]'));
+    A.selectRow(list, rows.findIndex(({ i }) => i === cur));
     T.repeat = cur;
     const box = el.querySelector('.repdetail');
-    if (r && box.dataset.r !== String(cur)) { box.dataset.r = cur; repDetail(box, r, cur); }
+    A.drawIfChanged(box, [cur, r, D.trees, D.labels, D.book, D.core], () => {
+      if (!r) { delete box.dataset.r; box.replaceChildren(); return; }
+      box.dataset.r = cur;
+      repDetail(box, r, cur);
+    });
   }
   function repDetail(box, r, i) {
     const q = A.q(r[3]);
@@ -3239,15 +3271,22 @@ if (window.DPD) location.reload();
     rows.sort(P.order === 'most-screens' ? (a, b) => b[5] - a[5] || b[6].length - a[6].length : P.order === 'most-reports' ? (a, b) => b[6].length - a[6].length : (a, b) => b[0] - a[0]);
     return rows;
   }
-  function proposals() {
+  function drawProposals(list) {
     const el = A.part('proposals');
     const rows = propRows();
     const cnt = { 'state all': D.props.length, groups: A.plural(rows.length, 'group') };
     for (const g of D.props) cnt['state ' + g[3]] = (cnt['state ' + g[3]] || 0) + 1;
     A.counts('proposals', cnt);
     for (const b of el.querySelectorAll('[data-marble-do^="set state="]')) b.toggleAttribute('data-off', !cnt['state ' + b.dataset.marbleDo.slice(10)]);
-    el.querySelector('.prows').innerHTML = rows.slice(0, 400).map((g) => `<li${String(g[0]) === String(P.proposal) ? ' aria-current="true"' : ''}><button data-act="pp-open" data-p="${g[0]}"><b>${esc(g[1])}</b><span class="small muted">${esc(g[2])}</span><span class="small faint">${A.plural(g[6].length, 'report')} on ${A.plural(g[5], 'screen')}</span></button></li>`).join('') + (rows.length > 400 ? `<li class="faint small pad">${A.n(rows.length - 400)} more; narrow the search to see them.</li>` : '') || '<li class="empty pad">No proposal matches.</li>';
-    A.reveal(el.querySelector('.plistpane'), el.querySelector('.prows [aria-current]'));
+    const shown = rows.slice(0, 400);
+    list.innerHTML = shown.map((g) => `<li><button data-act="pp-open" data-p="${g[0]}"><b>${esc(g[1])}</b><span class="small muted">${esc(g[2])}</span><span class="small faint">${A.plural(g[6].length, 'report')} on ${A.plural(g[5], 'screen')}</span></button></li>`).join('') + (rows.length > 400 ? `<li class="faint small pad">${A.n(rows.length - 400)} more; narrow the search to see them.</li>` : '') || '<li class="empty pad">No proposal matches.</li>';
+    return shown;
+  }
+  function proposals() {
+    const el = A.part('proposals');
+    const list = el.querySelector('.prows');
+    const rows = A.drawIfChanged(list, [D.props, P.state, P.search, P.order], drawProposals);
+    A.selectRow(list, rows.findIndex((g) => String(g[0]) === String(P.proposal)));
     detail(el.querySelector('.pdetail'), D.props.find((g) => String(g[0]) === String(P.proposal)) || rows[0]);
   }
   function detail(box, g) {
