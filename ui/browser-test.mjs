@@ -518,6 +518,21 @@ test(
           .first()
           .getByText(/2 occurrences/)
           .waitFor()
+
+        // A dropped capture should retry on the next region, even at the same URL.
+        currentGraph = graph
+        const capture = url + '/screens/' + image + '.jpg'
+        await tab.route(capture, (route) => route.abort(), { times: 1 })
+        await tab.goto(url + '/?retry#graphs/2')
+        await inspector.getByText('Capture unavailable').waitFor()
+        const [retry] = await Promise.all([
+          tab.waitForResponse(capture),
+          picker.press('ArrowDown'),
+        ])
+        assert.ok(retry.ok())
+        await find('.graphSource image').waitFor()
+        assert.equal(await picker.inputValue(), 'n1')
+        assert.ok(await picker.evaluate((el) => el === document.activeElement))
       },
     )
     await t.test('α cutoffs filter screens independently', async (t) => {

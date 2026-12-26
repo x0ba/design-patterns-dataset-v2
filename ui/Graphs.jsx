@@ -460,7 +460,8 @@ const Inspector = memo(function Inspector({
             className="graphSource"
             href={'#screen/' + source.id + '/' + node.index}
           >
-            <Capture screen={source} polygon={node.p} />
+            {/* Retry a failed snapshot on region changes without replacing the picker. */}
+            <Capture key={node.id} screen={source} polygon={node.p} />
             <span className="flex">
               {sourceName(source)} <Icon name="ArrowUpRight" />
             </span>
