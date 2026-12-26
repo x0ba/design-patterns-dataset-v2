@@ -37,7 +37,7 @@ function components(s, l) {
       .map((x) => x.id),
   )
 }
-export function references(s, l, changes, screens, exclude = []) {
+export function references(s, l, changes, screens, exclude = [], loadVotes) {
   const blocked = new Set(
     [
       s.repo,
@@ -55,6 +55,7 @@ export function references(s, l, changes, screens, exclude = []) {
     Math.max(1, new Set([...a, ...b]).size)
   for (const other of screens) {
     if (blocked.has(repository(other.repo)) || other.image === s.image) continue
+    let rated
     for (const candidate of other.labels) {
       if (
         candidate.id !== l.id ||
@@ -66,6 +67,9 @@ export function references(s, l, changes, screens, exclude = []) {
         .filter(([key, vs]) => equal(vs, candidate.attrs[key]))
         .map(([k]) => k)
       if (!matches.length) continue
+      // Load votes once per matching screen, leaving the shared picker intact.
+      if (loadVotes && other.origin === 'consensus') rated ??= loadVotes(other)
+      const region = rated ? rated.labels[candidate.index] : candidate
       const shared = Object.keys(l.attrs).filter(
         (k) =>
           !Object.hasOwn(changes, k) && equal(l.attrs[k], candidate.attrs[k]),
@@ -81,7 +85,7 @@ export function references(s, l, changes, screens, exclude = []) {
         matches.reduce(
           (a, k) =>
             a +
-            candidate.votes.filter((v) => equal(v[k], candidate.attrs[k]))
+            region.votes.filter((v) => equal(v[k], candidate.attrs[k]))
               .length /
               3,
           0,
@@ -103,7 +107,7 @@ export function references(s, l, changes, screens, exclude = []) {
         setup: other.setup,
         image: other.image,
         origin: other.origin,
-        region: { ...candidate, entry: undefined },
+        region: { ...region, entry: undefined },
         matches,
         shared,
         composition,
@@ -209,7 +213,14 @@ export function specification(input, data, inspect = false) {
     ) && !locks.some((k) => allow.includes(k) || !l.attrs[k]),
     'Only known, unchanged properties can be locked. A lock cannot be dependent.',
   )
-  const refs = references(s, l, changes, corpusData.screens, exclude)
+  const refs = references(
+    s,
+    l,
+    changes,
+    corpusData.screens,
+    exclude,
+    corpusData.loadVotes,
+  )
   if (inspect) return refs
   const hard = Object.keys(l.attrs).filter(
     (k) =>

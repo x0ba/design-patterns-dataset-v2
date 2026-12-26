@@ -4,7 +4,7 @@ import fs from 'node:fs'
 import { tmpdir } from 'node:os'
 import { agreement } from './agreement.mjs'
 process.env.ATLAS_DATA = fs.mkdtempSync(tmpdir() + '/atlas-design-')
-const { book, db, run, one, get, set, json, hash, dir, tx } =
+const { book, db, run, one, get, set, json, hash, dir, tx, retainedLabels } =
   await import('./db.mjs')
 const { corpus, audit } = await import('./counterfactual/corpus.mjs')
 const { readRun, specification, matrix } =
@@ -14,7 +14,7 @@ const { submit, generate, records, cancel, nextDesignJob } =
 const { context } = await import('./counterfactual/agent.mjs')
 const { validatePatch } = await import('./counterfactual/render.mjs')
 const { measure, verify } = await import('./counterfactual/verify.mjs')
-const { action } = await import('./counterfactual/api.mjs')
+const { action, designIndex } = await import('./counterfactual/api.mjs')
 test.after(() => {
   db.close()
   fs.rmSync(dir, { recursive: true })
@@ -73,6 +73,12 @@ const input = {
   screen: 1,
   instance: corpus(true).screens[0].labels[0].instance,
   changes: { style: ['Filled'] },
+}
+function pickerIndex() {
+  const labels = new Map(
+    retainedLabels().map((s) => [s.id, JSON.parse(s.labels)]),
+  )
+  return designIndex(labels)
 }
 test('replay inputs stay tied to the capture even after later setup attempts', async () => {
   const { freezeInputs, bindInputs, readInputs } =
@@ -161,6 +167,25 @@ test('retrieval excludes source and held repositories, incompatible books and du
     0,
   )
   assert.throws(() => specification({ ...input, references: ['fake'] }))
+})
+test('indexed examples rank with consensus votes without mutating the picker', () => {
+  const index = pickerIndex()
+  const loaded = []
+  const { loadVotes } = index.examples
+  index.examples.loadVotes = (s) => {
+    loaded.push(s.id)
+    return loadVotes(s)
+  }
+  const examples = (b) => action('/cf/examples', b, index)
+  const refs = examples(input)
+  assert.deepEqual(loaded, [2, 5])
+  assert.deepEqual(refs, specification(input, undefined, true))
+  assert.equal(refs[0].confidence, 2 / 3)
+  assert.equal(refs[0].region.votes.length, 3)
+  assert.deepEqual(examples({ ...input, exclude: ['b/site'] }), [])
+  assert.throws(() => examples({ ...input, instance: 'stale' }), /revision/)
+  assert.deepEqual(examples(input), refs)
+  assert.ok(index.available.every((s) => s.labels.every((l) => !l.votes.length)))
 })
 test('revision-bound instances, locks, multi-select validity and matrix atomicity', () => {
   assert.throws(() => specification({ ...input, locks: ['style'] }))
@@ -383,6 +408,23 @@ test('model path repairs a failed target, recodes without target leakage, branch
     changes: { style: ['Outlined'] },
   }
   assert.throws(() => specification({ ...child, screen: 2 }))
+  db.exec('savepoint historical')
+  try {
+    run(
+      "insert into edits(screen,labels,version) values(1,'[]',?)",
+      get('version'),
+    )
+    const index = pickerIndex()
+    assert.ok(!index.available.some((s) => s.id === child.screen))
+    const request = { ...child, changes: input.changes }
+    assert.deepEqual(
+      action('/cf/examples', request, index),
+      specification(request, undefined, true),
+    )
+    assert.throws(() => action('/cf/examples', input, index), /revision/)
+  } finally {
+    db.exec('rollback to historical; release historical')
+  }
   const { ids } = tx(() =>
     submit({
       ...child,

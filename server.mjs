@@ -182,6 +182,9 @@ function screenIndex(cache) {
   }
   return (cache.index = { screens, active })
 }
+function designIndex(cache) {
+  return (cache.design ??= design.designIndex(screenIndex(cache).active))
+}
 function state(cache) {
   const { screens } = screenIndex(cache)
   const usage = one(
@@ -482,7 +485,11 @@ const server = http.createServer(async (req, res) => {
       if (path === '/ai/status') return send(await authStatus(JSON.parse(raw).provider))
       if (path === '/cf/preview') return send(await preview(JSON.parse(raw)))
       if (path.startsWith('/cf/')) {
-        const result = tx(() => design.action(path, JSON.parse(raw)))
+        const result = tx(() => {
+          const body = JSON.parse(raw)
+          const index = path === '/cf/examples' ? designIndex(snapshot()) : undefined
+          return design.action(path, body, index)
+        })
         // A successful exploration event only appends one analytics row.
         // Switching Design regions must not evict the entire dashboard.
         if (path === '/cf/event') explorationEvents++
@@ -508,10 +515,7 @@ const server = http.createServer(async (req, res) => {
     }
     if (path === '/cf/design') {
       const id = Number(u.searchParams.get('id'))
-      const load = cache => {
-        cache.design ??= design.designIndex(screenIndex(cache).active)
-        return design.design(id, cache.design)
-      }
+      const load = cache => design.design(id, designIndex(cache))
       if (!id) return await resource(path, load)
       return await send(load(snapshot()))
     }
