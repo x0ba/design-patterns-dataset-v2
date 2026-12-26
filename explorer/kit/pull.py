@@ -18,7 +18,7 @@
 # ATLAS_EXPLORER_WORK, default ~/.local/share/atlas-explorer.
 # Output: the folder "Design Patterns Dataset data" beside the explorer
 # document (it may be a link to somewhere outside the repo).
-import json, os, sys, time, http.cookiejar, urllib.request, urllib.error, urllib.parse
+import gzip, ipaddress, json, os, sys, time, http.cookiejar, urllib.request, urllib.error, urllib.parse
 import concurrent.futures as cf
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -51,6 +51,17 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
+def is_loopback(host):
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return host in ('localhost', 'localhost.')
+
+
+# Compressing thousands of responses costs more than it saves on loopback.
+REMOTE = not is_loopback(urllib.parse.urlparse(B).hostname)
+
+
 def unlock():
     code = os.environ.get('ATLAS_PASSCODE')
     local = urllib.parse.urlparse(B).hostname in ('127.0.0.1', 'localhost')
@@ -73,15 +84,30 @@ def unlock():
     return True
 
 
+def read_json_bytes(response):
+    encoding = response.headers.get('Content-Encoding', 'identity').strip().lower()
+    if encoding == 'identity':
+        return response.read()
+    if encoding != 'gzip':
+        raise ValueError('unsupported Content-Encoding: ' + encoding)
+    data = gzip.decompress(response.read())
+    if not data:
+        raise ValueError('empty gzip response')
+    return data
+
+
 def get(path, dest, again=False, alt=None):
     for p in (dest, alt):
         if not again and p and os.path.exists(p) and os.path.getsize(p) > 0:
             return 'skip'
+    is_json = dest.endswith('.json')
+    headers = {'Accept-Encoding': 'gzip'} if is_json and REMOTE else {}
     err = None
     for a in range(4):
         try:
-            with op.open(B + path, timeout=120) as r:
-                data = r.read()
+            req = urllib.request.Request(B + path, headers=headers)
+            with op.open(req, timeout=120) as r:
+                data = read_json_bytes(r) if is_json else r.read()
             tmp = dest + '.part'
             open(tmp, 'wb').write(data)
             os.replace(tmp, dest)
