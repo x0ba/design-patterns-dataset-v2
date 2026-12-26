@@ -11,6 +11,7 @@ import {
 import { tmpdir } from 'node:os'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
+import { Writable } from 'node:stream'
 import { setTimeout as wait } from 'node:timers/promises'
 
 process.env.ATLAS_DATA = mkdtempSync(tmpdir() + '/proposal-test-')
@@ -68,6 +69,30 @@ const dim = { key: 'appearance', name: 'Appearance', sel: 'one' }
 const attrs = (value) => ({ appearance: [value] })
 const active = (screen) =>
   JSON.parse(retainedLabels().find((s) => s.id === screen).labels)
+
+test('a slow export destination buffers at most one codebook at a time', async () => {
+  const { writeDataset } = await import('./transfer.mjs')
+  db.exec('savepoint slow_export')
+  try {
+    for (let i = 0; i < 4; i++)
+      run('insert into books values(?,?)', 'test-' + i, json(['x'.repeat(100000)]))
+    let written = 0
+    const sink = new Writable({
+      highWaterMark: 1,
+      write(chunk, _, done) {
+        written++
+        setImmediate(() => {
+          assert.equal(this.writableLength, chunk.length)
+          done()
+        })
+      },
+    })
+    await writeDataset(assert.fail, sink)
+    assert.equal(written, one('select count(*) n from books').n)
+  } finally {
+    db.exec('rollback to slow_export; release slow_export')
+  }
+})
 
 test('cross-screen groups, acceptance sweep, independent values, later matches and human overrides', async () => {
   const a = add(1, 'Home logo link'),
@@ -347,6 +372,13 @@ else throw Error('unexpected request')
     .trim()
     .split('\n')
     .map(JSON.parse)
+  const versions = db.prepare('select version from books').all()
+  assert.ok(versions.length > 1)
+  assert.deepEqual(
+    exported.slice(0, versions.length),
+    versions.map(({ version }) => ({ version, entries: book(version) })),
+  )
+  assert.ok(exported.slice(versions.length).every((s) => s.id && s.jpeg))
   assert.deepEqual(exported.find((s) => s.id === 102).labels, screen.labels)
   const edit = { id: 102, revision: 0, labels: [] }
   assert.match((await api('edit', edit)).error, /Proposal labels changed/)

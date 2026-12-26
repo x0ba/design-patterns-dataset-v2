@@ -18,7 +18,7 @@ import { grouped, review, queueMatching, recordReports } from './proposals.mjs'
 import { applyCodings } from './proposal-labels.mjs'
 import http from 'node:http'
 import { pipeline } from 'node:stream/promises'
-import { exportBatch, importBatch } from './transfer.mjs'
+import { exportBatch, importBatch, writeDataset } from './transfer.mjs'
 import fs from 'node:fs'
 import { setImmediate as yieldToRequests } from 'node:timers/promises'
 import {
@@ -545,37 +545,7 @@ const server = http.createServer(async (req, res) => {
     if (path === '/export') {
       res.setHeader('Content-Type', 'application/x-ndjson')
       res.setHeader('Content-Disposition', 'attachment; filename=atlas.jsonl')
-      for (const row of all('select version from books'))
-        res.write(json({ ...row, entries: book(row.version) }) + '\n')
-      for (const { id } of all(
-        'select id from eligible_screens where repo not in (select repo from excluded)',
-      )) {
-        const s = screen(id)
-        if (res.destroyed) return
-        if (
-          !res.write(
-            json({
-              ...s,
-              width: 1280,
-              height: 800,
-              jpeg: fs.readFileSync(
-                dir + '/screens/' + s.image + '.jpg',
-                'base64',
-              ),
-            }) + '\n',
-          )
-        )
-          await new Promise((resolve) => {
-            const done = () => {
-              res.off('close', done)
-              res.off('drain', done)
-              resolve()
-            }
-            res.once('drain', done)
-            res.once('close', done)
-          })
-      }
-      return res.end()
+      return await writeDataset(screen, res)
     }
     const file = path === '/' ? '/index.html' : path
     const asset = /^\/_next\/static\/(?:[a-zA-Z0-9_-]+\/)+[a-zA-Z0-9_.-]+\.(js|css|woff2?)$/.exec(file)
