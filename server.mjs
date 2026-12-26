@@ -18,7 +18,7 @@ import { grouped, review, queueMatching, recordReports } from './proposals.mjs'
 import { applyCodings } from './proposal-labels.mjs'
 import http from 'node:http'
 import { pipeline } from 'node:stream/promises'
-import { exportBatch, importBatch } from './transfer.mjs'
+import { exportBatch, importBatch, writeDataset } from './transfer.mjs'
 import fs from 'node:fs'
 import { setImmediate as yieldToRequests } from 'node:timers/promises'
 import {
@@ -131,28 +131,6 @@ function screen(id) {
   }))
   return s
 }
-// Let the client pace the whole download, including historical codebooks.
-// Fetch one version at a time without holding a SQLite cursor across yields.
-async function* exportLines() {
-  for (const { version } of all('select version from books')) {
-    const { entries } = one(
-      'select json(entries) entries from books where version=?',
-      version,
-    )
-    yield '{"version":' + json(version) + ',"entries":' + entries + '}\n'
-  }
-  for (const { id } of all(
-    'select id from eligible_screens where repo not in (select repo from excluded)',
-  )) {
-    const s = screen(id)
-    const jpeg = await fs.promises.readFile(
-      dir + '/screens/' + s.image + '.jpg',
-      'base64',
-    )
-    yield json({ ...s, width: 1280, height: 800, jpeg }) + '\n'
-  }
-}
-
 // total_changes covers this connection (including workers); data_version
 // covers commits by other processes. Keep only the current dataset snapshot.
 let cached = {}, explorationEvents = 0
@@ -567,7 +545,7 @@ const server = http.createServer(async (req, res) => {
     if (path === '/export') {
       res.setHeader('Content-Type', 'application/x-ndjson')
       res.setHeader('Content-Disposition', 'attachment; filename=atlas.jsonl')
-      return await pipeline(exportLines(), res)
+      return await writeDataset(screen, res)
     }
     const file = path === '/' ? '/index.html' : path
     const asset = /^\/_next\/static\/(?:[a-zA-Z0-9_-]+\/)+[a-zA-Z0-9_.-]+\.(js|css|woff2?)$/.exec(file)
