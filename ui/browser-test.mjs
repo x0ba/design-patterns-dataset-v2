@@ -818,6 +818,44 @@ test(
       await tab.getByText('Reset', { exact: true }).click()
       assert.deepEqual(await shown(), [1, 2, 3, 4, 5, 6, 7])
     })
+    await t.test('screen search respects sort, filters and refreshed rows', async (t) => {
+      const tab = await browser.newPage()
+      t.after(() => tab.close())
+      tab.setDefaultTimeout(5000)
+      await tab.clock.install()
+      let title = 'CAFÉ'
+      await tab.route('**/state', async (route) => {
+        const state = await (await route.fetch()).json()
+        state.screens.find((s) => s.id === 1).title = title
+        await route.fulfill({ json: state })
+      })
+      await unlock(tab)
+      const search = tab.locator('.criteria input')
+      const rows = tab.locator('.rowList button')
+      const ids = () => rows.locator('.mono:first-child').allInnerTexts()
+      await search.fill('#1')
+      assert.match(await rows.innerText(), /CAFÉ/)
+      await search.fill('ture')
+      assert.deepEqual(await ids(), ['2', '1'])
+      await tab.locator('.sortRow button[title="ID"]').click()
+      assert.deepEqual(await ids(), ['1', '2'])
+      // Narrow across the source/title boundary, then backspace.
+      await search.fill('  TURE café  ')
+      assert.match(await rows.innerText(), /CAFÉ/)
+      await search.fill('ture')
+      assert.deepEqual(await ids(), ['1', '2'])
+      const status = tab.getByLabel('Status', { exact: true })
+      await status.selectOption('Pending')
+      await tab.getByText('No matching screens').waitFor()
+      await status.selectOption('Rated')
+      await search.fill('ture café')
+      assert.match(await rows.innerText(), /CAFÉ/)
+      title = 'Renamed'
+      await tab.clock.fastForward(5100)
+      await tab.getByText('No matching screens').waitFor()
+      await search.fill('rename')
+      assert.match(await rows.innerText(), /Renamed/)
+    })
     await t.test('touch filters and editor gestures at 320px', async (t) => {
       const phone = await browser.newPage({
         viewport: { width: 320, height: 640 },
