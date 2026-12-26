@@ -14,7 +14,7 @@ const { submit, generate, records, cancel, nextDesignJob } =
 const { context } = await import('./counterfactual/agent.mjs')
 const { validatePatch } = await import('./counterfactual/render.mjs')
 const { measure, verify } = await import('./counterfactual/verify.mjs')
-const { action, designIndex } = await import('./counterfactual/api.mjs')
+const { action } = await import('./counterfactual/api.mjs')
 test.after(() => {
   db.close()
   fs.rmSync(dir, { recursive: true })
@@ -73,12 +73,6 @@ const input = {
   screen: 1,
   instance: corpus(true).screens[0].labels[0].instance,
   changes: { style: ['Filled'] },
-}
-function pickerIndex() {
-  const labels = new Map(
-    retainedLabels().map((s) => [s.id, JSON.parse(s.labels)]),
-  )
-  return designIndex(labels)
 }
 test('replay inputs stay tied to the capture even after later setup attempts', async () => {
   const { freezeInputs, bindInputs, readInputs } =
@@ -168,8 +162,15 @@ test('retrieval excludes source and held repositories, incompatible books and du
   )
   assert.throws(() => specification({ ...input, references: ['fake'] }))
 })
-test('indexed examples rank with consensus votes without mutating the picker', () => {
-  const index = pickerIndex()
+async function pickerIndex() {
+  const { designIndex } = await import('./counterfactual/api.mjs')
+  const labels = new Map(
+    retainedLabels().map((s) => [s.id, JSON.parse(s.labels)]),
+  )
+  return designIndex(labels)
+}
+test('indexed examples rank with consensus votes without mutating the picker', async () => {
+  const index = await pickerIndex()
   const loaded = []
   const { loadVotes } = index.examples
   index.examples.loadVotes = (s) => {
@@ -414,7 +415,7 @@ test('model path repairs a failed target, recodes without target leakage, branch
       "insert into edits(screen,labels,version) values(1,'[]',?)",
       get('version'),
     )
-    const index = pickerIndex()
+    const index = await pickerIndex()
     assert.ok(!index.available.some((s) => s.id === child.screen))
     const request = { ...child, changes: input.changes }
     assert.deepEqual(
