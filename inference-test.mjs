@@ -171,7 +171,7 @@ test('typed subtrees count occurrences and distinct screens, including nested mu
 
 test('batch keeps all screens, patterns follow eligibility and current revisions', async (t) => {
   process.env.ATLAS_DATA = mkdtempSync(tmpdir() + '/graph-test-')
-  const { db, dir, run, json } = await import('./db.mjs')
+  const { db, dir, run, json, updateBook } = await import('./db.mjs')
   const { batch, recurringPatterns, screenGraph } = await import('./graphs.mjs')
   t.after(() => {
     db.close()
@@ -196,6 +196,14 @@ test('batch keeps all screens, patterns follow eligibility and current revisions
   assert.equal(screenGraph(2).nodes.length, 4)
   assert.equal((await recurringPatterns())[0].count, 3)
   assert.throws(() => screenGraph(99), /Unknown screen/)
+
+  const entry = { id: 'addition-1', name: 'Saved card', level: 'component', dims: [] }
+  run('insert into edits(screen,labels) values(1,?)', json([box(entry.id, 0, 0)]))
+  assert.equal(screenGraph(1).nodes[0].name, 'Unknown')
+  run("insert into proposals(state,entry) values('accepted',?)", json(entry))
+  updateBook()
+  assert.equal(screenGraph(1).nodes[0].name, entry.name)
+  assert.equal(screenGraph(1).nodes[0].level, entry.level)
 })
 
 test('graphs CLI emits JSON and JSONL while importing stays silent', (t) => {

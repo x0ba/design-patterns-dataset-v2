@@ -4,23 +4,34 @@ import { codings, db, relations } from './db.mjs'
 import { applyCodings } from './proposal-labels.mjs'
 import { inferGraph, patterns, patternIndex } from './inference.mjs'
 
+// Explorer refreshes request one graph per screen. Immutable codebook
+// versions let all readers of the same snapshot share a compact lookup.
+let cached
+function graphCatalog(reader) {
+  const { version } = reader
+    .prepare("select value version from settings where key='version'")
+    .get()
+  if (cached?.version === version) return cached.catalog
+  const { entries } = reader
+    .prepare('select entries from books where version=?')
+    .get(version)
+  const catalog = new Map(
+    JSON.parse(entries).map(({ id, name, level }) => [
+      id,
+      { name, level, relations: relations.get(id) },
+    ]),
+  )
+  cached = { version, catalog }
+  return catalog
+}
+
 // A separate read transaction keeps the catalog, codings and streamed
 // screens consistent across event-loop yields without blocking WAL writers.
 function* generate(id, eligibleOnly = false) {
   const reader = new DatabaseSync(db.location(), { readOnly: true })
   try {
     reader.exec('begin')
-    const { entries } = reader
-      .prepare(
-        "select entries from books where version=(select value from settings where key='version')",
-      )
-      .get()
-    const catalog = new Map(
-      JSON.parse(entries).map((e) => [
-        e.id,
-        { ...e, relations: relations.get(e.id) },
-      ]),
-    )
+    const catalog = graphCatalog(reader)
     const reports = Map.groupBy(codings(id, reader), (r) => r.screen)
     const rows = reader
       .prepare(
