@@ -3,7 +3,7 @@ import Batch from '../Batch'
 import Feedback from '../Feedback'
 import Pipeline from '../Pipeline'
 import Agreement from '../Agreement'
-import Design from '../Design'
+import Design, { designPath } from '../Design'
 import Proposals from '../Proposals'
 import Head from 'next/head'
 import {
@@ -42,7 +42,7 @@ const sections = [
 function prepare(hash, requested) {
   const [route, id] = hash.split('/')
   const path = {
-    design: 'cf/design?id=' + (+id || 0),
+    design: designPath(id),
     screen: 'screen?id=' + Number(id),
     codebook: 'labels?evidence=1&compact=1',
     proposals: 'proposals',
