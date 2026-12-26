@@ -266,6 +266,7 @@ console.log(JSON.stringify({type:'result',modelUsage:{'claude-opus-5-5':{}},resu
     env: {
       ...process.env,
       PORT: '0',
+      ATLAS_WORKERS_PER_QUEUE: undefined,
       UI_ONLY: '',
       PATH: dir + '/bin:' + process.env.PATH,
     },
@@ -357,6 +358,15 @@ else throw Error('unexpected request')
   assert.deepEqual((await api('screen?id=102')).labels, [])
   assert.deepEqual(await api('graph?id=102'), { screen: 102, nodes: [], edges: [] })
   assert.deepEqual((await examples()).labels, [])
+})
+
+test('per-queue caps never raise the normal concurrency', async () => {
+  const { workerCounts } = await import('./worker.mjs')
+  assert.deepEqual(workerCounts('5'), { capture: 2, proposal: 5, rate: 3 })
+  assert.deepEqual(workerCounts('1'), { capture: 1, proposal: 1, rate: 1 })
+  assert.deepEqual(workerCounts('2'), { capture: 2, proposal: 2, rate: 2 })
+  for (const value of ['0', '6', '1.2', 'bad'])
+    assert.throws(() => workerCounts(value), /ATLAS_WORKERS_PER_QUEUE/)
 })
 
 test('five proposal acceptances run together and the sixth waits for a slot', async (t) => {

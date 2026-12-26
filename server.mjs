@@ -37,7 +37,7 @@ import {
 import { webBatch, catalog, curatedSources } from './web.mjs'
 import { batch } from './collect.mjs'
 import { defaultTopics } from './discovery.mjs'
-import { start, loop } from './worker.mjs'
+import { start } from './worker.mjs'
 import { approveScreen } from './quality.mjs'
 import { models, selection, chooseModel, authStatus, quotaKey } from './ai.mjs'
 import { rate } from './rate.mjs'
@@ -599,11 +599,7 @@ const server = http.createServer(async (req, res) => {
 server.listen(port, '127.0.0.1', () => {
   console.log('http://127.0.0.1:' + server.address().port)
   if (!process.env.UI_ONLY) designWorker()
-  if (!process.env.UI_ONLY && !process.env.CF_ONLY) {
-    start(rate)
-    loop('rate', rate)
-    loop('rate', rate)
-  }
+  if (!process.env.UI_ONLY && !process.env.CF_ONLY) start(rate)
   // Build the shared landing data while the browser is opening. Reads
   // still go through authorize and retry on demand if warming fails.
   prepare('/state', state).catch(() => {})

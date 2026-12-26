@@ -10,7 +10,13 @@ import { nextCapture } from './discovery.mjs'
 import { get, set, run, one, all, tx } from './db.mjs'
 import { discover, capture, recoverSetups } from './collect.mjs'
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
-const proposalConcurrency = 5
+// Cap each queue separately so a long capture cannot stall unrelated work.
+export function workerCounts(limit = process.env.ATLAS_WORKERS_PER_QUEUE) {
+  if (limit !== undefined && !/^[1-5]$/.test(limit))
+    throw Error('ATLAS_WORKERS_PER_QUEUE must be an integer from 1 to 5')
+  const cap = Number(limit ?? 5)
+  return { capture: Math.min(2, cap), proposal: cap, rate: Math.min(3, cap) }
+}
 
 function nextJob(kind) {
   const now = Date.now()
@@ -125,19 +131,19 @@ export async function loop(kind, handler) {
   }
 }
 export function start(rate) {
+  const counts = workerCounts()
   run("update jobs set stage='queued' where stage='running'")
   if (rate) recoverSetups()
   loop('discover', discover)
   loop('web', collectWeb)
-  loop('capture', capture)
-  loop('capture', capture)
+  for (let i = 0; i < counts.capture; i++) loop('capture', capture)
   if (rate) {
     queueMatching()
-    for (let i = 0; i < proposalConcurrency; i++)
+    for (let i = 0; i < counts.proposal; i++)
       loop('proposal', (j, payload, ask) => processProposal(payload, ask))
     loop('setup', capture)
     loop('assist', (j, _, ask) => assist(j, ask))
     loop('quality', (j, _, ask) => scoreScreen(j, ask))
-    loop('rate', rate)
+    for (let i = 0; i < counts.rate; i++) loop('rate', rate)
   }
 }
