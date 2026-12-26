@@ -13,14 +13,17 @@ async function request(path, data, signal, previous) {
       : {}),
   })
   if (res.status === 304 && previous) return previous
-  if (res.status === 401) location.reload()
+  if (res.status === 401) {
+    resetData()
+    location.reload()
+  }
   const value = await res.json()
   if (!res.ok) throw Error(value.error || res.statusText)
   if (
     data &&
     !['ai/status', 'cf/event', 'cf/examples', 'cf/preview'].includes(path)
   )
-    clearData()
+    resetData()
   return { etag: res.headers.get('ETag'), data: value }
 }
 export async function api(path, data, signal) {
@@ -33,30 +36,55 @@ export function readState(previous) {
 // Shared only within this page. A screen inspected in the list, agreement
 // view and editor is the same read. Never cache live Design job polling.
 const reads = new Map()
-export function clearData() {
+export const labelsPath = 'labels?evidence=1&compact=1'
+let generation = 0
+let lastReset = 0
+export function resetData() {
+  lastReset = ++generation
   reads.clear()
 }
-function read(url, force) {
+// A passive poll may only have changed job counts. Keep at most the Codebook
+// body for validation, never as a visible result or a pending request.
+export function clearData() {
+  const labels = reads.get(labelsPath)
+  const previous = labels?.result || labels?.previous
+  generation++
+  reads.clear()
+  if (previous?.etag) reads.set(labelsPath, { previous })
+}
+function read(url, force, fallback) {
   const hit = reads.get(url)
   if (hit?.pending) return hit.pending
-  if (!force && hit && Date.now() - hit.time < 5000)
+  if (!force && hit?.result && Date.now() - hit.time < 5000)
     return Promise.resolve(hit.result)
-  const entry = { result: hit?.result }
+  const previous = hit?.result || fallback || hit?.previous
+  const entry = url === labelsPath ? { previous } : { result: previous }
   reads.delete(url)
   reads.set(url, entry)
   if (reads.size > 24) reads.delete(reads.keys().next().value)
-  entry.pending = request(url, null, undefined, hit?.result)
+  entry.pending = request(url, null, undefined, previous)
     .then((result) => {
       entry.time = Date.now()
       entry.pending = null
-      return (entry.result =
-        result === hit?.result ? result : { ...result, url })
+      entry.previous = undefined
+      return (entry.result = result === previous ? result : { ...result, url })
     })
     .catch((e) => {
       if (reads.get(url) === entry) reads.delete(url)
       throw e
     })
   return entry.pending
+}
+// A slow download can span a poll without changing the mounted view's
+// revision. Revalidate that response before display. Never carry it over a reset.
+async function readLabels(force, signal) {
+  let previous
+  while (!signal.aborted) {
+    const start = generation
+    const result = await read(labelsPath, force, previous)
+    if (start === generation) return result
+    previous = start < lastReset ? undefined : result
+  }
 }
 export function canPreload() {
   const connection = navigator.connection
@@ -69,26 +97,32 @@ export function preload(url, requested = false) {
   if (url && (requested || canPreload())) return read(url).catch(() => {}) // Navigation retries failures.
 }
 export function useData(url, revision) {
-  const [result, set] = useState(() => reads.get(url)?.result || {})
+  const [result, set] = useState()
   const last = useRef()
   useEffect(() => {
     if (!url) return
     const controller = new AbortController()
     const live = /^cf\/(history|matrices|run)\?/.test(url)
+    const force = last.current === url
     const request = live
       ? api(url, null, controller.signal).then((data) => ({ url, data }))
-      : read(url, last.current === url)
+      : url === labelsPath
+        ? readLabels(force, controller.signal)
+        : read(url, force)
     last.current = url
     request
       .then((next) => {
-        if (!controller.signal.aborted) set(next)
+        if (!controller.signal.aborted)
+          set(url === labelsPath ? { ...next, revision } : next)
       })
       .catch((e) => {
-        if (!controller.signal.aborted) set({ url, error: e.message })
+        if (!controller.signal.aborted) set({ url, revision, error: e.message })
       })
     return () => controller.abort()
   }, [url, revision])
-  return result.url === url ? result : reads.get(url)?.result || {}
+  if (result && result.url === url)
+    return url === labelsPath && result.revision !== revision ? {} : result
+  return reads.get(url)?.result || {}
 }
 export function Icon({ name, size = 17 }) {
   return (
