@@ -72,7 +72,10 @@ function Summary({ stats: a, show }) {
   )
 }
 function Votes({ screen, entries, keys }) {
-  const { data, error } = useData('screen?id=' + screen.id, screen.edits)
+  const { data, error } = useData(
+    'screen?id=' + screen.id + '&compact=1',
+    JSON.stringify(screen),
+  )
   const [tab, setTab] = useState(0),
     [id, setId] = useState(null)
   const units = evidence(data?.report).map((u) => ({ ...u, id: u.number }))

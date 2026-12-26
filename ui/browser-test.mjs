@@ -101,6 +101,126 @@ test(
       await tab.getByLabel('Passcode').fill(passcode)
       await tab.getByRole('button', { name: 'Unlock' }).click()
     }
+    await t.test('compact evidence follows assisted and human revisions', async (t) => {
+      const tab = await browser.newPage()
+      t.after(async () => {
+        await tab.close()
+        db.exec(`delete from assisted where screen=2;
+          delete from edits where screen=2;
+          delete from quality where screen=2;
+          delete from screen_sources where screen=2`)
+      })
+      tab.setDefaultTimeout(5000)
+      await tab.clock.install()
+      const source = 'https://example.org/directions'
+      run('insert into screen_sources values(2,?)', json({ url: source }))
+      run(
+        "insert into quality(screen,job,state,details) values(2,1,'passed',?)",
+        json({ reason: 'Readable', extra: 'unused' }),
+      )
+      await unlock(tab)
+      await tab.locator('.evidenceTitle h2 a[href="' + source + '"]').waitFor()
+      const path = url + '/screen?id=2'
+      const compact = path + '&compact=1'
+      const initial = await tab.request.get(compact)
+      const data = await initial.json()
+      assert.deepEqual(data.quality, { details: { reason: 'Readable' } })
+      const { id, p } = form
+      assert.deepEqual(data.labels, [{ id, p }])
+      assert.deepEqual(data.report.consensus, data.labels)
+      assert.deepEqual(data.report.units, [
+        { votes: ['form', '∅', 'form'], indices: [0, null, 0] },
+      ])
+      assert.deepEqual(data.ratings, [
+        { rater: 1, labels: [{ p }] },
+        { rater: 2, labels: [] },
+        { rater: 3, labels: [{ p }] },
+      ])
+      const headers = { 'If-None-Match': initial.headers().etag }
+      assert.equal((await tab.request.get(compact, { headers })).status(), 304)
+      const full = await tab.request.get(path, { headers })
+      assert.deepEqual((await full.json()).labels, [form])
+
+      await tab.locator('a[href="#agreement"]').click()
+      await tab.locator('.inspect a[href="#screen/2/0"]').waitFor()
+      const refreshed = tab.waitForResponse(compact)
+      run("insert into assisted(id,screen,labels,created) values(7,2,'[]',100)")
+      await tab.clock.fastForward(5100)
+      await refreshed
+      await tab.locator('.inspect a[href="#screen/2/vote-0"]').waitFor()
+      const changed = await tab.request.get(compact, { headers })
+      assert.equal(changed.status(), 200)
+      assert.deepEqual((await changed.json()).labels, [])
+
+      run(
+        `insert into edits(id,screen,labels,note,created)
+         values(8,2,'[]','',200),(9,2,?,'Checked',300)`,
+        json([form]),
+      )
+      await tab.clock.fastForward(5100)
+      await tab.locator('.inspect a[href="#screen/2/0"]').waitFor()
+      await tab.locator('.navigation a[href="#screens"]').first().click()
+      await tab.getByRole('button', { name: 'History', exact: true }).click()
+      const panel = tab.locator('.votesPanel')
+      await panel.getByText('Checked').waitFor()
+      await panel.getByText('0 regions').waitFor()
+      await panel.getByText(/Assisted review 7/).waitFor()
+      const current = await (await tab.request.get(compact)).json()
+      assert.deepEqual(current.history, [
+        { id: 9, created: 300, note: 'Checked', labelCount: 1 },
+        { id: 8, created: 200, note: '', labelCount: 0 },
+      ])
+      assert.deepEqual(current.assisted, [{ id: 7, created: 100 }])
+    })
+    await t.test('inspector recovery on a throttled connection', async (t) => {
+      const tab = await browser.newPage()
+      const slow = Promise.withResolvers()
+      t.after(() => {
+        slow.resolve()
+        return tab.close()
+      })
+      tab.setDefaultTimeout(5000)
+      const first = url + '/screen?id=1'
+      const second = url + '/screen?id=2&compact=1'
+      await tab.route(second, async (route) => {
+        await slow.promise
+        await route.continue()
+      })
+      let attempts = 0
+      await tab.route(first + '&compact=1', async (route) => {
+        if (++attempts === 1) return route.abort('internetdisconnected')
+        // An older server ignores the compact flag and returns full reviews.
+        const full = await (await route.fetch({ url: first })).json()
+        full.history = [{ id: 10, labels: [form], created: 400 }]
+        await route.fulfill({ json: full })
+      })
+      await unlock(tab)
+      await tab.getByLabel('Loading screen 2 regions').waitFor()
+      const network = await tab.context().newCDPSession(tab)
+      await network.send('Network.emulateNetworkConditions', {
+        offline: false,
+        latency: 100,
+        downloadThroughput: 128 * 1024,
+        uploadThroughput: 64 * 1024,
+      })
+      const choose = (id) =>
+        tab.locator('.rowList button').filter({ hasText: 'Directions ' + id }).click()
+      await choose(1)
+      await tab.locator('.evidencePane [role=alert]').waitFor()
+      const late = tab.waitForResponse(second)
+      slow.resolve()
+      await (await late).finished()
+      await tab.locator('.evidencePane [role=alert]').waitFor()
+      await choose(2)
+      await tab.locator('.evidencePane a[href="#screen/2/0"]').first().waitFor()
+      await choose(1)
+      await tab.getByRole('button', { name: 'History', exact: true }).click()
+      await tab.locator('.votesPanel').getByText('1 region').waitFor()
+      const editor = tab.waitForResponse(first)
+      await tab.getByRole('link', { name: 'Open editor' }).click()
+      assert.deepEqual((await (await editor).json()).labels, [form])
+      await tab.locator('.classification').waitFor()
+    })
     await t.test(
       'documentation link includes unrated imports missing from the server catalog',
       async (t) => {
@@ -120,7 +240,7 @@ test(
           })
           await route.fulfill({ json: state })
         })
-        await tab.route('**/screen?id=2', async (route) => {
+        await tab.route(/\/screen\?id=2(?:&compact=1)?$/, async (route) => {
           const screen = await (await route.fetch()).json()
           await route.fulfill({
             json: {
@@ -675,6 +795,8 @@ test(
       await filters.tap()
       await phone.locator('.rowList button').first().tap()
       await phone.getByRole('link', { name: 'Open editor' }).tap()
+      // Opening the editor replaces the loading canvas after the full read.
+      await phone.getByRole('group', { name: 'Drawing tools' }).waitFor()
       const canvas = phone.locator('.stage svg')
       const action = () =>
         canvas.evaluate((el) => getComputedStyle(el).touchAction)

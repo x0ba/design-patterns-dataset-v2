@@ -159,7 +159,7 @@ export default function Screens({
   )
   const screen = rows[cursor]
   const { data, error } = useData(
-    screen && 'screen?id=' + screen.id,
+    screen && 'screen?id=' + screen.id + '&compact=1',
     JSON.stringify(screen),
   )
   const units = useMemo(() => evidence(data?.report), [data])
@@ -554,7 +554,7 @@ export default function Screens({
                           Review {r.id} · {stamp(r.created)}
                         </strong>
                         <br />
-                        {r.note || count(r.labels.length, 'region')}
+                        {r.note || count(r.labelCount ?? r.labels.length, 'region')}
                       </p>
                     ))}
                     {data.assisted.map((r) => (
