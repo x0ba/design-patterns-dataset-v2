@@ -347,6 +347,13 @@ else throw Error('unexpected request')
     .trim()
     .split('\n')
     .map(JSON.parse)
+  const versions = db.prepare('select version from books').all()
+  assert.ok(versions.length > 1)
+  assert.deepEqual(
+    exported.slice(0, versions.length),
+    versions.map(({ version }) => ({ version, entries: book(version) })),
+  )
+  assert.ok(exported.slice(versions.length).every((s) => s.id && s.jpeg))
   assert.deepEqual(exported.find((s) => s.id === 102).labels, screen.labels)
   const edit = { id: 102, revision: 0, labels: [] }
   assert.match((await api('edit', edit)).error, /Proposal labels changed/)
