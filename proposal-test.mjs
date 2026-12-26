@@ -14,7 +14,7 @@ import { once } from 'node:events'
 import { setTimeout as wait } from 'node:timers/promises'
 
 process.env.ATLAS_DATA = mkdtempSync(tmpdir() + '/proposal-test-')
-const { db, dir, one, run, book, json, get, retainedLabels } =
+const { db, dir, one, run, book, json, get, retainedLabels, updateBook } =
   await import('./db.mjs')
 const { grouped, review } = await import('./proposals.mjs')
 const { processProposal } = await import('./proposal-worker.mjs')
@@ -163,9 +163,11 @@ test('cross-screen groups, acceptance sweep, independent values, later matches a
   const later = add(5, 'Clickable home brand')
   await processProposal({}, async () => ({ answer: { [later]: a } }))
   const reuse = one("select payload from jobs where target='Code new examples'")
+  const acceptedVersion = get('version')
   await processProposal(JSON.parse(reuse.payload), async () => ({
     answer: { dimensions: [], regions: { [later]: attrs('Combined') } },
   }))
+  assert.notEqual(get('version'), acceptedVersion)
   assert.equal(book().length, book(initial).length + 1)
   assert.equal(active(5)[0].id, entry.id)
   assert.deepEqual(book().at(-1).dims[0].values, [
@@ -178,6 +180,80 @@ test('cross-screen groups, acceptance sweep, independent values, later matches a
   assert.equal(
     grouped().some((g) => g.state === 'open'),
     false,
+  )
+})
+
+test('coding known values rechecks the group and leaves the accepted book untouched', async (t) => {
+  // processProposal commits its own transactions, so clean up after the test.
+  t.after(() => {
+    db.exec(`delete from proposal_links where report in
+      (select id from proposals where screen in (10,11,12));
+      delete from proposals where screen in (10,11,12);
+      delete from ratings where screen in (10,11,12);
+      delete from screens where id in (10,11,12);
+      delete from excluded where repo='hidden-pin';`)
+    updateBook()
+  })
+  const id = add(10, 'Pin item')
+  await processProposal(
+    { id, level: 'component', name: 'Pin item', def: 'Keep an item on top' },
+    async (prompt, s, f, shots) => ({
+      answer: shots.length
+        ? { dimensions: [dim], regions: { [id]: attrs('Icon') } }
+        : [],
+    }),
+  )
+  const version = get('version')
+  const first = add(11, 'Pin left')
+  const second = add(11, 'Pin right', 200)
+  const hidden = add(12, 'Hidden pin')
+  run("update screens set repo='hidden-pin' where id=12")
+  run("insert into excluded(repo) values('hidden-pin')")
+  for (const report of [first, second, hidden])
+    run('insert into proposal_links(report,root) values(?,?)', report, id)
+  const code = (during) =>
+    processProposal({ id, existing: true }, async (prompt, s, f, shots) => {
+      assert.equal(shots.length, 1)
+      assert.match(shots[0].caption, /Pin left.*Pin right/)
+      during?.()
+      return {
+        answer: {
+          dimensions: [],
+          regions: { [first]: attrs('Icon'), [second]: attrs('Icon') },
+        },
+      }
+    })
+  await assert.rejects(
+    code(() =>
+      run('update proposal_links set root=report where report=?', second),
+    ),
+    /membership changed/,
+  )
+  assert.equal(
+    one('select attrs from proposal_links where report=?', first).attrs,
+    null,
+  )
+  run('update proposal_links set root=? where report=?', id, second)
+  await assert.rejects(
+    code(() => run("update proposals set entry=entry || ' ' where id=?", id)),
+    /Accepted entry changed/,
+  )
+  run('update proposals set entry=trim(entry) where id=?', id)
+  db.exec(`create temp trigger no_rebuild before insert on books
+    begin select raise(abort, 'Unexpected codebook rebuild'); end`)
+  try {
+    await code()
+  } finally {
+    db.exec('drop trigger no_rebuild')
+  }
+  assert.equal(get('version'), version)
+  assert.deepEqual(
+    active(11).map((l) => l.attrs),
+    [attrs('Icon'), attrs('Icon')],
+  )
+  assert.equal(
+    one('select state from proposals where id=?', hidden).state,
+    'open',
   )
 })
 
