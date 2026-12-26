@@ -73,16 +73,25 @@
     const key = { 'most-often': (x) => -x.r[1], 'most-screens': (x) => -x.r[2], largest: (x) => -A.qSize(x.q) * 1000 - x.r[1] }[T.order];
     return rows.sort((a, b) => key(a) - key(b));
   }
-  function repeats(el) {
+  function drawRepeats(list) {
     const rows = repRows();
+    A.counts('trees', { repeats: A.plural(rows.length, 'repeated subtree') });
+    list.innerHTML = rows.map(({ r, i, q }) => `<li><button data-act="tr-rep" data-r="${i}">${A.miniTree(q)}<span class="rc"><b>${r[1]}</b><span class="faint">on ${r[2]}</span></span></button></li>`).join('') || '<li class="empty pad">No repeated subtree has that entry.</li>';
+    return rows;
+  }
+  function repeats(el) {
+    const list = el.querySelector('.reps');
+    const rows = A.drawIfChanged(list, [D.trees.rep, D.book, D.core, T.search, T.order], drawRepeats);
     const cur = D.trees.rep[T.repeat] ? T.repeat : rows[0]?.i ?? 0;
     const r = D.trees.rep[cur];
-    A.counts('trees', { repeats: A.plural(rows.length, 'repeated subtree') });
-    el.querySelector('.reps').innerHTML = rows.map(({ r, i, q }) => `<li${i === cur ? ' aria-current="true"' : ''}><button data-act="tr-rep" data-r="${i}">${A.miniTree(q)}<span class="rc"><b>${r[1]}</b><span class="faint">on ${r[2]}</span></span></button></li>`).join('') || '<li class="empty pad">No repeated subtree has that entry.</li>';
-    A.reveal(el.querySelector('.replist'), el.querySelector('.reps [aria-current]'));
+    A.selectRow(list, rows.findIndex(({ i }) => i === cur));
     T.repeat = cur;
     const box = el.querySelector('.repdetail');
-    if (r && box.dataset.r !== String(cur)) { box.dataset.r = cur; repDetail(box, r, cur); }
+    A.drawIfChanged(box, [cur, r, D.trees, D.labels, D.book, D.core], () => {
+      if (!r) { delete box.dataset.r; box.replaceChildren(); return; }
+      box.dataset.r = cur;
+      repDetail(box, r, cur);
+    });
   }
   function repDetail(box, r, i) {
     const q = A.q(r[3]);

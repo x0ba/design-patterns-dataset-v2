@@ -123,15 +123,22 @@
     rows.sort(P.order === 'most-screens' ? (a, b) => b[5] - a[5] || b[6].length - a[6].length : P.order === 'most-reports' ? (a, b) => b[6].length - a[6].length : (a, b) => b[0] - a[0]);
     return rows;
   }
-  function proposals() {
+  function drawProposals(list) {
     const el = A.part('proposals');
     const rows = propRows();
     const cnt = { 'state all': D.props.length, groups: A.plural(rows.length, 'group') };
     for (const g of D.props) cnt['state ' + g[3]] = (cnt['state ' + g[3]] || 0) + 1;
     A.counts('proposals', cnt);
     for (const b of el.querySelectorAll('[data-marble-do^="set state="]')) b.toggleAttribute('data-off', !cnt['state ' + b.dataset.marbleDo.slice(10)]);
-    el.querySelector('.prows').innerHTML = rows.slice(0, 400).map((g) => `<li${String(g[0]) === String(P.proposal) ? ' aria-current="true"' : ''}><button data-act="pp-open" data-p="${g[0]}"><b>${esc(g[1])}</b><span class="small muted">${esc(g[2])}</span><span class="small faint">${A.plural(g[6].length, 'report')} on ${A.plural(g[5], 'screen')}</span></button></li>`).join('') + (rows.length > 400 ? `<li class="faint small pad">${A.n(rows.length - 400)} more; narrow the search to see them.</li>` : '') || '<li class="empty pad">No proposal matches.</li>';
-    A.reveal(el.querySelector('.plistpane'), el.querySelector('.prows [aria-current]'));
+    const shown = rows.slice(0, 400);
+    list.innerHTML = shown.map((g) => `<li><button data-act="pp-open" data-p="${g[0]}"><b>${esc(g[1])}</b><span class="small muted">${esc(g[2])}</span><span class="small faint">${A.plural(g[6].length, 'report')} on ${A.plural(g[5], 'screen')}</span></button></li>`).join('') + (rows.length > 400 ? `<li class="faint small pad">${A.n(rows.length - 400)} more; narrow the search to see them.</li>` : '') || '<li class="empty pad">No proposal matches.</li>';
+    return shown;
+  }
+  function proposals() {
+    const el = A.part('proposals');
+    const list = el.querySelector('.prows');
+    const rows = A.drawIfChanged(list, [D.props, P.state, P.search, P.order], drawProposals);
+    A.selectRow(list, rows.findIndex((g) => String(g[0]) === String(P.proposal)));
     detail(el.querySelector('.pdetail'), D.props.find((g) => String(g[0]) === String(P.proposal)) || rows[0]);
   }
   function detail(box, g) {
