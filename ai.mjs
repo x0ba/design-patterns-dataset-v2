@@ -1,6 +1,7 @@
 import fs from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { modelBusy } from './resilience.mjs'
 import { cmd, dir, get, json, set } from './db.mjs'
 
 export const models = [
@@ -47,6 +48,22 @@ export function chooseModel({ provider, model }) {
 // Preserve the existing Claude pause and quota keys on upgraded datasets.
 export const quotaKey = ({ provider }) =>
   provider === 'claude' ? 'rate' : 'codex'
+
+// Account limits apply to every model on that provider. A capacity rejection
+// only blocks the selected model, even if the user switches while it runs.
+const capacityKey = (ai) => 'capacity:' + ai.model
+export const pauseKey = (ai, error) =>
+  modelBusy(error) ? capacityKey(ai) : quotaKey(ai)
+
+export function modelPause(ai) {
+  const provider = quotaKey(ai)
+  const capacity = capacityKey(ai)
+  const accountUntil = Number(get(provider + 'Until') || 0)
+  const modelUntil = Number(get(capacity + 'Until') || 0)
+  return modelUntil > accountUntil
+    ? { key: capacity, until: modelUntil }
+    : { key: provider, until: accountUntil }
+}
 
 export async function authStatus(provider) {
   if (!models.some((m) => m.provider === provider))

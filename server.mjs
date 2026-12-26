@@ -39,7 +39,7 @@ import { batch } from './collect.mjs'
 import { defaultTopics } from './discovery.mjs'
 import { start, loop } from './worker.mjs'
 import { approveScreen } from './quality.mjs'
-import { models, selection, chooseModel, authStatus, quotaKey } from './ai.mjs'
+import { models, selection, chooseModel, authStatus, modelPause } from './ai.mjs'
 import { rate } from './rate.mjs'
 import { validate, krippendorff, masi } from './agreement.mjs'
 const port = Number(process.env.PORT || 4317)
@@ -188,7 +188,7 @@ function state(cache) {
     `select sum(json_extract(u.value,'$.inputTokens')+json_extract(u.value,'$.cacheReadInputTokens')+json_extract(u.value,'$.cacheCreationInputTokens')) total,sum(json_extract(u.value,'$.cacheReadInputTokens')) cached,sum(json_extract(u.value,'$.outputTokens')) output from (select usage from assisted union all select usage from ratings union all select usage from setups union all select usage from setup_attempts where setup is null union all select usage from quality union all select usage from proposal_usage),json_each(usage) u`,
   )
   const ai = selection()
-  const quota = quotaKey(ai)
+  const { key: quota, until } = modelPause(ai)
   return {
     ai,
     models,
@@ -205,7 +205,7 @@ function state(cache) {
     version: get('version'),
     paused: get('paused') === '1',
     quota: ai.provider === 'claude' ? parse(get('quota')) : null,
-    until: Number(get(quota + 'Until') || 0),
+    until,
     reason: get(quota + 'Reason'),
     discoveryUntil: Number(get('discoverUntil') || 0),
     jobs: all('select kind,stage,count(*) n from jobs group by kind,stage'),

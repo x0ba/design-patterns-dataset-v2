@@ -23,13 +23,18 @@ export function cliError(stdout, stderr, error) {
     reset,
   })
 }
+export const modelBusy = (error) =>
+  /selected model is at capacity/i.test(error.message)
+
 export function pauseUntil(kind, e, now) {
   const limited =
     kind !== 'web' &&
     (kind !== 'setup' || e.fromAI) &&
-    (/rate.limit|too many requests|\b429\b|usage limit|usage_limit|quota exceeded|overloaded|hit your limit|login required|not logged in|token expired|invalid api key|out of extra usage/i.test(
-      e.message,
-    ) ||
+    ((['rate', 'assist', 'quality', 'proposal', 'setup'].includes(kind) &&
+      modelBusy(e)) ||
+      /rate.limit|too many requests|\b429\b|usage limit|usage_limit|quota exceeded|overloaded|hit your limit|login required|not logged in|token expired|invalid api key|out of extra usage/i.test(
+        e.message,
+      ) ||
       e.reset > now)
   return limited
     ? e.reset > now

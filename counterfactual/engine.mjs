@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import { job, tx, all, one, run, json, get, set, cmd } from '../db.mjs'
 import { pauseUntil } from '../resilience.mjs'
-import { requester, selection, quotaKey, authStatus } from '../ai.mjs'
+import { requester, selection, pauseKey, modelPause, authStatus } from '../ai.mjs'
 import { check, corpus, equal } from './corpus.mjs'
 import { readRun, specification, matrix, resolve } from './spec.mjs'
 import { folder, session, baseline, storeShot } from './render.mjs'
@@ -97,7 +97,6 @@ export async function generate(id, { agent, open = session } = {}) {
   active.set(id, controller)
   const { spec, generation: previous } = readRun(id)
   const ai = spec.engine === 'recipe' ? null : selection()
-  const quota = ai && quotaKey(ai)
   const generation = {
     provider: ai?.provider ?? null,
     model: ai?.model ?? null,
@@ -284,6 +283,7 @@ export async function generate(id, { agent, open = session } = {}) {
           until,
         )
         if (until) {
+          const quota = pauseKey(ai, error)
           set(
             quota + 'Until',
             Math.max(until, Number(get(quota + 'Until') || 0)),
@@ -312,7 +312,7 @@ export function nextDesignJob() {
     `select id from jobs where kind='counterfactual' and stage='queued' and due<=?
       and (json_extract(payload,'$.engine')='recipe' or ?<=?) order by id limit 1`,
     now,
-    Number(get(quotaKey(selection()) + 'Until') || 0),
+    modelPause(selection()).until,
     now,
   )
 }

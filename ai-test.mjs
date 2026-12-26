@@ -190,3 +190,26 @@ test('imported attribution requires matching logs and does not duplicate usage',
     '[]',
   )
 })
+
+test('capacity waits preserve retries and leave other models on the provider available', async () => {
+  const { pauseKey, modelPause } = await import('./ai.mjs')
+  const error = Error(
+    'Reconnecting... 1/5 (Selected model is at capacity. Please try a different model.)',
+  )
+  const now = Date.now()
+  const result = policy('rate', 5, error, now)
+  assert.equal(result.retry, true)
+  assert.equal(result.tries, 5)
+  assert.equal(result.until, now + 300000)
+  assert.equal(policy('setup', 0, error, now).until, 0)
+  assert.equal(policy('capture', 0, error, now).until, 0)
+  assert.equal(policy('proposal', 0, error, now).until, result.until)
+  const key = pauseKey(codex, error)
+  set(key + 'Until', result.until)
+  assert.equal(modelPause(codex).key, key)
+  assert.equal(modelPause(sol).key, 'codex')
+  set('codexUntil', result.until + 1)
+  assert.equal(modelPause(codex).key, 'codex')
+  assert.equal(modelPause(sol).key, 'codex')
+  assert.equal(pauseKey(codex, Error('usage limit')), 'codex')
+})
