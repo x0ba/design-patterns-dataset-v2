@@ -51,6 +51,25 @@ function votes(screen) {
   }))
 }
 
+// The settled labels, if a close review resolved this screen's disagreements.
+function settled(screen) {
+  const row = one(
+    `select labels,context,usage from assisted where screen=?
+    and json_extract(context,'$.method')='settle' order by id desc limit 1`,
+    screen,
+  )
+  if (!row) return
+  return {
+    labels: JSON.parse(row.labels),
+    history: JSON.parse(row.context).history,
+    models: JSON.parse(row.usage).map(({ provider, model, effort }) => ({
+      provider,
+      model,
+      effort,
+    })),
+  }
+}
+
 export function exportBatch(params) {
   const batch = Number(params.get('batch'))
   const kind = params.has('batch') ? 'results' : 'assignment'
@@ -103,6 +122,7 @@ export function exportBatch(params) {
           nodes: JSON.parse(s.nodes),
           dom: JSON.parse(s.snapshot),
           ratings: kind === 'results' ? votes(id) : undefined,
+          settled: kind === 'results' ? settled(id) : undefined,
         }) + '\n'
       )
     }
@@ -248,6 +268,13 @@ function capture(row) {
   return source
 }
 
+const validModels = (models, most) =>
+  Array.isArray(models) &&
+  models.length <= most &&
+  models.every((m) =>
+    [m.provider, m.model, m.effort].every((v) => v == null || text(v, 200)),
+  )
+
 function validateVotes(ratings, entries, current) {
   check(
     Array.isArray(ratings) && ratings.length === 3,
@@ -257,13 +284,7 @@ function validateVotes(ratings, entries, current) {
   for (const [i, r] of ratings.entries()) {
     check(
       r.rater === i + 1 &&
-        Array.isArray(r.models) &&
-        r.models.length <= 10 &&
-        r.models.every((m) =>
-          [m.provider, m.model, m.effort].every(
-            (v) => v == null || text(v, 200),
-          ),
-        ) &&
+        validModels(r.models, 10) &&
         (r.controls === undefined ||
           (Number.isInteger(r.controls) &&
             r.controls >= 0 &&
@@ -271,38 +292,59 @@ function validateVotes(ratings, entries, current) {
             Array.isArray(r.decisions))),
       'Invalid rating metadata',
     )
-    for (const labels of [r.raw, r.labels]) {
-      check(
-        Array.isArray(labels) &&
-          labels.every(
-            (l) =>
-              l.attrs && typeof l.attrs === 'object' && !Array.isArray(l.attrs),
-          ),
-      )
-      validate(labels, entries)
-      for (const l of labels) {
-        if (l.id === '?') continue
-        const entry = current.get(l.id),
-          original = entries.find((e) => e.id === l.id)
-        if (
-          !entry ||
-          entry.name !== original.name ||
-          entry.def !== original.def ||
-          Object.entries(l.attrs).some(
-            ([k, vs]) =>
-              !entry.dims.some(
-                (d) =>
-                  d.key === k &&
-                  (d.sel !== 'one' || vs.length === 1) &&
-                  vs.every((v) => d.values.includes(v)),
-              ),
-          )
-        )
-          compatible = false
-      }
-    }
+    for (const labels of [r.raw, r.labels])
+      if (!validateLabels(labels, entries, current)) compatible = false
   }
   return compatible
+}
+
+function validateSettled(s, entries, current) {
+  check(
+    s &&
+      typeof s === 'object' &&
+      validModels(s.models, 30) &&
+      Array.isArray(s.history) &&
+      s.history.length <= 10 &&
+      s.history.every(
+        (h) =>
+          ['decide', 'check'].includes(h?.step) &&
+          [h.regions, h.changes ?? 0].every(
+            (n) => Number.isSafeInteger(n) && n >= 0,
+          ),
+      ),
+    'Invalid settled labels',
+  )
+  return validateLabels(s.labels, entries, current)
+}
+
+// Return whether the recipient's codebook gives these labels the same meaning.
+function validateLabels(labels, entries, current) {
+  check(
+    Array.isArray(labels) &&
+      labels.every(
+        (l) =>
+          l.attrs && typeof l.attrs === 'object' && !Array.isArray(l.attrs),
+      ),
+  )
+  validate(labels, entries)
+  return labels.every((l) => {
+    if (l.id === '?') return true
+    const entry = current.get(l.id),
+      original = entries.find((e) => e.id === l.id)
+    return (
+      entry &&
+      entry.name === original.name &&
+      entry.def === original.def &&
+      Object.entries(l.attrs).every(([k, vs]) =>
+        entry.dims.some(
+          (d) =>
+            d.key === k &&
+            (d.sel !== 'one' || vs.length === 1) &&
+            vs.every((v) => d.values.includes(v)),
+        ),
+      )
+    )
+  })
 }
 
 // Stage files outside the write transaction. A malformed or interrupted
@@ -349,20 +391,31 @@ export async function importBatch(stream, kind) {
           'Expected a 1280 × 800 JPEG',
         )
         const pixels = await fingerprint(bytes)
-        let compatible = true, report = null
+        let compatible = true,
+          report = null
         if (kind === 'results') {
           compatible = validateVotes(
             row.ratings,
             books.get(row.version),
             current,
           )
-          if (compatible)
-            report = agreement(row.ratings.map((r) => r.labels))
-        } else check(row.ratings === undefined, 'Assignments must be unlabeled')
-        const { image, version, title, dom, nodes, ratings } = row
+          if (row.settled !== undefined)
+            compatible =
+              validateSettled(row.settled, books.get(row.version), current) &&
+              compatible
+          if (compatible) report = agreement(row.ratings.map((r) => r.labels))
+        } else
+          check(
+            row.ratings === undefined && row.settled === undefined,
+            'Assignments must be unlabeled',
+          )
+        const { image, version, title, dom, nodes, ratings, settled } = row
         const file = temp + '/' + rows.length
         fs.writeFileSync(file + '.jpg', bytes)
-        fs.writeFileSync(file, json({ title, dom, nodes, ratings, report }))
+        fs.writeFileSync(
+          file,
+          json({ title, dom, nodes, ratings, settled, report }),
+        )
         rows.push({
           image,
           version,
@@ -425,7 +478,7 @@ function merge(rows, books, kind, added) {
       counts.skipped++
       continue
     }
-    const { title, nodes, dom, ratings, report } = JSON.parse(
+    const { title, nodes, dom, ratings, settled, report } = JSON.parse(
       fs.readFileSync(file, 'utf8'),
     )
     let id = match?.id,
@@ -483,7 +536,10 @@ function merge(rows, books, kind, added) {
       id,
     )
     if (kind === 'assignment') queueRatings({ id, batch })
-    else for (const vote of ratings) saveVote(id, vote, groups)
+    else {
+      for (const vote of ratings) saveVote(id, vote, groups)
+      if (settled) saveSettled(id, settled, version, groups)
+    }
   }
   const n = counts.added + counts.matched
   if (n) {
@@ -526,14 +582,46 @@ function saveVote(id, r, groups) {
       r.controls,
       json(r.decisions),
     )
-  // Keep gaps reviewable without starting model work on the recipient.
-  for (const l of r.labels) {
+  saveGaps(id, r.rater, r.labels, groups)
+}
+
+function saveSettled(id, { labels, history, models }, version, groups) {
+  saveGaps(id, -1, labels, groups)
+  run(
+    'insert into assisted(screen,labels,context,usage,created,version) values(?,?,?,?,?,?)',
+    id,
+    json(labels),
+    json({
+      method: 'settle',
+      history: history.map(({ step, changes, regions }) => ({
+        step,
+        changes,
+        regions,
+      })),
+      examples: [],
+      guidance: [],
+    }),
+    json(
+      models.map(({ provider, model, effort }) => ({
+        provider,
+        model,
+        effort,
+      })),
+    ),
+    Date.now(),
+    version,
+  )
+}
+
+// Keep gaps reviewable without starting model work on the recipient.
+function saveGaps(id, rater, labels, groups) {
+  for (const l of labels) {
     if (!l.gap) continue
     const report = Number(
       run(
         'insert into proposals(screen,rater,region,name,reason) values(?,?,?,?,?)',
         id,
-        r.rater,
+        rater,
         json(l.p),
         ...l.gap,
       ).lastInsertRowid,

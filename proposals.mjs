@@ -57,7 +57,8 @@ export function grouped(screenId, readyOnly = false) {
 }
 
 // Edited and assisted label sets can repeat a report from an earlier pass.
-export function recordReports(screen, rater, labels) {
+// Labels that already name an established proposal join its group directly.
+export function recordReports(screen, rater, labels, roots = new Map()) {
   let added = false
   for (const l of labels) {
     if (!l.gap) continue
@@ -72,14 +73,21 @@ export function recordReports(screen, rater, labels) {
       )
     )
       continue
-    run(
+    const { lastInsertRowid } = run(
       'insert into proposals(screen,rater,region,name,reason) values(?,?,?,?,?)',
       screen,
       rater,
       region,
       ...l.gap,
     )
-    added = true
+    const root = roots.get(json([l.gap[0], l.p]))
+    if (root)
+      run(
+        'insert into proposal_links(report,root) values(?,?)',
+        lastInsertRowid,
+        root,
+      )
+    else added = true
   }
   if (added) queueMatching()
 }

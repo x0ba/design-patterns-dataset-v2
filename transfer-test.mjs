@@ -173,6 +173,43 @@ test('a collaborator labels an assignment on an independent dashboard and sends 
       }
     })
   }
+  // A close review of one screen travels with its votes.
+  const { save } = await import('./settle.mjs')
+  const reviewed = one('select * from screens order by id limit 1')
+  save(reviewed, {
+    labels: [
+      {
+        id: 'extra-widget',
+        p: [
+          [10, 10],
+          [90, 10],
+          [90, 90],
+          [10, 90],
+        ],
+        attrs: {},
+      },
+      {
+        id: '?',
+        gap: ['Other widget', 'Another control'],
+        p: [
+          [300, 100],
+          [380, 100],
+          [380, 200],
+          [300, 200],
+        ],
+        attrs: {},
+      },
+    ],
+    usage: [
+      {
+        provider: 'claude',
+        model: 'test-model',
+        effort: 'medium',
+        inputTokens: 5,
+      },
+    ],
+    history: [{ step: 'decide', regions: 2 }],
+  })
   const result = await (
     await helper.read('/batch-export?batch=' + received.batch)
   ).text()
@@ -184,6 +221,12 @@ test('a collaborator labels an assignment on an independent dashboard and sends 
     400,
   )
   assert.equal(owner.one('select count(*) n from ratings').n, 0)
+  const forged = result.trim().split('\n').map(JSON.parse)
+  forged.find((r) => r.settled).settled.labels[0].id = 'missing-entry'
+  assert.equal(
+    (await owner.upload('results', forged.map(json).join('\n') + '\n')).status,
+    400,
+  )
   owner.run("insert into edits(screen,labels,note) values(12,'[]','keep')")
   const merged = await (await owner.upload('results', result)).json()
   assert.equal(merged.matched, 1, json(merged))
@@ -196,7 +239,12 @@ test('a collaborator labels an assignment on an independent dashboard and sends 
   assert.equal(screen.batch, 7)
   assert.equal(screen.report.consensus[0].id, 'extra-widget')
   assert.equal(screen.ratings[0].labelModels[0].model, 'test-model')
-  assert.equal(screen.proposals.length, 3)
+  // Three from the raters, and the settled region nobody else had proposed.
+  assert.equal(screen.proposals.length, 4)
+  assert.equal(screen.labelSource, 'assisted')
+  assert.equal(screen.assisted[0].labels.length, 2)
+  assert.equal(screen.assisted[0].labelModels[0].model, 'test-model')
+  assert.equal(screen.assisted[0].context.method, 'settle')
   assert.equal(
     owner.one("select count(*) n from jobs where stage='queued'").n,
     0,
