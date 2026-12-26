@@ -275,6 +275,98 @@ test(
         assert.ok(await tab.getByRole('button', { name: 'Box', exact: true }).isEnabled())
       },
     )
+    await t.test('Codebook revalidates after passive state changes', async (t) => {
+      const tab = await browser.newPage()
+      const held = Promise.withResolvers()
+      const slow = Promise.withResolvers()
+      t.after(async () => {
+        slow.resolve()
+        await tab.close()
+        run("delete from settings where key='paused'")
+        run('delete from edits where id=17')
+      })
+      tab.setDefaultTimeout(10000)
+      await tab.clock.install()
+      await tab.addInitScript(() => {
+        Object.defineProperty(navigator, 'connection', {
+          value: { effectiveType: '3g', downlink: 1 },
+        })
+      })
+      const labels = url + '/labels?evidence=1&compact=1'
+      const examples = tab.locator('.example input')
+      const loading = tab.getByLabel('Loading codebook')
+      const visit = (hash) => tab.evaluate((h) => (location.hash = h), hash)
+      async function poll(paused) {
+        run("insert or replace into settings values('paused',?)", String(paused))
+        await tab.clock.fastForward(5100)
+        await tab.getByLabel('Paused', { exact: true }).waitFor({
+          state: paused ? 'visible' : 'hidden',
+        })
+      }
+      await unlock(tab)
+      await tab.locator('.rowList button').first().waitFor()
+      const initial = tab.waitForResponse(labels)
+      await visit('codebook')
+      const tag = (await initial).headers().etag
+      assert.ok(tag)
+      await examples.nth(1).waitFor()
+      await visit('screens')
+      await tab.locator('.rowList button').first().waitFor()
+      await poll(1)
+
+      const unchanged = tab.waitForResponse(labels)
+      await visit('codebook')
+      const response = await unchanged
+      assert.equal(response.request().headers()['if-none-match'], tag)
+      assert.equal(response.status(), 304)
+      await examples.nth(1).waitFor()
+      assert.equal((await response.request().sizes()).responseBodySize, 0)
+
+      // Keep the old conditional read pending while an edit changes the data.
+      await visit('screens')
+      await tab.locator('.rowList button').first().waitFor()
+      await poll(0)
+      await tab.route(
+        labels,
+        async (route) => {
+          const old = await route.fetch()
+          held.resolve(old.status())
+          await slow.promise
+          await route.fulfill({ response: old })
+        },
+        { times: 1 },
+      )
+      await visit('codebook')
+      await loading.waitFor()
+      assert.equal(await held.promise, 304)
+      assert.equal(await examples.count(), 0)
+      const changed = tab.waitForResponse(labels)
+      run(
+        "insert into edits(id,screen,labels,note,created) values(17,2,'[]','',123)",
+      )
+      await poll(1)
+      const updated = await changed
+      assert.equal(updated.status(), 200)
+      assert.notEqual(updated.headers().etag, tag)
+      await examples.first().waitFor()
+      const late = tab.waitForResponse(labels)
+      slow.resolve()
+      await (await late).finished()
+      assert.equal(await examples.count(), 1)
+
+      // A failed forced read must not reveal the retained copy or poison retry.
+      await tab.route(labels, (route) => route.abort('internetdisconnected'), {
+        times: 1,
+      })
+      run('delete from edits where id=17')
+      await poll(0)
+      await tab.locator('.blank[role=alert]').waitFor()
+      assert.equal(await examples.count(), 0)
+      await visit('screens')
+      await tab.locator('.rowList button').first().waitFor()
+      await visit('codebook')
+      await examples.nth(1).waitFor()
+    })
     await t.test(
       'Codebook refreshes distinct screens, facet counts and filtered examples',
       async (t) => {

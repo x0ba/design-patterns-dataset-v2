@@ -18,6 +18,8 @@ import {
   api,
   readState,
   clearData,
+  resetData,
+  labelsPath,
   canPreload,
   preload,
   Icon,
@@ -45,7 +47,7 @@ function prepare(hash, requested) {
   const path = {
     design: designPath(id),
     screen: 'screen?id=' + Number(id),
-    codebook: 'labels?evidence=1&compact=1',
+    codebook: labelsPath,
     proposals: 'proposals',
     agreement: 'agreement',
     feedback: 'feedback',
@@ -196,7 +198,7 @@ export default function Workspace() {
     current = useRef('screens'),
     [creating, create] = useState(false)
   const refresh = useCallback(() => {
-    clearData()
+    resetData()
     setReload((n) => n + 1)
   }, [])
   const [section, id, region, origin] = hash.split('/')
