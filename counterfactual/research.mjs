@@ -1,6 +1,6 @@
 import { job, tx, all } from '../db.mjs'
 import { nextBatch } from '../collect.mjs'
-import { audit, check } from './corpus.mjs'
+import { check, collectionOpportunities } from './corpus.mjs'
 import { records } from './engine.mjs'
 
 // Opt in to searches by entry + rare value. Collection still uses normal
@@ -10,7 +10,7 @@ export function collection(limit, enqueue = false) {
     Number.isInteger(limit) && limit > 0 && limit <= 100,
     'Choose 1–100 requests',
   )
-  const { opportunities } = audit()
+  const opportunities = collectionOpportunities()
   const counts = new Map()
   for (const row of all(
     "select target,count(*) n from jobs where kind='discover' group by target",

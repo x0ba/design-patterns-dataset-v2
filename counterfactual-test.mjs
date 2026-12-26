@@ -6,7 +6,9 @@ import { agreement } from './agreement.mjs'
 process.env.ATLAS_DATA = fs.mkdtempSync(tmpdir() + '/atlas-design-')
 const { book, db, run, one, get, set, json, hash, dir, tx } =
   await import('./db.mjs')
-const { corpus, audit } = await import('./counterfactual/corpus.mjs')
+const { corpus, audit, collectionOpportunities } =
+  await import('./counterfactual/corpus.mjs')
+const { collection } = await import('./counterfactual/research.mjs')
 const { readRun, specification, matrix } =
   await import('./counterfactual/spec.mjs')
 const { submit, generate, records, cancel, nextDesignJob } =
@@ -203,6 +205,69 @@ test('revision-bound instances, locks, multi-select validity and matrix atomicit
     db.exec('rollback to revision;release revision')
   }
 })
+test('collection matches audit for eligible consensus in the latest book', () => {
+  db.exec('savepoint planning')
+  try {
+    const entry = {
+      id: 'text-field',
+      name: 'Text Field',
+      level: 'element',
+      dims: [
+        {
+          key: 'style',
+          sel: 'many',
+          values: ['Filled', 'Rare', 'Z', 'Z', 'A'],
+        },
+        { key: 'unused', sel: 'one', values: ['Missing'] },
+      ],
+    }
+    run("insert into books values('current',?)", json([entry]))
+    set('version', 'current')
+    const rare = { id: entry.id, p, attrs: { style: ['Rare', 'Rare'] } }
+    add(9, 'web/site/one', rare, null)
+    add(10, 'web/site/two', rare, '')
+    add(11, 'x/site', field('Filled'))
+    add(12, 'y/site', field('Filled'))
+    add(13, 'z/site', field('Filled'))
+    add(14, 'held/site', rare)
+    add(15, 'pending/site', rare)
+    add(16, 'excluded/site', rare)
+    db.exec(`insert into quality(screen,state) values(14,'held'),(15,'pending');
+      insert into excluded(repo) values('excluded/site');
+      insert into edits(screen,labels,version) values(9,'[]','current')`)
+    const expected = audit().opportunities
+    assert.deepEqual(collectionOpportunities(), expected)
+    assert.deepEqual(
+      expected.map((o) => [o.target, o.repositories, o.entry_regions]),
+      [
+        ['Z', 0, 5],
+        ['Z', 0, 5],
+        ['A', 0, 5],
+        ['Rare', 1, 5],
+      ],
+    )
+    // A dry run keeps the first tied term, without loading individual votes.
+    db.exec('drop table ratings')
+    assert.deepEqual(
+      collection(10).plan.map((c) => c.term),
+      ['text-field-z', 'text-field-a', 'text-field-rare'],
+    )
+    run(
+      "insert into jobs(kind,target,stage) values('discover','text-field-z','done')",
+    )
+    assert.deepEqual(
+      collection(2).plan.map((c) => [c.term, c.attempts]),
+      [
+        ['text-field-a', 0],
+        ['text-field-z', 1],
+      ],
+    )
+    assert.equal(one('select count(*) n from jobs').n, 1)
+  } finally {
+    db.exec('rollback to planning; release planning')
+  }
+})
+
 test('benchmark contexts give the same source task but separate visual and structured evidence', () => {
   const spec = specification({
     ...input,
