@@ -1,5 +1,5 @@
 import fs from 'node:fs/promises'
-import { dir, all } from './db.mjs'
+import { dir, all, hash } from './db.mjs'
 import { thumbnailJpeg } from './jpeg.mjs'
 
 // Compare downsampled color and layout. High local differences matter even
@@ -24,16 +24,54 @@ export async function fingerprint(bytes) {
 }
 
 const cache = new Map()
-export async function indexScreens() {
-  for (const { image } of all('select distinct image from screens')) {
-    if (cache.has(image)) continue
-    try {
-      cache.set(
+const pending = new Map()
+export const roles = (nodes) => JSON.stringify(nodes.map((node) => node[0]))
+
+// This disposable cache lives outside the database so warming it doesn't
+// invalidate dashboard responses. Bump the version if thumbnailJpeg changes.
+const folder = dir + '/fingerprints-v1'
+async function load(image, decode) {
+  const bytes = await fs.readFile(dir + '/screens/' + image + '.jpg')
+  const key = hash(bytes)
+  const path = folder + '/' + key
+  const checksum = (pixels) => hash(Buffer.concat([Buffer.from(key), pixels]))
+  try {
+    const saved = await fs.readFile(path)
+    const pixels = saved.subarray(64)
+    if (
+      pixels.length === 7680 &&
+      saved.toString('utf8', 0, 64) === checksum(pixels)
+    )
+      return pixels
+  } catch {
+    // A missing or unreadable cache must not block collection.
+  }
+  const pixels = await decode(bytes)
+  try {
+    await fs.mkdir(folder, { recursive: true })
+    await fs.writeFile(
+      path,
+      Buffer.concat([Buffer.from(checksum(pixels)), pixels]),
+    )
+  } catch {
+    // Read-only or full cache. The in-memory index still works.
+  }
+  return pixels
+}
+
+// Exact matches use image hashes alone. Only a matching role sequence can
+// produce a near duplicate, including the empty sequence for documentation.
+export async function indexScreens(wanted, decode = fingerprint) {
+  for (const { image, nodes } of all('select image,nodes from screens')) {
+    if (cache.has(image) || !wanted.has(roles(JSON.parse(nodes) || [])))
+      continue
+    if (!pending.has(image))
+      pending.set(
         image,
-        await fingerprint(
-          await fs.readFile(dir + '/screens/' + image + '.jpg'),
-        ),
+        load(image, decode).finally(() => pending.delete(image)),
       )
+    try {
+      cache.set(image, await pending.get(image))
     } catch (error) {
       if (error.code !== 'ENOENT') throw error
     }
@@ -41,7 +79,7 @@ export async function indexScreens() {
 }
 
 export function signature(pixels, nodes) {
-  return { pixels, roles: JSON.stringify(nodes.map((node) => node[0])) }
+  return { pixels, roles: roles(nodes) }
 }
 export function duplicate(known, image, candidate) {
   if (known.has(image)) return true

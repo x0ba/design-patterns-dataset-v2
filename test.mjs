@@ -655,6 +655,43 @@ test('cross-platform JPEG fingerprinting works without OS image tools', async ()
   assert.equal(similar(fa, fc), false)
   assert.equal(similar(fc, fcProg), true)
   await assert.rejects(() => fingerprint(Buffer.from('not a jpeg')))
+  const { dir, hash } = await import('./db.mjs')
+  const { readFileSync } = await import('node:fs')
+  const image = hash(a)
+  const path = dir + '/fingerprints-v1/' + image
+  const wanted = new Set(['["test-control"]'])
+  db.exec('savepoint thumbnails')
+  try {
+    writeFileSync(dir + '/screens/' + image + '.jpg', a)
+    writeFileSync(dir + '/screens/unrelated.jpg', 'invalid')
+    run("insert into screens(repo,image,nodes) values('test',?,?)", image, json([['test-control']]))
+    run("insert into screens(repo,image,nodes) values('test','unrelated','[]')")
+    let decodes = 0
+    const counted = (bytes) => {
+      decodes++
+      return fingerprint(bytes)
+    }
+    const cold = await import('./similarity.mjs?cold')
+    await Promise.all([
+      cold.indexScreens(wanted, counted),
+      cold.indexScreens(wanted, counted),
+    ])
+    assert.equal(decodes, 1)
+    const saved = readFileSync(path)
+    assert.deepEqual([...saved.subarray(64)], [...fa])
+    assert.equal(cold.duplicate(cold.retained(), 'unrelated', cold.signature(fa, [])), true)
+    const warm = await import('./similarity.mjs?warm')
+    await warm.indexScreens(wanted, counted)
+    assert.equal(decodes, 1)
+    assert.deepEqual([...warm.retained().get(image).pixels], [...fa])
+    writeFileSync(path, Buffer.alloc(saved.length))
+    const repair = await import('./similarity.mjs?repair')
+    await repair.indexScreens(wanted, counted)
+    assert.equal(decodes, 2)
+    assert.deepEqual(readFileSync(path), saved)
+  } finally {
+    db.exec('rollback to thumbnails; release thumbnails')
+  }
 })
 
 test('quality checks gate ratings and handle mixed outcomes and retries', async () => {
