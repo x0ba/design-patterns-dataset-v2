@@ -71,6 +71,42 @@ export function withVotes(s) {
     report,
   )
 }
+const revisionFields = `(select id from reviews where screen=s.id order by id desc limit 1) review,
+ (select version from reviews where screen=s.id order by id desc limit 1) reviewedBook,
+ (select id from assisted where screen=s.id order by id desc limit 1) assist,
+ (select version from assisted where screen=s.id order by id desc limit 1) assistedBook`
+function setRevision(s, labels, current, latest) {
+  s.origin =
+    current && s.review
+      ? 'review/' + s.review
+      : current && s.assist
+        ? 'assisted/' + s.assist
+        : 'consensus'
+  s.frozen = s.version
+  s.version =
+    (current && (s.review ? s.reviewedBook : s.assistedBook)) ||
+    s.version ||
+    latest
+  s.revision = hash(json([s.image, s.origin, s.version, labels]))
+}
+const instance = (s, index) => s.revision + '/' + index
+export function regions(screen) {
+  check(Number.isInteger(screen), 'Unknown eligible screen')
+  const [row] = retainedLabels(false, screen)
+  check(row, 'Unknown eligible screen')
+  const s = one(
+    `select s.image,s.version,${revisionFields} from screens s where s.id=?`,
+    screen,
+  )
+  const labels = JSON.parse(row.labels)
+  setRevision(s, labels, true, get('version'))
+  return labels.map(({ id, attrs }, index) => ({
+    index,
+    instance: instance(s, index),
+    id,
+    attrs,
+  }))
+}
 export function corpus(current = false, index) {
   const active =
     index ??
@@ -86,10 +122,7 @@ export function corpus(current = false, index) {
   const screens =
     all(`select s.id,s.repo,r.sha,r.license,s.image,s.title,s.route,s.version,${index ? 's.report is not null' : 's.report'} report,q.score,
  (select setup from screen_setups where screen=s.id) setup,
- (select id from reviews where screen=s.id order by id desc limit 1) review,
- (select version from reviews where screen=s.id order by id desc limit 1) reviewedBook,
- (select id from assisted where screen=s.id order by id desc limit 1) assist,
- (select version from assisted where screen=s.id order by id desc limit 1) assistedBook,
+ ${revisionFields},
  (select detail from cf_replays where screen=s.id and sha=r.sha and image=s.image) replay
  from eligible_screens s join repos r on r.name=s.repo left join quality q on q.screen=s.id
  where s.repo not in (select repo from excluded) order by s.id`)
@@ -98,19 +131,8 @@ export function corpus(current = false, index) {
     s.rated = index ? !!s.report : !!report
     delete s.report
     s.replay = JSON.parse(s.replay)
-    s.origin =
-      current && s.review
-        ? 'review/' + s.review
-        : current && s.assist
-          ? 'assisted/' + s.assist
-          : 'consensus'
-    s.frozen = s.version
-    s.version =
-      (current && (s.review ? s.reviewedBook : s.assistedBook)) ||
-      s.version ||
-      latest
     const labels = active?.get(s.id) ?? report?.consensus ?? []
-    s.revision = hash(json([s.image, s.origin, s.version, labels]))
+    setRevision(s, labels, current, latest)
     s.labels = labels.map((l, i) => {
       const original = entries(s.version).get(l.id)
       const entry = original || (current ? entries(latest).get(l.id) : null)
@@ -118,7 +140,7 @@ export function corpus(current = false, index) {
       return {
         ...l,
         index: i,
-        instance: s.revision + '/' + i,
+        instance: instance(s, i),
         version,
         entry,
         box: bounds(l.p),
