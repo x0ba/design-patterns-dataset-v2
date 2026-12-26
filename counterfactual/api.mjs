@@ -64,8 +64,16 @@ export function action(path, b, index) {
   switch (path) {
     case '/cf/examples':
       return specification(b, index?.examples, true)
-    case '/cf/generate':
-      return submit(b)
+    case '/cf/generate': {
+      const data = index?.examples
+      if (!data?.loadVotes || b.parent) return submit(b, data)
+      // A new run freezes all source annotations. Branches inherit the
+      // parent's source, and references load their own votes during ranking.
+      const screens = data.screens.map((s) =>
+        s.id === b.screen ? data.loadVotes(s) : s,
+      )
+      return submit(b, { ...data, screens })
+    }
     case '/cf/cancel':
       return cancel(b.id)
     case '/cf/retry': {

@@ -62,10 +62,12 @@ function labelVotes(s, report) {
   return s
 }
 export function withVotes(s) {
-  const { report } = one('select report from screens where id=?', s.id)
+  const report = JSON.parse(
+    one('select report from screens where id=?', s.id).report,
+  )
   return labelVotes(
-    { ...s, labels: s.labels.map((l) => ({ ...l })) },
-    JSON.parse(report),
+    { ...s, rated: !!report, labels: s.labels.map((l) => ({ ...l })) },
+    report,
   )
 }
 export function corpus(current = false, index) {
