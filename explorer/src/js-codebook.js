@@ -20,7 +20,8 @@
   // The comparison tray is a list of parts on the page, so what is in it is
   // saved, and its limit of four is a rule the page declares.
   const picks = () => [...root().querySelectorAll('.basket li.bki')];
-  const pickOf = (s, k) => picks().find((li) => +li.dataset.screen === D.screens[s].id && +li.dataset.region === k);
+  const pickOf = (s, k, selected = picks()) => selected.find((li) => +li.dataset.screen === D.screens[s].id && +li.dataset.region === k);
+  const pickTitle = (on) => on ? 'Take out of the comparison' : 'Add to the comparison';
 
   const agreeOf = (b) => {
     const x = D.agree?.entries?.[b.i];
@@ -135,35 +136,48 @@
     </div>`;
     examplesInto(box.querySelector('.exbody'), b, shown);
   }
-  function exTile(b, x, i) {
-    const inB = !!pickOf(x.s.i, x.k);
+  function exTile(b, x, i, selected) {
+    const inB = !!pickOf(x.s.i, x.k, selected);
     return `<figure class="ex"${inB ? ' data-in=""' : ''}><button class="exo" data-act="cb-ex" data-s="${x.s.i}" data-k="${x.k}" data-n="${i}">${A.crop(x.s, x.r.slice(1, 5), 216, 150, { level: b.level })}</button>
-      <figcaption><span class="t">${esc(A.screenName(x.s))}</span><button class="btn-icon sm" data-act="cb-basket" data-s="${x.s.i}" data-k="${x.k}" aria-pressed="${inB}" title="${inB ? 'Take out of the comparison' : 'Add to the comparison'}">${A.icon(inB ? 'x' : 'compare')}</button></figcaption></figure>`;
+      <figcaption><span class="t">${esc(A.screenName(x.s))}</span><button class="btn-icon sm" data-act="cb-basket" data-s="${x.s.i}" data-k="${x.k}" aria-pressed="${inB}" title="${pickTitle(inB)}">${A.icon(inB ? 'x' : 'compare')}</button></figcaption></figure>`;
+  }
+  const batchSize = 48;
+  function appendExamples(btn, b, shown, start) {
+    const crops = btn.previousElementSibling;
+    const selected = picks();
+    crops.insertAdjacentHTML('beforeend', shown.slice(start, shownN).map((x, i) => exTile(b, x, start + i, selected)).join(''));
+    const left = shown.length - shownN;
+    if (left > 0) btn.textContent = `Show ${Math.min(batchSize, left)} more of ${A.n(left)}`;
+    else btn.remove();
+    A.watch(crops);
   }
   function examplesInto(el, b, shown) {
     if (!shown.length) { el.innerHTML = `<p class="empty">${b.regions ? 'No example has this value.' : 'No screen has a region with this entry yet.'}</p>`; return; }
     A.exList = shown;
-    let html = '';
     if (C['group-by'] !== '' && b.dims[+C['group-by']]) {
+      let html = '';
+      const selected = picks();
       const d = b.dims[+C['group-by']];
       const groups = new Map();
       shown.forEach((x, i) => { const v = valOf(x.r, d.j); const key = v.length ? v.map((y) => d.values[y]).join(', ') : 'Not coded'; if (!groups.has(key)) groups.set(key, []); groups.get(key).push([x, i]); });
       for (const [g, xs] of [...groups].sort((p, q) => q[1].length - p[1].length)) {
-        html += `<h4 class="exg">${esc(g)} <span class="faint">${xs.length}</span></h4><div class="crops">${xs.slice(0, 12).map(([x, i]) => exTile(b, x, i)).join('')}</div>`;
+        html += `<h4 class="exg">${esc(g)} <span class="faint">${xs.length}</span></h4><div class="crops">${xs.slice(0, 12).map(([x, i]) => exTile(b, x, i, selected)).join('')}</div>`;
       }
+      el.innerHTML = html;
+      A.watch(el);
     } else {
-      html = `<div class="crops">${shown.slice(0, shownN).map((x, i) => exTile(b, x, i)).join('')}</div>${shown.length > shownN ? `<button class="btn more" data-act="cb-more">Show ${Math.min(48, shown.length - shownN)} more of ${A.n(shown.length - shownN)}</button>` : ''}`;
+      el.innerHTML = '<div class="crops"></div><button class="btn more" data-act="cb-more"></button>';
+      appendExamples(el.querySelector('.more'), b, shown, 0);
     }
-    el.innerHTML = html;
-    A.watch(el);
   }
   // Each pick is its own part; its picture and the table under the row are
   // drawn from the data around it.
   let trayDrawn = '';
   A.paintTray = () => {
     if (A.view() !== 'codebook' || !D.labels || !D.trees) return;
-    const now = picks().map((li) => li.dataset.screen + ':' + li.dataset.region).join(' ');
-    const items = picks().map((li) => { const s = D.byId.get(+li.dataset.screen); return { li, s, r: s && A.regions(s.i)[+li.dataset.region] }; });
+    const selected = picks();
+    const now = selected.map((li) => li.dataset.screen + ':' + li.dataset.region).join(' ');
+    const items = selected.map((li) => { const s = D.byId.get(+li.dataset.screen); return { li, s, r: s && A.regions(s.i)[+li.dataset.region] }; });
     if (now === trayDrawn && items.every((x) => x.li.querySelector('.bkp')?.childElementCount)) return;
     trayDrawn = now;
     const keys = [];
@@ -178,9 +192,10 @@
     root().querySelector('.bkd').innerHTML = keys.length ? `<table class="bkt"><tbody>${keys.map((k) => `<tr><th>${esc(k)}</th>${items.map(({ r }) => { const v = r && A.attrText(r).find((a) => a[0] === k); return `<td>${v ? esc(v[1].join(', ')) : '<span class="faint">–</span>'}</td>`; }).join('')}</tr>`).join('')}</tbody></table>` : '';
     for (const fig of root().querySelectorAll('figure.ex')) {
       const b = fig.querySelector('[data-act="cb-basket"]');
-      const on = !!pickOf(+b.dataset.s, +b.dataset.k);
+      const on = !!pickOf(+b.dataset.s, +b.dataset.k, selected);
       fig.toggleAttribute('data-in', on);
       b.setAttribute('aria-pressed', String(on));
+      b.title = pickTitle(on);
       b.innerHTML = A.icon(on ? 'x' : 'compare');
     }
   };
@@ -188,7 +203,11 @@
   // ---- presses
   A.act['cb-open'] = (el) => A.openEntry(el.dataset.e);
   A.act['cb-val'] = (el) => A.set({ value: C.value === el.dataset.v ? null : el.dataset.v });
-  A.act['cb-more'] = () => { shownN += 48; page(); };
+  A.act['cb-more'] = (btn) => {
+    const start = shownN;
+    shownN = Math.min(start + batchSize, A.exList.length);
+    appendExamples(btn, D.byEntry.get(C.entry), A.exList, start);
+  };
   A.inp['cb-by'] = (el) => A.set({ 'group-by': el.value });
   A.act['cb-ex'] = (el) => {
     const items = (A.exList || []).map((x) => x.s.i);

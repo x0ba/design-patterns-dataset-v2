@@ -90,9 +90,18 @@
     for (const img of el.querySelectorAll('img[data-crop]:not([data-filled])')) {
       img.dataset.filled = '';
       const s = A.D.screens[+img.dataset.crop];
-      A.setImg(img, s, 'm', prio);
-      if (img.dataset.size === 'l') {
-        A.img(s, 'l', prio - 1).then((u) => { if (img.isConnected) img.src = u; }, () => {});
+      const sizes = img.dataset.size === 'l' ? ['m', 'l'] : ['m'];
+      for (const size of sizes) {
+        if (size === 'm' && img.src) continue;
+        A.img(s, size, size === 'm' ? prio : prio - 1).then((u) => {
+          if (img.isConnected && (size === 'l' || !img.src)) img.src = u;
+        }, () => {
+          // Let the next A.watch (Show more) retry the requested size near
+          // the viewport. Keep any preview and never loop on a broken URL.
+          if (size !== img.dataset.size) return;
+          delete img.dataset.filled;
+          delete el.dataset.w;
+        });
       }
     }
   };
