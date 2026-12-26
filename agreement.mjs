@@ -131,16 +131,38 @@ export function krippendorff(rows, distance) {
     alpha: deVal <= 0 ? null : 1 - doVal / deVal,
   }
 }
+// Keep rater and region order for equally scored matches. Disjoint bounds
+// cannot share pixels, so only build masks for plausible pairs.
+function region(l, r, i) {
+  let left = Infinity,
+    top = Infinity,
+    right = -Infinity,
+    bottom = -Infinity
+  for (const [x, y] of l.p) {
+    left = Math.min(left, x)
+    top = Math.min(top, y)
+    right = Math.max(right, x)
+    bottom = Math.max(bottom, y)
+  }
+  return { l, r, i, left, top, right, bottom, m: null }
+}
+
 export function agreement(sets) {
-  const items = sets.flatMap((ls, r) =>
-    ls.map((l, i) => ({ l, r, i, m: mask(l.p) })),
-  )
+  const byRater = sets.map((ls, r) => ls.map((l, i) => region(l, r, i)))
+  const items = byRater.flat()
   const groups = new Map(items.map((x) => [x, [x]])),
     edges = []
   for (const a of items)
-    for (const b of items)
-      if (a.r < b.r) {
-        const iou = overlap(a.m, b.m)
+    for (let r = a.r + 1; r < byRater.length; r++)
+      for (const b of byRater[r]) {
+        if (
+          a.left >= b.right ||
+          b.left >= a.right ||
+          a.top >= b.bottom ||
+          b.top >= a.bottom
+        )
+          continue
+        const iou = overlap((a.m ??= mask(a.l.p)), (b.m ??= mask(b.l.p)))
         // Nested patterns can share one box. Pair equal labels first so a
         // field and its autocomplete don't split each other's votes.
         if (iou >= 0.5)
