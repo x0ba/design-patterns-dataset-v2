@@ -14,7 +14,8 @@ const { submit, generate, records, cancel, nextDesignJob } =
 const { context } = await import('./counterfactual/agent.mjs')
 const { validatePatch } = await import('./counterfactual/render.mjs')
 const { measure, verify } = await import('./counterfactual/verify.mjs')
-const { action } = await import('./counterfactual/api.mjs')
+const { action, design, designIndex, read } =
+  await import('./counterfactual/api.mjs')
 test.after(() => {
   db.close()
   fs.rmSync(dir, { recursive: true })
@@ -74,6 +75,53 @@ const input = {
   instance: corpus(true).screens[0].labels[0].instance,
   changes: { style: ['Filled'] },
 }
+test('compact Design preserves corpus counts for all choices in the selected book', () => {
+  const index = designIndex()
+  const full = design(1, index)
+  const compact = design(1, index, true)
+  const filled = json([get('version'), 'text-field', 'style', 'Filled'])
+  const oldFilled = json(['old', 'text-field', 'style', 'Filled'])
+  assert.deepEqual({ ...compact, counts: full.counts }, full)
+  assert.equal(compact.counts[filled], 4) // Screen 1 itself is Outlined.
+  assert.equal(compact.counts[oldFilled], undefined)
+  assert.equal(full.counts[oldFilled], 1)
+  assert.deepEqual(design(8, index, true).counts, { [oldFilled]: 1 })
+  assert.deepEqual(design(7, index, true).counts, {
+    [json([get('version'), 'card', 'media', 'None'])]: 1,
+  })
+  assert.deepEqual(design(999, index, true), { screens: [] })
+})
+test('a branch arriving after load can use a different frozen book', async () => {
+  const index = designIndex()
+  const source = design(0, index, true)
+  const region = design(8, index).s.labels[0]
+  const key = json(['old', 'text-field', 'style', 'Filled'])
+  assert.equal(source.counts[key], undefined)
+  db.exec('savepoint branch')
+  try {
+    const id = run("insert into jobs(stage) values('queued')").lastInsertRowid
+    run(
+      'insert into cf_runs(id,screen,spec,record) values(?,?,?,?)',
+      id,
+      source.s.id,
+      json({ region, interventions: [] }),
+      json({ result: { annotation: field('Filled') } }),
+    )
+    const url = 'http://localhost/cf/run?id=' + id
+    const load = (query, getIndex) =>
+      read(new URL(url + query), null, (r) => r, getIndex)
+    assert.equal((await load('&counts=1')).counts, undefined)
+    run("update jobs set stage='done' where id=?", id)
+    const { counts, ...rest } = await load('&counts=1', () => index)
+    assert.deepEqual(rest, await load(''))
+    assert.deepEqual(counts, { [key]: 1 })
+    const reopened = design(0, index, true)
+    assert.equal(reopened.initialRun.id, id)
+    assert.deepEqual(reopened.counts, { ...source.counts, ...counts })
+  } finally {
+    db.exec('rollback to branch; release branch')
+  }
+})
 test('replay inputs stay tied to the capture even after later setup attempts', async () => {
   const { freezeInputs, bindInputs, readInputs } =
     await import('./preparation.mjs')

@@ -151,6 +151,9 @@ function prepare(key, load) {
   }
   return cache.responses.get(key)
 }
+function designIndex(cache = snapshot()) {
+  return cache.design ??= design.designIndex(screenIndex(cache).active)
+}
 function screenIndex(cache) {
   if (cache.index) return cache.index
   const screens =
@@ -508,14 +511,12 @@ const server = http.createServer(async (req, res) => {
     }
     if (path === '/cf/design') {
       const id = Number(u.searchParams.get('id'))
-      const load = cache => {
-        cache.design ??= design.designIndex(screenIndex(cache).active)
-        return design.design(id, cache.design)
-      }
-      if (!id) return await resource(path, load)
+      const compact = u.searchParams.has('compact')
+      const load = cache => design.design(id, designIndex(cache), compact)
+      if (!id) return await resource(path + compact, load)
       return await send(load(snapshot()))
     }
-    if (path.startsWith('/cf/')) return await design.read(u,res,send)
+    if (path.startsWith('/cf/')) return await design.read(u, res, send, designIndex)
     if (path === '/state') return await resource(path, state)
     if (path === '/graph') return await send(screenGraph(Number(u.searchParams.get('id') || NaN)))
     if (path === '/patterns') return await resource(path, recurringPatterns)
