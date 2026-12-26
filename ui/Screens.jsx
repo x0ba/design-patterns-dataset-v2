@@ -123,7 +123,7 @@ function statusOf(s) {
                   : 'Pending'
 }
 export default function Screens({
-  index: q,
+  index,
   setIndex,
   rows,
   state,
@@ -146,7 +146,7 @@ export default function Screens({
     }
     return [...options].sort(([a], [b]) => b - a)
   }, [screens, state.batches])
-  const { id, ...filtersAndSort } = q
+  const { id, grid, filters: q } = index
   const cursor = Math.max(
     0,
     rows.findIndex((s) => s.id === id),
@@ -184,12 +184,15 @@ export default function Screens({
           ? '/vote-' + selected.number
           : '')
     : ''
+  const reset = () => setIndex({ filters: {} })
   const update = (patch) => {
-    setIndex({ ...q, id: null, ...patch })
+    setIndex({ grid, filters: { ...q, ...patch } })
     selectRegion(0)
   }
   const choose = (i) => {
-    if (rows[i]) update({ id: rows[i].id })
+    if (!rows[i]) return
+    setIndex({ ...index, id: rows[i].id })
+    selectRegion(0)
   }
   const changeTab = (n) => {
     switchTab(n)
@@ -246,8 +249,8 @@ export default function Screens({
                 key={k}
                 name={k}
                 label={i ? 'Grid view' : 'List view'}
-                aria-pressed={!!q.grid === !!i}
-                onClick={() => setIndex({ ...q, grid: !!i })}
+                aria-pressed={!!grid === !!i}
+                onClick={() => setIndex({ ...index, grid: !!i })}
               />
             ))}
           </div>
@@ -316,7 +319,7 @@ export default function Screens({
             <button onClick={() => update({ sort: 'gaps', asc: false })}>
               Most proposals
             </button>
-            <button onClick={() => setIndex({})}>Reset</button>
+            <button onClick={reset}>Reset</button>
           </div>
         )}
         {!rows.length ? (
@@ -324,7 +327,7 @@ export default function Screens({
             {screens.length ? (
               <>
                 No matching screens
-                <button onClick={() => setIndex({})}>Clear filters</button>
+                <button onClick={reset}>Clear filters</button>
               </>
             ) : (
               <>
@@ -335,16 +338,16 @@ export default function Screens({
           </div>
         ) : (
           <VirtualList
-            key={q.grid ? 'grid' : 'list'}
+            key={grid ? 'grid' : 'list'}
             className="listing"
             items={rows}
             index={cursor}
-            resetKey={JSON.stringify(filtersAndSort)}
-            grid={q.grid}
-            bodyClass={q.grid ? 'tileList' : 'rowList'}
+            resetKey={JSON.stringify(q)}
+            grid={grid}
+            bodyClass={grid ? 'tileList' : 'rowList'}
             unit="screen"
             header={
-              !q.grid && (
+              !grid && (
                 <div className="screenRow sortRow">
                   {Object.entries(cols).map(([k, v]) => (
                     <button
@@ -369,7 +372,7 @@ export default function Screens({
             {(s, i) => (
               <button
                 key={s.id}
-                className={q.grid ? 'tile' : 'screenRow'}
+                className={grid ? 'tile' : 'screenRow'}
                 aria-pressed={screen.id === s.id}
                 onClick={(e) => {
                   choose(i)
@@ -381,11 +384,11 @@ export default function Screens({
               >
                 <span className="mono">{s.id}</span>
                 <span className="sourceCell flex">
-                  <Snapshot loading="lazy" src={shot(s, q.grid ? 480 : 112)} />
+                  <Snapshot loading="lazy" src={shot(s, grid ? 480 : 112)} />
                   <strong dir="auto">{s.source}</strong>
                 </span>
                 <span dir="auto">{s.view}</span>
-                {!q.grid && (
+                {!grid && (
                   <>
                     <span className="mono">{s.labels ?? '—'}</span>
                     <span className="mono">{s.unknown ?? '—'}</span>
@@ -408,7 +411,7 @@ export default function Screens({
                     </>
                   )}
                 </span>
-                {!q.grid && (
+                {!grid && (
                   <span className="mono">{s.alpha?.toFixed(3) ?? '—'}</span>
                 )}
               </button>

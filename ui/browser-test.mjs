@@ -479,6 +479,59 @@ test(
           .waitFor()
       },
     )
+    await t.test(
+      'screen and agreement lists follow filters, sort and refreshed data',
+      async (t) => {
+        const tab = await browser.newPage()
+        t.after(() => tab.close())
+        tab.setDefaultTimeout(5000)
+        await tab.clock.install()
+        let revised = false
+        await tab.route('**/state', async (route) => {
+          const state = await (await route.fetch()).json()
+          if (revised) state.screens.find((s) => s.id === 1).title = 'Updated'
+          await route.fulfill({ json: state })
+        })
+        await tab.route('**/agreement', async (route) => {
+          const stats = await (await route.fetch()).json()
+          stats.regionCounts = revised ? { 1: 3, 2: 0 } : { 1: 1, 2: 2 }
+          await route.fulfill({ json: stats })
+        })
+        await unlock(tab)
+        const screens = tab.locator('.rowList button')
+        await tab.locator('.criteria input').fill('Directions')
+        await tab.locator('.sortRow button[title="ID"]').click()
+        await screens.nth(1).click()
+        assert.match(await screens.nth(1).innerText(), /Directions 2/)
+        await tab.getByLabel('Grid view').click()
+        await tab
+          .locator('.tile[aria-pressed=true]:has-text("Directions 2")')
+          .waitFor()
+
+        await tab.getByRole('link', { name: 'Agreement', exact: true }).click()
+        const list = tab.locator('.agreementList')
+        const rows = list.locator('button.dataRow')
+        const source = tab.getByLabel('Source type')
+        await source.selectOption('documentation')
+        await tab.getByText('No rated screens for this source').waitFor()
+        await source.selectOption('all')
+        const regions = list.getByRole('button', { name: /Regions/ })
+        await regions.click()
+        assert.match(await rows.first().innerText(), /Directions 1/)
+        await regions.click()
+        assert.match(await rows.first().innerText(), /Directions 2/)
+        await rows.nth(1).click()
+        revised = true
+        await tab.clock.fastForward(5100)
+        await rows.first().getByText('Updated').waitFor()
+        assert.equal(await rows.first().getAttribute('aria-pressed'), 'true')
+        await rows.nth(1).getByText('0', { exact: true }).waitFor()
+
+        await tab.getByRole('link', { name: 'Screens', exact: true }).click()
+        await tab.locator('.tile:has-text("Directions 2")').waitFor()
+        assert.equal(await tab.locator('.tile').count(), 1)
+      },
+    )
     await t.test('α cutoffs filter screens independently', async (t) => {
       const tab = await browser.newPage()
       t.after(() => tab.close())

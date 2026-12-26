@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { Snapshot, Icon, Modal, shot, useData, labelName } from './shared'
 import { evidence, matchEvidence } from './evidence.mjs'
 import {
@@ -20,6 +20,7 @@ import {
 } from './Workbench'
 
 const alpha = (n) => (n == null ? '—' : n.toFixed(3))
+const regions = (s, counts) => counts?.[s.id] ?? s.labels
 function Summary({ stats: a, show }) {
   if (!a)
     return (
@@ -224,27 +225,30 @@ export default function Agreement({ screens, entries }) {
     [inspect, setInspect] = useState(false),
     [id, pick] = useState(),
     [sort, order] = useState(['alpha', 1])
-  const rated = screens.filter((s) => s.done && !s.excluded)
+  const rated = useMemo(
+    () => screens.filter((s) => s.done && !s.excluded),
+    [screens],
+  )
   const [key, direction] = sort
-  const rows = rated
-    .filter((s) => kind === 'all' || s.kind === kind)
-    .map((s) => ({ ...s, n: a?.regionCounts?.[s.id] ?? s.labels }))
-    .sort((x, y) => {
-      if (x[key] == null || y[key] == null)
-        return Number(x[key] == null) - Number(y[key] == null)
-      return (
-        direction *
-        (typeof x[key] === 'string'
-          ? x[key].localeCompare(y[key])
-          : x[key] - y[key])
-      )
-    })
+  const regionCounts = a?.regionCounts
+  const sortCounts = key === 'n' ? regionCounts : undefined
+  const rows = useMemo(() => {
+    const value = (s) => (key === 'n' ? regions(s, sortCounts) : s[key])
+    return rated
+      .filter((s) => kind === 'all' || s.kind === kind)
+      .sort((left, right) => {
+        const x = value(left),
+          y = value(right)
+        if (x == null || y == null) return Number(x == null) - Number(y == null)
+        return direction * (typeof x === 'string' ? x.localeCompare(y) : x - y)
+      })
+  }, [rated, kind, key, direction, sortCounts])
   const list = useList(rows, id, pick)
   const head = [
     ['id', 'ID'],
     ['source', 'Source'],
     ['view', 'Screen'],
-    ['n', a?.regionCounts ? 'Regions' : 'Labels'],
+    ['n', regionCounts ? 'Regions' : 'Labels'],
     [
       'observed',
       <>
@@ -332,7 +336,7 @@ export default function Agreement({ screens, entries }) {
                   </span>
                   <span title={r.view}>{r.view}</span>
                   <span className="mono" title={r.gaps + ' open proposals'}>
-                    {(a?.regionCounts ? r.n : r.labels) ?? '—'}
+                    {regions(r, regionCounts) ?? '—'}
                   </span>
                   <span
                     className={

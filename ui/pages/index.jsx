@@ -189,7 +189,7 @@ export default function Workspace() {
     [dataset, setDataset] = useState(null),
     [error, setError] = useState(''),
     [reload, setReload] = useState(0)
-  const [index, setIndex] = useState({}),
+  const [index, setIndex] = useState({ filters: {} }),
     [book, setBook] = useState({})
   const dirty = useRef(false),
     current = useRef('screens'),
@@ -207,13 +207,13 @@ export default function Workspace() {
   const ready = !!dataset
   useEffect(() => {
     if (ready && section === 'screens' && id === 'batch' && +region)
-      setIndex({ batch: region, status: 'All statuses' })
+      setIndex({ filters: { batch: region, status: 'All statuses' } })
     if (
       ready &&
       section === 'screens' &&
       ['application', 'documentation', 'github'].includes(id)
     )
-      setIndex({ kind: id, status: 'All statuses' })
+      setIndex({ filters: { kind: id, status: 'All statuses' } })
   }, [ready, section, id, region])
 
   useEffect(() => {
@@ -277,7 +277,7 @@ export default function Workspace() {
                 ? last.screens
                 : data.screens.map((s) => sourceInfo(s, data.catalog || []))
             if (!last.state && screens.some((s) => s.done && !s.excluded))
-              setIndex({ status: 'Rated' })
+              setIndex({ filters: { status: 'Rated' } })
             const next = { state: data, response, entries, screens, reload }
             cache.current = next
             setDataset(next)
@@ -328,8 +328,8 @@ export default function Workspace() {
     }
   }, [!!dataset])
   const rows = useMemo(
-    () => (dataset ? filterScreens(dataset.screens, index) : []),
-    [dataset?.screens, index],
+    () => (dataset ? filterScreens(dataset.screens, index.filters) : []),
+    [dataset?.screens, index.filters],
   )
   const batch = () => create(true)
   const common = { ...dataset, index, setIndex, rows, batch, refresh }
