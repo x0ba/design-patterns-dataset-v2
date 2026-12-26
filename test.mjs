@@ -173,6 +173,20 @@ test('polygon matching uses intersection rather than bounding boxes', () => {
   }
   assert.equal(agreement([[a], [b], [a]]).n, 2)
 })
+
+test('disjoint regions cannot disturb matches at the overlap cutoff', () => {
+  const a = square('form')
+  const half = { ...a, p: [[0, 0], [50, 0], [50, 100], [0, 100]] }
+  const touching = square('form', 100)
+  const below = { ...a, p: a.p.map(([x, y]) => [x, y + 110]) }
+  const report = agreement([[a], [below, touching, half], [half]])
+  assert.deepEqual(report.units.map((u) => u.indices), [
+    [0, 2, 0],
+    [null, 0, null],
+    [null, 1, null],
+  ])
+})
+
 test('Krippendorff’s α handles nominal data, missing values, MASI set distance, and 2-of-3 dimensions', () => {
   assert.equal(
     krippendorff([
