@@ -189,9 +189,14 @@ export function profile(id, key, value) {
           : 'medium',
   }
 }
+function choiceRows(rows, key, value) {
+  return rows.filter(({ l }) => l.attrs[key]?.includes(value))
+}
+function repositoryCount(rows) {
+  return new Set(rows.map((r) => repository(r.s.repo))).size
+}
 function stats(rows, key) {
-  const screens = new Set(rows.map((r) => r.s.id)),
-    repos = new Set(rows.map((r) => repository(r.s.repo)))
+  const screens = new Set(rows.map((r) => r.s.id))
   const fractions = rows
     .filter((r) => r.l.votes.length)
     .map(
@@ -200,7 +205,7 @@ function stats(rows, key) {
   return {
     regions: rows.length,
     screens: screens.size,
-    repositories: repos.size,
+    repositories: repositoryCount(rows),
     pinned: new Set(rows.filter((r) => r.s.sha).map((r) => r.s.id)).size,
     replayed: new Set(rows.filter((r) => r.s.replay?.match).map((r) => r.s.id))
       .size,
@@ -210,6 +215,76 @@ function stats(rows, key) {
     unanimous: fractions.filter((n) => n === 1).length,
   }
 }
+function opportunities(latest, entries, dimensions) {
+  const result = []
+  for (const {
+    version,
+    entry_id,
+    dimension_key,
+    sel,
+    regions,
+    choices,
+  } of dimensions) {
+    if (
+      version !== latest ||
+      regions < 5 ||
+      !choices.some((c) => c.repositories)
+    )
+      continue
+    const entry = entries.get(entry_id)
+    for (const { value, repositories } of choices)
+      if (repositories < 3)
+        result.push({
+          version,
+          entry_id,
+          entry_level: entry.level,
+          dimension_key,
+          sel,
+          target: value,
+          repositories,
+          entry_regions: regions,
+          terms: [entry.name + ' ' + value, entry_id],
+        })
+  }
+  return result.sort(
+    (a, b) =>
+      a.repositories - b.repositories || b.entry_regions - a.entry_regions,
+  )
+}
+// Planning needs only the latest book's consensus, without votes or pair rankings.
+export function collectionOpportunities() {
+  const version = get('version')
+  const entries = new Map(book(version).map((e) => [e.id, e]))
+  const screens = all(
+    `select s.repo, json_extract(s.report,'$.consensus') labels
+     from eligible_screens s join repos r on r.name=s.repo
+     where s.repo not in (select repo from excluded) and s.report is not null
+       and (s.version=? or s.version is null or s.version='')
+     order by s.id`,
+    version,
+  )
+  const regions = screens.flatMap((s) =>
+    (JSON.parse(s.labels) ?? []).map((l) => ({ l, s })),
+  )
+  const by = Map.groupBy(regions, ({ l }) => l.id)
+  const dimensions = []
+  for (const entry of entries.values()) {
+    const rows = by.get(entry.id) || []
+    for (const { key, values, sel } of entry.dims)
+      dimensions.push({
+        version,
+        entry_id: entry.id,
+        dimension_key: key,
+        sel,
+        regions: rows.length,
+        choices: values.map((value) => ({
+          value,
+          repositories: repositoryCount(choiceRows(rows, key, value)),
+        })),
+      })
+  }
+  return opportunities(version, entries, dimensions)
+}
 export function audit() {
   const { screens, books } = corpus()
   const latest = get('version')
@@ -218,8 +293,7 @@ export function audit() {
   const regions = screens.flatMap((s) => s.labels.map((l) => ({ l, s })))
   const by = Map.groupBy(regions, ({ l, s }) => s.version + '/' + l.id)
   const dimensions = [],
-    ranked = [],
-    opportunities = []
+    ranked = []
   for (const [version, entries] of books)
     for (const entry of entries.values()) {
       const rows = by.get(version + '/' + entry.id) || []
@@ -234,7 +308,7 @@ export function audit() {
         const missing = rows.filter(({ l }) => !l.attrs[key]?.length).length
         const missingness = rows.length ? missing / rows.length : null
         const choices = values.map((value) => {
-          const group = rows.filter(({ l }) => l.attrs[key]?.includes(value))
+          const group = choiceRows(rows, key, value)
           const combinations = new Map()
           for (const { l } of group)
             for (const [k, vs] of Object.entries(l.attrs))
@@ -263,19 +337,6 @@ export function audit() {
           choices,
         })
         for (const target of choices) {
-          if (
-            version === latest &&
-            rows.length >= 5 &&
-            observed.length &&
-            target.repositories < 3
-          )
-            opportunities.push({
-              ...base,
-              target: target.value,
-              repositories: target.repositories,
-              entry_regions: rows.length,
-              terms: [entry.name + ' ' + target.value, entry.id],
-            })
           for (const from of observed) {
             if (from === target) continue
             const score =
@@ -342,9 +403,6 @@ export function audit() {
     },
     dimensions,
     ranked: ranked.sort((a, b) => b.score - a.score),
-    opportunities: opportunities.sort(
-      (a, b) =>
-        a.repositories - b.repositories || b.entry_regions - a.entry_regions,
-    ),
+    opportunities: opportunities(latest, books.get(latest), dimensions),
   }
 }
