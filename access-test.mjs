@@ -196,3 +196,169 @@ test('Funnel requires an unlocked browser for all dashboard reads and actions', 
   assert.equal(limited.statusCode, 429)
   assert.ok(Number(limited.headers['retry-after']) > 0)
 })
+
+test('only local worker claims preserve dataset responses and the screen index', async (t) => {
+  const dir = fs.mkdtempSync(tmpdir() + '/atlas-claims-')
+  const previous = process.env.ATLAS_DATA
+  process.env.ATLAS_DATA = dir
+  const { DatabaseSync } = await import('node:sqlite')
+  const { db, job, run } = await import('./db.mjs')
+  t.after(() => {
+    db.close()
+    if (previous === undefined) delete process.env.ATLAS_DATA
+    else process.env.ATLAS_DATA = previous
+    fs.rmSync(dir, { recursive: true, force: true })
+  })
+  // Capture the real request handler without starting a listener or workers.
+  const create = t.mock.method(http, 'createServer')
+  const { prepare, state } = await import('./server.mjs')
+  const [handle] = create.mock.calls.at(-1).arguments
+  create.mock.restore()
+  const { claimJob } = await import('./worker.mjs')
+  const queue = (kind) => ({ id: job(1, kind, 'fixture'), payload: '{}' })
+  const proposal = queue('proposal')
+  const quality = queue('quality')
+  const rate = queue('rate')
+  const retry = queue('rate')
+  run("insert into repos(name) values ('fixture')")
+  run("insert into screens(id,repo,title) values (1,'fixture','Old')")
+  run("insert into quality(screen,job,state) values (1,?,'pending')", quality.id)
+
+  let current
+  const read = () => prepare('/state', cache => (current = state(cache)))
+  await read()
+  const screens = current.screens
+  assert.equal(current.proposalTasks[0].stage, 'queued')
+  const stable = ['/patterns', '/agreement', '/book']
+  for (const votes of [false, true])
+    for (const models of [false, true]) stable.push('/labels' + votes + models)
+  const live = ['/jobs', '/cf/design', '/proposals', '/feedback', '/setup-report']
+  const load = key => prepare(key, () => key)
+  const responses = new Map([...stable, ...live].map(key => [key, load(key)]))
+  await Promise.all(responses.values())
+  assert.equal(claimJob(proposal), 1)
+  const running = read()
+  await running
+  assert.equal(current.proposalTasks[0].stage, 'running')
+  assert.equal(current.screens, screens)
+  assert.equal(claimJob(proposal), 0)
+  assert.equal(read(), running)
+  for (const key of stable) assert.equal(load(key), responses.get(key))
+  for (const key of live) assert.notEqual(load(key), responses.get(key))
+
+  // A claim mixed with any dataset write must still refresh everything.
+  run("update screens set title='New' where id=1")
+  claimJob(quality)
+  await read()
+  for (const key of stable) assert.notEqual(load(key), responses.get(key))
+  assert.equal(current.screens[0].title, 'New')
+  assert.equal(current.screens[0].quality, 'pending')
+  run("update jobs set stage='failed' where id=?", quality.id)
+  await read()
+  assert.equal(current.screens[0].quality, 'failed')
+
+  const other = new DatabaseSync(db.location())
+  other.exec("update screens set title='External' where id=1")
+  other.close()
+  claimJob(rate)
+  await read()
+  assert.equal(current.screens[0].title, 'External')
+
+  const before = load('/book')
+  db.exec('begin')
+  claimJob(retry)
+  db.exec('rollback')
+  assert.notEqual(load('/book'), before)
+  await read()
+  db.exec(`create trigger edit after update on jobs begin
+    update screens set title='Trigger' where id=1;
+  end`)
+  assert.equal(claimJob(retry), 1)
+  await read()
+  assert.equal(current.screens[0].title, 'Trigger')
+
+  db.exec('drop trigger edit')
+  const last = queue('rate')
+  const slow = Promise.withResolvers()
+  const pending = prepare('/patterns', () => slow.promise)
+  const stale = prepare('/jobs', () => slow.promise)
+  await Promise.resolve()
+  claimJob(last)
+  assert.equal(load('/patterns'), pending)
+  const fresh = load('/jobs')
+  assert.notEqual(fresh, stale)
+  slow.reject(Error('retry'))
+  await assert.rejects(pending, /retry/)
+  await assert.rejects(stale, /retry/)
+  assert.notEqual(load('/patterns'), pending)
+  assert.equal(load('/jobs'), fresh)
+
+  await t.test('retained route bodies and ETags match a fresh read after a claim', async () => {
+    const { Readable } = await import('node:stream')
+    const passcode = fs.readFileSync(dir + '/.atlas-passcode', 'utf8').trim()
+    const login = Readable.from([new URLSearchParams({ passcode }).toString()])
+    login.method = 'POST'
+    login.url = '/'
+    login.headers = {
+      host: 'localhost',
+      origin: 'http://localhost',
+      'content-type': 'application/x-www-form-urlencoded',
+    }
+    const auth = new http.ServerResponse(login)
+    auth.end = () => {}
+    await handle(login, auth)
+    assert.equal(auth.statusCode, 303)
+    const cookie = auth.getHeader('set-cookie').split(';')[0]
+    async function get(url) {
+      const req = { method: 'GET', url, headers: { host: 'localhost', cookie } }
+      const res = new http.ServerResponse(req)
+      let body
+      res.end = bytes => { body = bytes }
+      await handle(req, res)
+      assert.equal(res.statusCode, 200, url)
+      const etag = res.getHeader('etag')
+      assert.ok(etag && body.length, url)
+      return { body, etag }
+    }
+
+    const consensus = [
+      { id: 'card', p: [[0, 0], [100, 0], [100, 100], [0, 100]], attrs: {} },
+      { id: 'button', p: [[10, 10], [40, 10], [40, 30], [10, 30]], attrs: {} },
+    ]
+    const units = consensus.map(({ id }) => ({ votes: [id, id, id] }))
+    const report = JSON.stringify({ consensus, units, dimensions: {} })
+    for (const id of [2, 3])
+      run("insert into screens(id,repo,report) values(?,'fixture',?)", id, report)
+    const next = { id: job(1, 'rate', 2, { rater: 1 }), payload: '{"rater":1}' }
+    const retained = [
+      '/patterns', '/agreement', '/book', '/labels', '/labels?compact',
+      '/labels?evidence', '/labels?compact&evidence',
+    ]
+    const sensitive = ['/jobs', '/state']
+    async function readAll() {
+      const results = new Map()
+      for (const path of [...retained, ...sensitive]) results.set(path, await get(path))
+      return results
+    }
+    const warm = await readAll()
+    assert.equal(JSON.parse(warm.get('/patterns').body)[0].count, 2)
+    const cached = new Map(stable.map(key => [key, prepare(key, assert.fail)]))
+    await Promise.all(cached.values())
+    assert.equal(claimJob(next), 1)
+    const claimed = await readAll()
+    for (const key of stable) assert.equal(prepare(key, assert.fail), cached.get(key), key)
+    for (const path of retained)
+      assert.deepEqual(claimed.get(path), warm.get(path), path)
+    for (const path of sensitive) {
+      assert.notEqual(claimed.get(path).etag, warm.get(path).etag, path)
+      assert.notDeepEqual(claimed.get(path).body, warm.get(path).body, path)
+    }
+
+    // Force a full invalidation without changing the claimed job or dataset.
+    run('update screens set title=title where id=2')
+    const rebuilt = await readAll()
+    for (const key of stable) assert.notEqual(prepare(key, assert.fail), cached.get(key), key)
+    for (const [path, result] of rebuilt)
+      assert.deepEqual(claimed.get(path), result, path)
+  })
+})

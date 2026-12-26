@@ -59,6 +59,19 @@ export function nextJob(kind, now = Date.now()) {
   return j
 }
 
+// Count only the directly updated row of an autocommitted claim. Trigger
+// writes and changes in a transaction still invalidate the full dashboard.
+export let jobClaims = 0
+export function claimJob(j) {
+  const { changes } = run(
+    "update jobs set stage='running',payload=? where id=? and stage='queued'",
+    j.payload,
+    j.id,
+  )
+  if (!db.isTransaction) jobClaims += changes
+  return changes
+}
+
 export async function loop(kind, handler) {
   while (true) {
     await sleep(kind === 'discover' ? 2200 : 600)
@@ -69,15 +82,7 @@ export async function loop(kind, handler) {
     if (get('paused') === '1' || Number(get(quota + 'Until')) > Date.now())
       continue
     const j = nextJob(kind)
-    if (!j) continue
-    if (
-      !run(
-        "update jobs set stage='running',payload=? where id=? and stage='queued'",
-        j.payload,
-        j.id,
-      ).changes
-    )
-      continue
+    if (!j || !claimJob(j)) continue
     if (ai) {
       const status = await authStatus(ai.provider)
       if (!status.signedIn) {

@@ -37,7 +37,7 @@ import {
 import { webBatch, catalog, curatedSources } from './web.mjs'
 import { batch } from './collect.mjs'
 import { defaultTopics } from './discovery.mjs'
-import { start, loop } from './worker.mjs'
+import { start, loop, jobClaims } from './worker.mjs'
 import { approveScreen } from './quality.mjs'
 import { models, selection, chooseModel, authStatus, quotaKey } from './ai.mjs'
 import { rate } from './rate.mjs'
@@ -131,13 +131,24 @@ function screen(id) {
   }))
   return s
 }
-// total_changes covers this connection (including workers); data_version
-// covers commits by other processes. Keep only the current dataset snapshot.
+// Only a queued -> running claim can keep the screen and Design indexes.
+// The screen list checks for failed quality jobs, so neither stage changes it.
+// Design responses still need fresh job history, as do other live resources.
+const datasetOnly = new Set([
+  '/patterns', '/agreement', '/book',
+  '/labelstruefalse', '/labelstruetrue', '/labelsfalsefalse', '/labelsfalsetrue',
+])
 let cached = {}, explorationEvents = 0
 function snapshot() {
   const local = one('select total_changes() n').n - sessionChanges - explorationEvents
-  const key = local + ':' + one('pragma data_version').data_version
-  if (cached.key !== key) cached = { key, responses: new Map() }
+  const key = (local - jobClaims) + ':' + one('pragma data_version').data_version
+  if (cached.key !== key) {
+    cached = { key, jobClaims, responses: new Map() }
+  } else if (cached.jobClaims !== jobClaims) {
+    cached.jobClaims = jobClaims
+    for (const resource of cached.responses.keys())
+      if (!datasetOnly.has(resource)) cached.responses.delete(resource)
+  }
   return cached
 }
 // Only fixed dashboard resources are cached; never key the cache on arbitrary
@@ -149,7 +160,9 @@ function prepare(key, load) {
       .then(() => load(cache))
       .then(key === '/state' ? stateRepresentation : representation)
     cache.responses.set(key, pending)
-    pending.catch(() => cache.responses.delete(key))
+    pending.catch(() => {
+      if (cache.responses.get(key) === pending) cache.responses.delete(key)
+    })
   }
   return cache.responses.get(key)
 }
@@ -610,7 +623,9 @@ const server = http.createServer(async (req, res) => {
     res.end(json({ error: e.message }))
   }
 })
-server.listen(port, '127.0.0.1', () => {
+export { prepare, state }
+
+function onListening() {
   console.log('http://127.0.0.1:' + server.address().port)
   if (!process.env.UI_ONLY) designWorker()
   if (!process.env.UI_ONLY && !process.env.CF_ONLY) {
@@ -622,4 +637,6 @@ server.listen(port, '127.0.0.1', () => {
   // still go through authorize and retry on demand if warming fails.
   prepare('/state', state).catch(() => {})
   prepare('/book', () => book()).catch(() => {})
-})
+}
+if (import.meta.main ?? (process.argv[1] === import.meta.filename))
+  server.listen(port, '127.0.0.1', onListening)
