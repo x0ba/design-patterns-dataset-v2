@@ -115,6 +115,81 @@ test('replay inputs stay tied to the capture even after later setup attempts', a
   }
 })
 
+test('audit summary matches frozen consensus coverage without the detailed audit', async () => {
+  const { auditSummary } = await import('./counterfactual/summary.mjs')
+  const compare = () =>
+    assert.equal(json(auditSummary()), json(audit().summary))
+  db.exec('savepoint summary')
+  try {
+    compare()
+    db.exec('delete from screens')
+    // Keep the generated audits small, with one entry shared across versions.
+    const current = book().filter((e) => ['text-field', 'card'].includes(e.id))
+    run("insert into books values('current',?)", json(current))
+    set('version', 'current')
+    compare()
+
+    function screen(repo, version, report) {
+      return run(
+        'insert into screens(repo,version,report) values(?,?,?)',
+        repo,
+        version,
+        report,
+      ).lastInsertRowid
+    }
+    // Even an unknown label loads its frozen book, without falling back to
+    // a matching entry in the latest book.
+    screen('b/site', 'old', json({ consensus: [{ id: 'card', p, attrs: {} }] }))
+    compare()
+    const report = json({ consensus: [field('Retired')] })
+    const reviewed = screen('a/site', 'old', report)
+    screen('a/site', null, json({ consensus: [field('Filled')] }))
+    screen('c/site', 'missing', '{}')
+    screen('d/site', 'missing', null)
+    screen('d/site', 'missing', 'null')
+    screen('orphan', 'missing', report)
+    screen('e/site', 'missing', report)
+    run("insert into excluded(repo) values('e/site')")
+    for (const state of ['held', 'pending'])
+      run(
+        'insert into quality(screen,state) values(?,?)',
+        screen('f/site', 'missing', report),
+        state,
+      )
+    run("insert into edits(screen,labels) values(?,'[]')", reviewed)
+    compare()
+    const missing = screen('a/site', 'missing', report)
+    assert.throws(auditSummary, TypeError)
+    assert.throws(audit, TypeError)
+    run('delete from screens where id=?', missing)
+
+    let seed = 42
+    function pick(xs) {
+      seed = (seed * 16807) % 2147483647
+      return xs[seed % xs.length]
+    }
+    for (let i = 0; i < 25; i++) {
+      const consensus = Array.from({ length: pick([0, 1, 2, 5]) }, () => ({
+        id: pick(['card', 'text-field', 'unknown']),
+        p,
+        attrs: {
+          style: pick([[], ['Filled'], ['Retired'], ['irrelevant']]),
+          supporting: pick([[], ['Label', 'Label', 'Placeholder']]),
+          extra: ['ignored'],
+        },
+      }))
+      screen(
+        pick(['a/site', 'b/site', 'e/site']),
+        pick([null, '', 'old', 'current']),
+        json({ consensus }),
+      )
+      compare()
+    }
+  } finally {
+    db.exec('rollback to summary; release summary')
+  }
+})
+
 test('audit resolves frozen books, many selections, uncertainty, explicit negatives and gaps', () => {
   const { dimensions, ranked } = audit()
   const dim = (entry, key) =>

@@ -14,6 +14,7 @@ import { generate, submit, records, enqueue } from './counterfactual/engine.mjs'
 import { session, baseline } from './counterfactual/render.mjs'
 
 import { collection, metrics } from './counterfactual/research.mjs'
+import { auditSummary } from './counterfactual/summary.mjs'
 import { verify } from './counterfactual/verify.mjs'
 const [action, ...args] = process.argv.slice(2)
 function input(value, data) {
@@ -70,10 +71,8 @@ async function main() {
       })
     return
   }
-  if (action === 'audit') {
-    const a = audit()
-    return write(args[0] === 'summary' ? a.summary : a)
-  }
+  if (action === 'audit')
+    return write(args[0] === 'summary' ? auditSummary() : audit())
   if (action === 'collect')
     return write(collection(Number(args[0] || 10), args.includes('--queue')))
   if (action === 'export' || action === 'metrics') {
