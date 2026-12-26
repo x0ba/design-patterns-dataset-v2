@@ -288,6 +288,33 @@ test('static edits preserve generated content and detect a field frame around a 
   )
 })
 
+test('cold navigation allows a 60s bundle and 36s mount within one browser budget', async (t) => {
+  const { browserDeadline, navigate } = await import('./runner/navigation.cjs')
+  t.mock.timers.enable({ apis: ['Date'], now: 0 })
+  const deadline = browserDeadline(true)
+  let stable = 0
+  const page = {
+    async goto(url, { timeout }) {
+      assert.equal(timeout, 105000)
+      t.mock.timers.tick(60000)
+      return { status: () => 200 }
+    },
+    async addStyleTag() {},
+    async waitForTimeout(ms) {
+      t.mock.timers.tick(ms)
+    },
+    async evaluate() {
+      if (Date.now() < 96000) return null
+      stable++
+      return 'mounted'
+    },
+  }
+  await navigate(page, '/menu', {}, true, deadline)
+  assert.equal(deadline, 150000)
+  assert.equal(stable, 4)
+  assert.ok(Date.now() < deadline)
+})
+
 test('server replays wait for a cold bundle and a late-mounted field', async () => {
   const { session, folder } = await import('./counterfactual/render.mjs')
   const repo = 'test/cold-start'
@@ -299,15 +326,16 @@ test('server replays wait for a cold bundle and a late-mounted field', async () 
       JSON.stringify({ command: ['node', 'server.js'] }),
     ).lastInsertRowid
   fs.mkdirSync(dir + '/cold-start')
-  // Cross the old 45s navigation and 95s overall limits, with an empty
-  // document while the client loads the route after DOMContentLoaded.
+  // Cover real script loading and a late mount here. The clock test above
+  // crosses the old 45s navigation and 95s overall limits on every run.
+  const slow = process.env.ATLAS_TEST_COLD_START === '1'
   fs.writeFileSync(
     dir + '/cold-start/server.js',
     `require('http').createServer((req, res) => {
       if (req.url === '/bundle.js') {
         res.setHeader('Content-Type', 'text/javascript')
-        const bundle = 'setTimeout(() => document.body.innerHTML = "<input placeholder=Search>", 36000)'
-        setTimeout(() => res.end(bundle), 60000)
+        const bundle = 'setTimeout(() => document.body.innerHTML = "<input placeholder=Search>", ${slow ? 36000 : 750})'
+        setTimeout(() => res.end(bundle), ${slow ? 60000 : 500})
       } else {
         res.setHeader('Content-Type', 'text/html')
         res.end('<div id="root"></div><script defer src="/bundle.js"></script>')
