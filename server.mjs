@@ -1,7 +1,7 @@
 import { screenGraph, recurringPatterns } from './graphs.mjs'
 import { labelModels } from './label-provenance.mjs'
 import { authorize, sessionChanges } from './access.mjs'
-import { representation, sendFile, sendShot } from './responses.mjs'
+import { representation, stateRepresentation, sendFile, sendShot } from './responses.mjs'
 import { evidence, matchEvidence } from './ui/evidence.mjs'
 import * as design from './counterfactual/api.mjs'
 import { preview } from './counterfactual/preview.mjs'
@@ -145,7 +145,9 @@ function snapshot() {
 function prepare(key, load) {
   const cache = snapshot()
   if (!cache.responses.has(key)) {
-    const pending = Promise.resolve().then(() => load(cache)).then(representation)
+    const pending = Promise.resolve()
+      .then(() => load(cache))
+      .then(key === '/state' ? stateRepresentation : representation)
     cache.responses.set(key, pending)
     pending.catch(() => cache.responses.delete(key))
   }

@@ -1,9 +1,13 @@
 import { useState, useEffect, useLayoutEffect, useRef } from 'react'
+import { stateResponse } from './state.mjs'
 
 async function request(path, data, signal, previous) {
   const res = await fetch('/' + path, {
     signal,
-    headers: previous?.etag ? { 'If-None-Match': previous.etag } : {},
+    headers: {
+      ...(previous?.etag && { 'If-None-Match': previous.etag }),
+      ...(previous?.base && { 'Atlas-State-Base': previous.base }),
+    },
     ...(data
       ? {
           method: 'POST',
@@ -16,6 +20,7 @@ async function request(path, data, signal, previous) {
   if (res.status === 401) location.reload()
   const value = await res.json()
   if (!res.ok) throw Error(value.error || res.statusText)
+  if (path === 'state') return stateResponse(value, res.headers, previous)
   if (
     data &&
     !['ai/status', 'cf/event', 'cf/examples', 'cf/preview'].includes(path)

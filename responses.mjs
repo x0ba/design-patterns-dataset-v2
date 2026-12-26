@@ -2,6 +2,7 @@ import { readFile, stat } from 'node:fs/promises'
 import { gzip } from 'node:zlib'
 import { promisify } from 'node:util'
 import { hash, json } from './db.mjs'
+import { splitState } from './ui/state.mjs'
 
 const compress = promisify(gzip)
 
@@ -11,9 +12,9 @@ export function representation(value) {
   const bytes = Buffer.isBuffer(value) ? value : Buffer.from(json(value))
   const tag = `W/"${hash(bytes)}"`
   let compressed
-  return async (req, res) => {
+  async function respond(req, res) {
     res.setHeader('ETag', tag)
-    res.setHeader('Vary', 'Accept-Encoding')
+    res.appendHeader('Vary', 'Accept-Encoding')
     if (req.headers['if-none-match'] === tag) {
       res.statusCode = 304
       return res.end()
@@ -25,6 +26,26 @@ export function representation(value) {
       return res.end(body)
     }
     res.end(bytes)
+  }
+  return Object.assign(respond, { etag: tag })
+}
+
+// Keep exactly two representations per snapshot. Polls always condition on
+// the full state, even after receiving a smaller body with its own ETag.
+export function stateRepresentation(value) {
+  const full = representation(value)
+  const { base, rest } = splitState(value)
+  const token = hash(json(base))
+  const update = representation({ reuse: token, etag: full.etag, state: rest })
+  return (req, res) => {
+    res.setHeader('Vary', 'Atlas-State-Base')
+    res.setHeader('Atlas-State-Base', token)
+    if (
+      req.headers['if-none-match'] === full.etag ||
+      req.headers['atlas-state-base'] !== token
+    )
+      return full(req, res)
+    return update(req, res)
   }
 }
 
