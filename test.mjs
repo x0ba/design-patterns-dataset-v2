@@ -300,6 +300,41 @@ test('Krippendorff’s α handles nominal data, missing values, MASI set distanc
   ])
   assert.ok(dim.alpha > 0)
 })
+
+test('FIFO workers pick the oldest eligible job across immediate jobs and retries', async (t) => {
+  const { nextJob } = await import('./worker.mjs')
+  db.exec('savepoint fifo')
+  t.after(() => db.exec('rollback to fifo; release fifo'))
+  assert.equal(nextJob('rate'), undefined)
+  db.exec(`insert into jobs(kind,stage,due,tries) values
+    ('rate','running',0,0), ('web','queued',0,0), ('rate','queued',null,0),
+    ('rate','queued',20,2), ('rate','queued',10,1), ('rate','queued',0,0),
+    ('rate','queued',0,0), ('rate','queued',-1,0), ('rate','queued',-3,0)`)
+  for (const now of [-4, -3, -1, 0, 9, 10, 19, 20]) {
+    assert.deepEqual(
+      nextJob('rate', now),
+      one(
+        "select * from jobs where stage='queued' and kind='rate' and due<=? order by id limit 1",
+        now,
+      ),
+    )
+  }
+})
+
+test('a blocked proposal at the head of the queue keeps its place', async (t) => {
+  const { nextJob } = await import('./worker.mjs')
+  db.exec('savepoint blocked')
+  t.after(() => db.exec('rollback to blocked; release blocked'))
+  db.exec(`insert into jobs(kind,stage,target,payload,due) values
+    ('proposal','running','Review','{"id":1}',0),
+    ('proposal','queued','Review','{"id":1}',10),
+    ('proposal','queued','Review','{"id":2}',0)`)
+  assert.equal(nextJob('proposal', 9).payload, '{"id":2}')
+  assert.equal(nextJob('proposal', 10), undefined)
+  run("update jobs set target='Match reports' where stage='running'")
+  assert.equal(nextJob('proposal', 9), undefined)
+})
+
 test('structured quota failure preserves retry budget and observes provider reset', () => {
   const out = Buffer.from(
     json({
