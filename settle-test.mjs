@@ -363,6 +363,33 @@ test('settling repairs a rejected answer and leaves the votes alone', async () =
   run("update jobs set stage='done'")
   assert.equal(queueSettling(0.9).length, 0)
 
+  // Usage includes a dimension request whose answer was rejected. A group
+  // accepted while the model worked sends the new report back to matching.
+  let rejected = false
+  const slow = async (prompt, ...rest) => {
+    const response = await ask(prompt, ...rest)
+    if (!prompt.startsWith('Code the observable') || rejected) return response
+    rejected = true
+    run("update proposals set state='accepted' where id=?", first.id)
+    return { ...response, answer: { R0: { missing: [0] } } }
+  }
+  run(
+    'delete from proposal_links where report in (select id from proposals where rater=-1)',
+  )
+  run('delete from proposals where rater=-1')
+  assert.equal(await settle(queued, slow), '4 regions settled')
+  const last = one('select usage from assisted order by id desc')
+  assert.equal(JSON.parse(last.usage).length, 11)
+  const added = one('select id from proposals where rater=-1')
+  assert.equal(
+    one('select count(*) n from proposal_links where report=?', added.id).n,
+    0,
+  )
+  assert.equal(
+    one("select count(*) n from jobs where target='Match reports'").n,
+    1,
+  )
+
   run("insert into edits(screen,labels) values(2,'[]')")
   assert.equal(
     await settle(queued, () => assert.fail('Asked about a reviewed screen')),

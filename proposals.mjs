@@ -64,6 +64,17 @@ function groupReports(rows, readyOnly) {
   return result
 }
 
+// A group can be accepted, merged or dismissed while a model labels a screen.
+// Its new report then needs matching, which also codes it when accepted.
+const joinable = (root) =>
+  !!one(
+    `select 1 from proposals p left join proposal_links l on l.report=p.id
+    where p.id=? and p.state='open' and coalesce(l.root,p.id)=p.id and not exists
+    (select 1 from jobs where kind='proposal' and stage in ('queued','running')
+      and json_extract(payload,'$.id')=p.id)`,
+    root,
+  )
+
 // Edited and assisted label sets can repeat a report from an earlier pass.
 // Labels that already name an established proposal join its group directly.
 export function recordReports(screen, rater, labels, roots = new Map()) {
@@ -89,7 +100,7 @@ export function recordReports(screen, rater, labels, roots = new Map()) {
       ...l.gap,
     )
     const root = roots.get(json([l.gap[0], l.p]))
-    if (root)
+    if (root && joinable(root))
       run(
         'insert into proposal_links(report,root) values(?,?)',
         lastInsertRowid,

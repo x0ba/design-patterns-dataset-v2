@@ -528,15 +528,16 @@ ${json(controls)}
         insist(
           (correction) =>
             codeDimensions(structuredClone(labels), entries, {
-              ask: (prompt) => ask(prompt, s, null, images),
+              ask: async (prompt) => {
+                const response = await ask(prompt, s, null, images)
+                usage.push(response.usage)
+                return response
+              },
               context:
                 'The close-ups show the same screenshot enlarged, with rulers in screenshot pixels. Use only visible pixels.',
               correction,
             }),
-          (r) => {
-            if (r.usage) usage.push(r.usage)
-            return r.labels
-          },
+          (r) => r.labels,
         ),
       ),
     )
@@ -591,6 +592,7 @@ export async function settle(j, ask) {
     'select labels from ratings where screen=? order by rater',
     s.id,
   ).map((r) => JSON.parse(r.labels))
+  await fetchOriginal(s)
   const settled = await settleScreen(
     s,
     ratings,
@@ -671,9 +673,7 @@ export async function fetchOriginal(screen, get = fetch) {
 
 if (import.meta.main ?? process.argv[1] === import.meta.filename) {
   const rows = queueSettling(Number(process.argv[2] ?? 0.5))
-  let found = 0
-  for (const s of rows) found += await fetchOriginal(s)
   console.log(
-    `Queued ${rows.length} screens. Full-size images available for ${found}. The running dashboard settles them.`,
+    `Queued ${rows.length} screens. The running dashboard settles them.`,
   )
 }

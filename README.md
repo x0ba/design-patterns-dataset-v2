@@ -143,6 +143,8 @@ Independent raters disagree most on dense screens. Usually one rater skipped a r
 
 The close-ups come from the full-size original image when its host and checksum match the saved source, and from the 1280 × 800 screenshot otherwise. The result is saved as an assisted review whose context has `method: 'settle'` and the history of steps. The three votes and their agreement do not change, and a human review still takes priority. Settling costs about as much as ten ratings, so choose the cutoff with care.
 
+The sweep looks for parts without a label. It does not look for a second role on a part that already has one. That is left to the check.
+
 Settled labels come from a model and have not been checked by a person. Do not count them as independent votes.
 
 ### Control coverage check
