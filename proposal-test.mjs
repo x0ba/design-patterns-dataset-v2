@@ -452,3 +452,56 @@ test('matching never invents a report or uses excluded examples, including durin
   assert.equal(active(401)[0].id, '?')
   assert.equal(grouped().find((g) => g.id === first).related.length, 0)
 })
+
+test('overlapping acceptance searches share one image pass and release failed work', async () => {
+  const a = add(501, 'Open file')
+  const b = add(502, 'Choose file')
+  for (const id of [a, b])
+    run('insert into proposal_links(report,root) values(?,?)', id, id)
+  const payload = (id) => ({
+    id,
+    level: 'component',
+    name: 'File chooser',
+    def: 'Select a file',
+  })
+  let calls = 0
+  const accept = (id) =>
+    processProposal(payload(id), async (_, s, f, shots) => {
+      if (!shots.length) return { answer: [id === a ? b : a] }
+      calls++
+      if (calls === 1) throw Error('Temporary failure')
+      await wait(5)
+      return {
+        answer: {
+          dimensions: [dim],
+          regions: { [a]: attrs('Button'), [b]: attrs('Button') },
+        },
+      }
+    })
+  await assert.rejects(accept(a), /Temporary failure/)
+  const results = await Promise.all([accept(a), accept(b)])
+  assert.ok(results.includes('Already resolved'))
+  assert.equal(calls, 2)
+  assert.equal(
+    one(
+      "select count(*) n from proposals where id in (?,?) and state='accepted'",
+      a,
+      b,
+    ).n,
+    1,
+  )
+})
+
+test('a change during matching stops stale work before the first vision call', async () => {
+  const id = add(503, 'Print this page')
+  run('insert into proposal_links(report,root) values(?,?)', id, id)
+  const result = await processProposal(
+    { id, level: 'component', name: 'Print page', def: 'Print' },
+    async (_, s, f, shots) => {
+      assert.equal(shots.length, 0)
+      run("update proposals set state='dismissed' where id=?", id)
+      return { answer: [] }
+    },
+  )
+  assert.equal(result, 'Already resolved')
+})

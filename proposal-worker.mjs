@@ -1,5 +1,5 @@
 import fs from 'node:fs'
-import { dir, tx, run, book, json, updateBook, job } from './db.mjs'
+import { dir, db, tx, run, book, json, updateBook, job } from './db.mjs'
 import { reports, queueMatching } from './proposals.mjs'
 import { validate } from './agreement.mjs'
 
@@ -168,7 +168,7 @@ function incorporate(answer, batch, dims, locked) {
   return coded
 }
 
-async function code(rows, entry, ask) {
+async function code(rows, entry, ask, checkMembers) {
   const batches = []
   let batch = [],
     images = new Set()
@@ -186,6 +186,7 @@ async function code(rows, entry, ask) {
   const coded = new Map()
   const seen = new Map()
   async function inspect(batch, locked) {
+    checkMembers()
     const shots = [...Map.groupBy(batch, (r) => r.screen)].map(
       ([screen, rs]) => ({
         caption:
@@ -237,6 +238,25 @@ Return {"level":"component","dimensions":[{"key":"camelCase","name":"Readable la
   return coded
 }
 
+// Two independent acceptance searches can discover the same reports. Wait
+// only for overlapping image work, then check what is still open.
+const coding = new Map()
+async function withReports(ids, work) {
+  for (;;) {
+    const busy = ids.map((id) => coding.get(id)).filter(Boolean)
+    if (!busy.length) break
+    await Promise.all(busy)
+  }
+  const { promise, resolve } = Promise.withResolvers()
+  for (const id of ids) coding.set(id, promise)
+  try {
+    return await work()
+  } finally {
+    for (const id of ids) coding.delete(id)
+    resolve()
+  }
+}
+
 export async function processProposal(payload, request) {
   // Each proposal job is bound to one model, including any second coding pass.
   let codingModel
@@ -263,55 +283,62 @@ export async function processProposal(payload, request) {
   if (!members.length) return
   const id = existing?.id ?? target.id
   const entry = existing ? JSON.parse(existing.entry) : proposed
-  const coded = await code(members, entry, ask)
-  tx(() => {
-    const current = new Map(reports().map((r) => [r.id, r]))
-    if (existing && current.get(id)?.entry !== existing.entry)
+  const lookup = db.prepare(`
+    select p.state,p.entry,l.root from proposals p
+    join screens s on s.id=p.screen left join proposal_links l on l.report=p.id
+    where p.id=? and s.repo not in (select repo from excluded)`)
+  function checkMembers() {
+    if (existing && lookup.get(id)?.entry !== existing.entry)
       throw Error('Accepted entry changed during coding')
-    if (
-      members.some(
-        (r) =>
-          current.get(r.id)?.state !== 'open' ||
-          current.get(r.id).root !== r.root,
-      )
-    )
-      throw Error('Proposal membership changed during coding')
-    if (
-      !existing &&
-      book().some((e) => e.name.toLowerCase() === name.toLowerCase())
-    )
-      throw Error('This codebook entry already exists')
     for (const r of members) {
-      run(
-        `insert or replace into proposal_links(report,root,attrs,revision)
-        values(?,?,?,coalesce((select max(id) from reviews where screen=?),0))`,
-        r.id,
-        id,
-        json(coded.get(r.id)),
-        r.screen,
-      )
-      if (codingModel?.model)
-        run(
-          'insert or replace into proposal_label_models values(?,?,?,?,?)',
-          r.id,
-          r.screen,
-          codingModel.provider,
-          codingModel.model,
-          codingModel.effort,
-        )
-      if (r.id !== id)
-        run(
-          "update proposals set state='merged',entry=? where id=?",
-          json({ mergedInto: id }),
-          r.id,
-        )
+      const row = lookup.get(r.id)
+      if (row?.state !== 'open' || row.root !== r.root)
+        throw Error('Proposal membership changed during coding')
     }
-    run(
-      "update proposals set state='accepted',entry=? where id=?",
-      json(entry),
-      id,
-    )
-    updateBook()
+  }
+  return withReports([id, ...members.map((r) => r.id)], async () => {
+    const state = lookup.get(target.id)?.state
+    if (state && state !== target.state) return 'Already resolved'
+    const coded = await code(members, entry, ask, checkMembers)
+    tx(() => {
+      checkMembers()
+      if (
+        !existing &&
+        book().some((e) => e.name.toLowerCase() === name.toLowerCase())
+      )
+        throw Error('This codebook entry already exists')
+      for (const r of members) {
+        run(
+          `insert or replace into proposal_links(report,root,attrs,revision)
+        values(?,?,?,coalesce((select max(id) from reviews where screen=?),0))`,
+          r.id,
+          id,
+          json(coded.get(r.id)),
+          r.screen,
+        )
+        if (codingModel?.model)
+          run(
+            'insert or replace into proposal_label_models values(?,?,?,?,?)',
+            r.id,
+            r.screen,
+            codingModel.provider,
+            codingModel.model,
+            codingModel.effort,
+          )
+        if (r.id !== id)
+          run(
+            "update proposals set state='merged',entry=? where id=?",
+            json({ mergedInto: id }),
+            r.id,
+          )
+      }
+      run(
+        "update proposals set state='accepted',entry=? where id=?",
+        json(entry),
+        id,
+      )
+      updateBook()
+    })
+    return entry.name + ' · ' + members.length + ' reports coded'
   })
-  return entry.name + ' · ' + members.length + ' reports coded'
 }
