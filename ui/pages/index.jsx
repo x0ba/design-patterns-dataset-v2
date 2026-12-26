@@ -28,6 +28,7 @@ import Graphs from '../Graphs'
 import Screens, { filterScreens } from '../Screens'
 import Codebook from '../Codebook'
 import Editor from '../Editor'
+import { sameScreenInputs } from '../state.mjs'
 
 const sections = [
   ['screens', 'PanelsTopLeft'],
@@ -269,13 +270,9 @@ export default function Workspace() {
           if (closed) return
           if (last.response !== response || last.reload !== reload) {
             if (last.state) clearData()
-            const screens =
-              last.state &&
-              (last.state === data ||
-                JSON.stringify(last.state.screens) ===
-                  JSON.stringify(data.screens))
-                ? last.screens
-                : data.screens.map((s) => sourceInfo(s, data.catalog || []))
+            const screens = sameScreenInputs(last.state, data)
+              ? last.screens
+              : data.screens.map((s) => sourceInfo(s, data.catalog || []))
             if (!last.state && screens.some((s) => s.done && !s.excluded))
               setIndex({ status: 'Rated' })
             const next = { state: data, response, entries, screens, reload }

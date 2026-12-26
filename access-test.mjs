@@ -5,6 +5,10 @@ import fs from 'node:fs'
 import { tmpdir } from 'node:os'
 import { once } from 'node:events'
 import { spawn } from 'node:child_process'
+import { buffer } from 'node:stream/consumers'
+import { gunzipSync } from 'node:zlib'
+import { DatabaseSync } from 'node:sqlite'
+import { sameScreenInputs, stateResponse } from './ui/state.mjs'
 
 test('Funnel requires an unlocked browser for all dashboard reads and actions', async (t) => {
   const dir = fs.mkdtempSync(tmpdir() + '/atlas-access-')
@@ -47,8 +51,7 @@ test('Funnel requires an unlocked browser for all dashboard reads and actions', 
     })
     req.end(body)
     const [res] = await once(req, 'response')
-    res.resume()
-    await once(res, 'end')
+    res.body = await buffer(res)
     return res
   }
   const login = (passcode, headers) =>
@@ -123,18 +126,61 @@ test('Funnel requires an unlocked browser for all dashboard reads and actions', 
   const changed = await request('/state', conditional)
   assert.equal(changed.statusCode, 200)
   assert.notEqual(changed.headers.etag, response.headers.etag)
+  await t.test('polls reuse only the matching snapshot fields', async () => {
+    const previous = stateResponse(
+      JSON.parse(response.body),
+      new Headers(response.headers),
+    )
+    assert.ok(previous.base)
+    const legacy = stateResponse(previous.data, new Headers(), previous)
+    assert.equal(legacy.base, null)
+    assert.equal(legacy.data, previous.data)
+    const poll = { ...conditional, 'atlas-state-base': previous.base }
+    const update = await request('/state', poll)
+    assert.match(update.headers.vary, /Atlas-State-Base/i)
+    assert.match(update.headers.vary, /Accept-Encoding/i)
+    assert.equal(update.statusCode, 200)
+    assert.notEqual(update.headers.etag, changed.headers.etag)
+    const value = JSON.parse(gunzipSync(update.body))
+    assert.equal(value.state.screens, undefined)
+    const headers = new Headers(update.headers)
+    assert.throws(() =>
+      stateResponse(value, headers, { ...previous, base: 'wrong' }),
+    )
+    const next = stateResponse(value, headers, previous)
+    assert.equal(next.data.screens, previous.data.screens)
+    assert.equal(next.data.paused, true)
+    assert.deepEqual(next.data, JSON.parse(gunzipSync(changed.body)))
+    assert.equal(next.etag, changed.headers.etag)
+    poll['if-none-match'] = next.etag
+    assert.equal((await request('/state', poll)).statusCode, 304)
+
+    const db = new DatabaseSync(dir + '/atlas.sqlite')
+    db.exec(`insert into repos(name,topic) values ('fixture','maps');
+      insert into screens(id,repo,title) values (1,'fixture','Map')`)
+    db.close()
+    const fresh = await request('/state', poll)
+    assert.notEqual(fresh.headers['atlas-state-base'], previous.base)
+    const full = JSON.parse(gunzipSync(fresh.body))
+    assert.equal(full.screens[0].title, 'Map')
+    assert.deepEqual(full, JSON.parse((await state()).body))
+    assert.ok(!sameScreenInputs(next.data, full))
+    assert.ok(!sameScreenInputs(full, { ...full, catalog: [] }))
+  })
   const second = (await login(passcode)).headers['set-cookie'][0].split(';')[0]
   assert.notEqual(cookie, second)
   await stop()
   await start()
-  assert.equal((await state()).statusCode, 200)
+  const current = await state()
+  assert.equal(current.statusCode, 200)
   assert.equal((await request('/logout', { cookie }, '{}')).statusCode, 303)
   assert.equal((await state()).statusCode, 401)
   assert.equal(
     (
       await request('/state', {
         ...conditional,
-        'if-none-match': changed.headers.etag,
+        'atlas-state-base': current.headers['atlas-state-base'],
+        'if-none-match': current.headers.etag,
       })
     ).statusCode,
     401,
