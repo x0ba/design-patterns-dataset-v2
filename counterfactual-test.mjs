@@ -685,6 +685,38 @@ test('Design jobs bypass pipeline pause but only recipes bypass model limits', (
   }
 })
 
+test('Design keeps FIFO across retries and immediate jobs as quota changes', (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: 100 })
+  db.exec('savepoint retries')
+  try {
+    const queue = (due, engine) =>
+      run(
+        "insert into jobs(kind,due,payload) values('counterfactual',?,?)",
+        due,
+        json({ engine }),
+      ).lastInsertRowid
+    const delayed = queue(110, 'recipe')
+    const model = queue(90, 'ai')
+    const immediate = queue(0, 'recipe')
+    const negative = queue(-1, 'recipe')
+    const retry = queue(10, 'recipe')
+    assert.equal(nextDesignJob().id, model)
+    set('rateUntil', 120)
+    assert.equal(nextDesignJob().id, immediate)
+    t.mock.timers.tick(10)
+    assert.equal(nextDesignJob().id, delayed)
+    cancel(delayed)
+    cancel(immediate)
+    assert.equal(nextDesignJob().id, negative)
+    cancel(negative)
+    assert.equal(nextDesignJob().id, retry)
+    t.mock.timers.tick(10)
+    assert.equal(nextDesignJob().id, model)
+  } finally {
+    db.exec('rollback to retries;release retries')
+  }
+})
+
 test('model path repairs a failed target, recodes without target leakage, branches and exports separately', async () => {
   const count = one('select count(*) n from screens').n
   const {

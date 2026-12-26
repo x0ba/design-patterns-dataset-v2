@@ -1,6 +1,6 @@
 import fs from 'node:fs'
 import { randomUUID } from 'node:crypto'
-import { job, tx, all, one, run, json, get, set, cmd } from '../db.mjs'
+import { db, job, tx, all, one, run, json, get, set, cmd } from '../db.mjs'
 import { pauseUntil } from '../resilience.mjs'
 import { requester, selection, quotaKey, authStatus } from '../ai.mjs'
 import { check, corpus, equal } from './corpus.mjs'
@@ -306,15 +306,25 @@ export async function generate(id, { agent, open = session } = {}) {
     active.delete(id)
   }
 }
+
+// The queue index orders jobs with due=0 by id. Comparing 0 directly to :now
+// lets SQLite stop at the first eligible id there. Compare the minimum ids
+// on either side of zero as well to keep FIFO across retries.
+const designQueue = db.prepare(`with eligible as not materialized (
+  select id,due from jobs where kind='counterfactual' and stage='queued'
+    and (json_extract(payload,'$.engine')='recipe' or :until<=:now)
+)
+select min(id) as id from (
+  select min(id) as id from eligible where due=0 and 0<=:now
+  union all select min(id) from eligible where due<0 and due<=:now
+  union all select min(id) from eligible where due>0 and due<=:now
+) having min(id) is not null`)
+
 export function nextDesignJob() {
-  const now = Date.now()
-  return one(
-    `select id from jobs where kind='counterfactual' and stage='queued' and due<=?
-      and (json_extract(payload,'$.engine')='recipe' or ?<=?) order by id limit 1`,
-    now,
-    Number(get(quotaKey(selection()) + 'Until') || 0),
-    now,
-  )
+  return designQueue.get({
+    now: Date.now(),
+    until: Number(get(quotaKey(selection()) + 'Until') || 0),
+  })
 }
 export async function worker() {
   for (;;) {
