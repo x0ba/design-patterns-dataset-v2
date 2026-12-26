@@ -76,7 +76,7 @@ export async function collectAssets(repo, html, fetch = cmd) {
           ? cached
           : await downloadAsset(url, fetch)
       if (!bytes.length) continue
-      fs.writeFileSync(path, bytes)
+      if (bytes !== cached) fs.writeFileSync(path, bytes)
       assets[url] = bytes.toString('base64')
       total += bytes.length
       if (url.includes('.css') || url.includes('fonts.googleapis.com/'))
@@ -140,7 +140,8 @@ async function bower(repo, html, assets, cache) {
             rest.join('/')
         try {
           const filename = cache + hash(url)
-          const bytes = fs.existsSync(filename)
+          const hit = fs.existsSync(filename)
+          const bytes = hit
             ? fs.readFileSync(filename)
             : await cmd('curl', [
                 '-fsS',
@@ -150,7 +151,7 @@ async function bower(repo, html, assets, cache) {
                 '800000',
                 url,
               ])
-          fs.writeFileSync(filename, bytes)
+          if (!hit) fs.writeFileSync(filename, bytes)
           assets['http://127.0.0.1:8000/bower_components/' + path] =
             bytes.toString('base64')
         } catch {}
