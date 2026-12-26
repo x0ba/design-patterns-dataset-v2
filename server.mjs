@@ -489,6 +489,9 @@ const server = http.createServer(async (req, res) => {
             cache.design ??= design.designIndex(screenIndex(cache).active)
             return design.action(path, body, cache.design)
           }
+          // Check freshness after BEGIN IMMEDIATE, before any jobs are queued.
+          if (path === '/cf/generate')
+            return design.action(path, body, snapshot().design)
           return design.action(path, body)
         })
         // A successful exploration event only appends one analytics row.

@@ -188,6 +188,51 @@ test('indexed examples rank with consensus votes without mutating the picker', a
   assert.deepEqual(examples(input), refs)
   assert.ok(index.available.every((s) => s.labels.every((l) => !l.votes.length)))
 })
+function checkSavedSpec(id, request) {
+  assert.equal(
+    one('select spec from cf_runs where id=?', id).spec,
+    json(specification(request)),
+  )
+}
+test('indexed generation freezes the same source and reference votes as a cold submit', async () => {
+  db.exec('savepoint indexed')
+  try {
+    const index = await pickerIndex()
+    const loaded = []
+    const { loadVotes } = index.examples
+    index.examples.loadVotes = (s) => {
+      loaded.push(s.id)
+      return loadVotes(s)
+    }
+    const axes = { style: [['Outlined'], ['Filled'], ['Underline only']] }
+    const { ids } = action('/cf/generate', { ...input, axes }, index)
+    assert.equal(ids[0], null)
+    assert.deepEqual(loaded, [1, 2, 5])
+    for (const i of [1, 2])
+      checkSavedSpec(ids[i], { ...input, changes: { style: axes.style[i] } })
+    assert.ok(
+      index.available.every((s) => s.labels.every((l) => !l.votes.length)),
+    )
+    assert.throws(
+      () => action('/cf/generate', { ...input, references: ['stale'] }, index),
+      /Reference selection changed/,
+    )
+
+    // A reviewed screen can have a JSON null report, which is not a rating.
+    run("update screens set report='null' where id=1")
+    run(
+      'insert into edits(screen,labels,version) values(1,?,?)',
+      json([field('Outlined')]),
+      get('version'),
+    )
+    const reviewed = await pickerIndex()
+    const instance = reviewed.available[0].labels[0].instance
+    const request = { ...input, instance }
+    checkSavedSpec(action('/cf/generate', request, reviewed).ids[0], request)
+  } finally {
+    db.exec('rollback to indexed; release indexed')
+  }
+})
 test('revision-bound instances, locks, multi-select validity and matrix atomicity', () => {
   assert.throws(() => specification({ ...input, locks: ['style'] }))
   assert.throws(() => specification({ ...input, locks: ['validation'] }))
@@ -423,6 +468,7 @@ test('model path repairs a failed target, recodes without target leakage, branch
       specification(request, undefined, true),
     )
     assert.throws(() => action('/cf/examples', input, index), /revision/)
+    checkSavedSpec(action('/cf/generate', child, index).ids[0], child)
   } finally {
     db.exec('rollback to historical; release historical')
   }
