@@ -10,6 +10,12 @@ Open [the dashboard](http://127.0.0.1:4317). If it is stopped, run `./launch.com
 
 Requires Node 24 with node:sqlite, Docker, curl, and one signed-in AI CLI. GitHub discovery also requires an authenticated GitHub CLI (`gh auth login`). The dashboard runs locally. Icons are from Lucide, see icons-LICENSE.
 
+## Working on a shared or small machine
+
+- To browse or debug the API with the last UI build and no background workers, use `UI_ONLY=1 node server.mjs`. This skips both builds. It still permits edits. Use a separate `ATLAS_DATA` directory for experiments and run only one server per dataset.
+- For a live pipeline on a busy host, try `ATLAS_WORKERS_PER_QUEUE=1 node server.mjs` after building the UI and runner. The setting also works with `./launch.command`. It accepts 1–5 and caps each queue independently. The normal maxima are two capture jobs, three ratings and five proposal jobs. Other queues and Design keep their own single workers. A lower limit reduces peak concurrency and can extend the batch. It preserves all three votes and does not reduce model cost per successful screen.
+- For a focused feedback loop, run the relevant test file, for example `node --test coverage-test.mjs`, before the full `npm test`. Avoid running browser builds and Docker replays at the same time on a saturated host. Reuse the last build with `node --test ui/browser-test.mjs` only when UI sources and dependencies have not changed.
+
 ## Dashboard passcode and Tailscale Funnel
 
 On first start Atlas generates a random passcode in `data/.atlas-passcode` (or `$ATLAS_DATA/.atlas-passcode`). Open that private file on the server and paste the code into **Unlock**. Anyone with the code can read and export the dataset and run work against the signed-in Claude or Codex account. Keep the file out of shared backups.
