@@ -2831,7 +2831,14 @@ if (window.DPD) location.reload();
     const full = res.hits.filter((h) => h.full);
     const near = res.hits.filter((h) => !h.full);
     const ref = JSON.stringify(A.qArr(q));
-    el.querySelector('.qtree').innerHTML = editor(q);
+    // Keep the native selects (a full codebook per node) across result changes.
+    // Store the inputs on the rendered root so clearing the transient list invalidates them.
+    const tree = el.querySelector('.qtree');
+    const prev = tree.firstElementChild?._editor;
+    if (!prev || prev.ref !== ref || prev.book !== D.book) {
+      tree.innerHTML = editor(q);
+      tree.firstElementChild._editor = { ref, book: D.book };
+    }
     el.querySelector('.d-qacts').innerHTML = `${A.starBtn('search', ref, A.qName(q))}${T.from ? `<button class="btn quiet" data-act="tr-from">${A.icon('back')}Back to the screen it came from</button>` : ''}`;
     el.querySelector('.d-found').innerHTML = `<b>${res.screens ? `Found ${A.n(res.occurrences)} times on ${A.plural(res.screens, 'screen')}` : 'No screen has this exact shape'}</b>${near.length ? ` · ${A.plural(near.length, 'near miss', 'near misses')}` : ''}`;
     const box = el.querySelector('.fres');
