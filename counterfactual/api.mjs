@@ -28,6 +28,9 @@ export function designIndex(labels) {
           }
 
   return {
+    // A completed branch can outlive its source's last editable label.
+    // Resolve against all eligible screens, including those outside the picker.
+    examples: { screens, loadVotes: labels ? withVotes : undefined },
     screens: available.map(({ id, repo, route, sha, replay }) => ({
       id,
       repo,
@@ -57,10 +60,10 @@ export function design(screen, index = designIndex()) {
     initialRun: latest ? readRun(latest.id) : undefined,
   }
 }
-export function action(path, b) {
+export function action(path, b, index) {
   switch (path) {
     case '/cf/examples':
-      return specification(b, undefined, true)
+      return specification(b, index?.examples, true)
     case '/cf/generate':
       return submit(b)
     case '/cf/cancel':

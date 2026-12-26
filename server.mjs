@@ -482,7 +482,15 @@ const server = http.createServer(async (req, res) => {
       if (path === '/ai/status') return send(await authStatus(JSON.parse(raw).provider))
       if (path === '/cf/preview') return send(await preview(JSON.parse(raw)))
       if (path.startsWith('/cf/')) {
-        const result = tx(() => design.action(path, JSON.parse(raw)))
+        const result = tx(() => {
+          const body = JSON.parse(raw)
+          if (path === '/cf/examples') {
+            const cache = snapshot()
+            cache.design ??= design.designIndex(screenIndex(cache).active)
+            return design.action(path, body, cache.design)
+          }
+          return design.action(path, body)
+        })
         // A successful exploration event only appends one analytics row.
         // Switching Design regions must not evict the entire dashboard.
         if (path === '/cf/event') explorationEvents++
