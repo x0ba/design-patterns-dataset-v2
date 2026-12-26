@@ -24,6 +24,7 @@ create table if not exists quality(screen integer primary key,job integer unique
 create view if not exists eligible_screens as select * from screens
  where id not in (select screen from quality where state in ('pending','held'));
 create table if not exists ratings(screen int,rater int,raw text,labels text,usage text,primary key(screen,rater));
+create table if not exists dimension_repairs(screen int,rater int,source text,accepted text,pending text,primary key(screen,rater));
 create table if not exists coverage(screen int,rater int,controls int,decisions text,primary key(screen,rater));
 create table if not exists edits(id integer primary key,screen int,labels text,note text,created int,version text);
 create index if not exists byscreen on edits(screen,id);

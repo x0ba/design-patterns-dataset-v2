@@ -126,6 +126,8 @@ Run `node replay-setups.mjs` to retry failed setup jobs at their original commit
 
 The original Pattern Atlas.html stays intact. Its embedded JSON supplies the 119 initial entries. The database stores a compact coding projection and immutable versions keyed by SHA-256. The first rater freezes the codebook version. New independent ratings receive no human correction examples. Historical sessions retain their saved calibration metadata. No model training occurs.
 
+When a dimension answer contains invalid values or unknown keys, Atlas saves valid rows separately for that screen and rater. The next attempt asks only for rejected or unanswered regions. A smaller retry can start immediately, subject to the usual quota and attempt limits. The final labels and agreement report still require validation of the complete rating. A change to the detected regions, codebook version, or recorded call history invalidates the saved rows.
+
 ### Annotation granularity
 
 Independent ratings and assisted reviews look inside each repeated component. A choice group can contain several option cards, each with its own radio button, avatar and paired name and description. Each of those roles gets a region when visible. An enclosing pattern can also record those features in its dimensions. A missing child pattern can be proposed independently.

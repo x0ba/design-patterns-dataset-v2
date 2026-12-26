@@ -6,7 +6,7 @@ import {
   recordReports,
 } from './proposals.mjs'
 import { controls, ratingPhase, resolve, uncovered } from './coverage.mjs'
-import { book, one, all, run, get, tx, json } from './db.mjs'
+import { book, one, all, run, get, tx, json, hash } from './db.mjs'
 import { agreement, validate } from './agreement.mjs'
 import { updateLabelStatus } from './quality.mjs'
 import { requester } from './ai.mjs'
@@ -165,15 +165,33 @@ ${phase === 'coverage' ? correction : ''}`,
   }
   // Keep uncertainty notes in the raw detection pass only.
   for (const l of labels) delete l.uncertain
+  // Keep partially coded rows out of raw detections and published labels.
+  // A new detection, codebook or call history invalidates an old checkpoint.
+  const repair =
+    prior &&
+    one(
+      'select * from dimension_repairs where screen=? and rater=?',
+      s.id,
+      rater,
+    )
+  const resume =
+    repair && repair.source === hash(json([s.version, labels, usage]))
+  const pending = resume ? new Set(JSON.parse(repair.pending)) : null
+  const accepted = resume ? JSON.parse(repair.accepted) : {}
   const dims = {}
-  for (const l of labels)
-    if (l.id !== '?' && lookup.get(l.id).dims.length)
-      dims[l.id] = lookup.get(l.id).dims.map((d) => [d.key, d.sel, d.values])
+  const regions = []
+  for (const [i, l] of labels.entries()) {
+    if (pending && !pending.has('R' + i)) continue
+    if (l.id === '?' || !lookup.get(l.id).dims.length) continue
+    dims[l.id] = lookup.get(l.id).dims.map((d) => [d.key, d.sel, d.values])
+    regions.push(['R' + i, l.id, l.p])
+  }
   const second = Object.keys(dims).length
     ? await ask(
         `Code the observable dimensions of these regions using this dictionary [dimension key, one/many, values]: ${json(dims)}
 ${dims['text-field'] ? fieldGuidance : ''}
-Regions with explicit string identifiers: ${json(labels.flatMap((l, i) => (!dims[l.id] ? [] : [['R' + i, l.id, l.p]])))}
+Regions with explicit string identifiers: ${json(regions)}
+${pending ? 'Repair only the listed regions. Include every listed identifier, using {} if nothing is observable.' : ''}
 Return a JSON object keyed by the exact region identifiers given above, with each value an object mapping applicable dimension keys to arrays of ZERO-BASED value indices. Use only keys listed for that region's catalogue ID. Region numbers may have gaps. Code every visually supported dimension. For EACH key marked "one" choose exactly ONE best matching value (an array of length 1), even if multiple choices apply. Only use integer indices between 0 and length minus 1. Omit unobservable dimensions and those with no applicable value. Do not propose gaps or speculate about interactions.
 ${phase === 'dimensions' ? correction : ''}
 ${context}`,
@@ -181,29 +199,69 @@ ${context}`,
       )
     : { answer: {} }
   if (second.usage) usage.push(second.usage)
-  for (const [i, attrs] of Object.entries(second.answer)) {
-    const l = labels[i.replace(/^R/, '')]
-    if (!l) throw Error('Unknown region ' + i)
-    for (const [key, values] of Object.entries(attrs)) {
-      if (key === 'gap') continue
-      if (!Array.isArray(values) || !values.length) continue
-      const d = dims[l.id]?.find((d) => d[0] === key)
-      if (!d)
-        throw Error(
-          'Unknown dimension ' + key + ' for ' + i + ' (' + l.id + ')',
-        )
-      if (values.some((v) => !Number.isInteger(v) || !d[2][v]))
-        throw Error('Invalid values for ' + l.id + ' ' + key)
-      l.attrs[key] = [...new Set(values.map((v) => d[2][v]))]
+  const requested = new Set(regions.map(([id]) => id))
+  const failed = []
+  let error
+  for (const [key, attrs] of Object.entries(second.answer)) {
+    const id = key.startsWith('R') ? key : 'R' + key
+    const l = labels[id.slice(1)]
+    if (!requested.delete(id)) throw Error('Unknown region ' + key)
+    if (!attrs || typeof attrs !== 'object' || Array.isArray(attrs))
+      throw Error('Invalid dimensions for ' + id)
+    try {
+      accepted[id] = decodeDimensions(id, l, attrs, dims)
+    } catch (e) {
+      failed.push(id)
+      error ??= e
     }
   }
+  if (pending && requested.size)
+    throw Error('Missing dimension coding for ' + [...requested][0])
+  if (error) {
+    // Omitted rows were never confirmed. Include them in the repair.
+    failed.push(...requested)
+    tx(() => {
+      run(
+        'insert or replace into dimension_repairs values(?,?,?,?,?)',
+        s.id,
+        rater,
+        hash(json([s.version, labels, usage])),
+        json(accepted),
+        json(failed),
+      )
+      run(
+        'update ratings set usage=? where screen=? and rater=?',
+        json(usage),
+        s.id,
+        rater,
+      )
+    })
+    // Only skip backoff when this response reduced the remaining work.
+    error.dimensionProgress = failed.length < regions.length
+    throw error
+  }
+  for (const [id, attrs] of Object.entries(accepted))
+    labels[id.slice(1)].attrs = attrs
   validate(labels, entries)
   if (
     Object.keys(dims).length &&
     !labels.some((l) => Object.keys(l.attrs).length)
-  )
+  ) {
+    if (repair)
+      run(
+        'delete from dimension_repairs where screen=? and rater=?',
+        s.id,
+        rater,
+      )
     throw Error('Missing dimension coding')
+  }
   tx(() => {
+    if (repair)
+      run(
+        'delete from dimension_repairs where screen=? and rater=?',
+        s.id,
+        rater,
+      )
     run(
       'update ratings set labels=?,usage=? where screen=? and rater=?',
       json(labels),
@@ -228,4 +286,22 @@ ${context}`,
         enqueueReview(s, j.batch)
     }
   })
+}
+
+function decodeDimensions(id, label, attrs, dims) {
+  const result = {}
+  for (const [key, values] of Object.entries(attrs)) {
+    if (key === 'gap' || !Array.isArray(values) || !values.length) continue
+    const d = dims[label.id]?.find((d) => d[0] === key)
+    if (!d)
+      throw Error(
+        'Unknown dimension ' + key + ' for ' + id + ' (' + label.id + ')',
+      )
+    if (values.some((v) => !Number.isInteger(v) || !d[2][v]))
+      throw Error('Invalid values for ' + label.id + ' ' + key)
+    result[key] = [...new Set(values.map((v) => d[2][v]))]
+    if (d[1] === 'one' && result[key].length !== 1)
+      throw Error('Invalid values for ' + label.id + ' ' + key)
+  }
+  return result
 }
