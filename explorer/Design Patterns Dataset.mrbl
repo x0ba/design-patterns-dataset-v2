@@ -2182,7 +2182,7 @@ if (window.DPD) location.reload();
   let R = [];          // its regions
   let X = null;        // its detail file
   let V = {};          // the viewer's own values, as its part holds them
-  let unit = null;     // the vote group being pointed at, in this tab only
+  let pinnedUnit = null; // the vote group selected in this tab
   const levels = () => new Set(LV.map((k, i) => (V[k] ? i : -1)));
   A.cameFrom = null;
 
@@ -2241,12 +2241,24 @@ if (window.DPD) location.reload();
       html = A.overlay(R, { levels: lv, cls: 'ghost' }) + A.boxes(list, 'rater');
       if (V.names) html += `<svg class="ov names" viewBox="0 0 1280 800" preserveAspectRatio="none">${list.filter((b) => b[3] > 40 && b[4] > 14).map((b) => `<text x="${b[1] + 4}" y="${b[2] + 14}" data-l="${A.entryLevel(b[0])}">${esc(A.entryName(b[0], -1))}</text>`).join('')}</svg>`;
     }
-    if (unit != null && X?.units?.[unit]) {
-      const u = X.units[unit];
-      const bx = [0, 1, 2].map((r) => { const ix = u[3 + r]; const b = X.raters?.[r]?.[ix]; return ix >= 0 && b ? [b[0], b[1], b[2], b[3], b[4], r] : null; }).filter(Boolean);
-      html += `<svg class="ov unit" viewBox="0 0 1280 800" preserveAspectRatio="none">${bx.map((b) => `<rect x="${b[1]}" y="${b[2]}" width="${b[3]}" height="${b[4]}" data-r="${b[5]}"/>`).join('')}</svg>`;
-    }
     box.innerHTML = html;
+    if (pinnedUnit != null) drawUnit(pinnedUnit);
+  }
+
+  // Hover and pin changes only affect the top layer, regardless of the drawing mode.
+  function drawUnit(index) {
+    const box = root().querySelector('.ovs');
+    if (!box) return;
+    box.querySelector('.ov.unit')?.remove();
+    const u = index != null && X?.units?.[index];
+    if (!u) return;
+    let rects = '';
+    for (let r = 0; r < 3; r++) {
+      const ix = u[3 + r];
+      const b = ix >= 0 && X.raters?.[r]?.[ix];
+      if (b) rects += `<rect x="${b[1]}" y="${b[2]}" width="${b[3]}" height="${b[4]}" data-r="${r}"/>`;
+    }
+    box.insertAdjacentHTML('beforeend', `<svg class="ov unit" viewBox="0 0 1280 800" preserveAspectRatio="none">${rects}</svg>`);
   }
 
   function selcard() {
@@ -2312,7 +2324,7 @@ if (window.DPD) location.reload();
     });
     const split = rows.filter((r) => r.kind > 0).sort((a, b) => b.kind - a.kind);
     const agreed = rows.filter((r) => r.kind === 0);
-    const row = (r) => `<li data-u="${r.i}"${unit === r.i ? ' data-sel=""' : ''}><button data-act="sv-unit" data-u="${r.i}">
+    const row = (r) => `<li data-u="${r.i}"${pinnedUnit === r.i ? ' data-sel=""' : ''}><button data-act="sv-unit" data-u="${r.i}">
       ${r.v.map((e, j) => `<span class="vote" data-l="${e === -2 ? 'none' : A.entryLevel(e)}" title="Rater ${j + 1}">${e === -2 ? '' : `<span class="lv" data-l="${A.entryLevel(e)}"></span>`}<span class="vt">${esc(name(e))}</span></span>`).join('')}
       <span class="vk">${['All three', 'Two of three', 'No majority'][r.kind]}</span></button></li>`;
     const dims = Object.entries(X.dims || {}).filter(([, d]) => d[1] != null && d[1] < 1).sort((a, b) => a[1][1] - b[1][1]);
@@ -2376,7 +2388,7 @@ if (window.DPD) location.reload();
     if (!s) { S = null; root().querySelector('.missing').innerHTML = `<div class="page"><p class="err">${V.screen == null ? 'Choose a screen in Screens.' : `There is no screen ${esc(V.screen)}.`}</p></div>`; return; }
     const same = S === s;
     S = s;
-    if (!same) { X = null; unit = null; }
+    if (!same) { X = null; pinnedUnit = null; }
     R = A.regions(s.i);
     if (!same) frame();
     paintAll();
@@ -2401,7 +2413,7 @@ if (window.DPD) location.reload();
       const t = e.target.closest('[data-k]');
       if (t && t.dataset.k !== '') hot(t.dataset.k, true);
       const u = e.target.closest('li[data-u]');
-      if (u && X && unit == null) { unit = +u.dataset.u; overlays(); unit = null; }
+      if (u && pinnedUnit == null) drawUnit(+u.dataset.u);
       const p = e.target.closest('li[data-p]');
       if (p && X) {
         const b = X.proposals[+p.dataset.p]?.[2];
@@ -2413,7 +2425,7 @@ if (window.DPD) location.reload();
     el.addEventListener('mouseout', (e) => {
       const t = e.target.closest('[data-k]');
       if (t && t.dataset.k !== '') hot(t.dataset.k, false);
-      if (e.target.closest('li[data-u]') && !e.relatedTarget?.closest?.('li[data-u]')) overlays();
+      if (pinnedUnit == null && e.target.closest('li[data-u]') && !e.relatedTarget?.closest?.('li[data-u]')) drawUnit(null);
       if (e.target.closest('li[data-p]') && !e.relatedTarget?.closest?.('li[data-p]')) el.querySelector('.ov.prop')?.remove();
     });
   }
@@ -2426,9 +2438,9 @@ if (window.DPD) location.reload();
   };
   A.act['sv-unit'] = (el) => {
     const u = +el.dataset.u;
-    unit = unit === u ? null : u;
-    for (const li of root().querySelectorAll('li[data-u]')) li.toggleAttribute('data-sel', +li.dataset.u === unit);
-    if (V.draw !== 'labels') A.set({ draw: 'labels' }); else overlays();
+    pinnedUnit = pinnedUnit === u ? null : u;
+    for (const li of root().querySelectorAll('li[data-u]')) li.toggleAttribute('data-sel', +li.dataset.u === pinnedUnit);
+    if (V.draw !== 'labels') A.set({ draw: 'labels' }); else drawUnit(pinnedUnit);
   };
   A.act['sv-prop'] = (el) => A.openRef('proposal', el.dataset.root);
   A.act['sv-find'] = (el) => {
