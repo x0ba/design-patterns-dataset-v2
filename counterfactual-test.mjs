@@ -145,6 +145,58 @@ test('audit resolves frozen books, many selections, uncertainty, explicit negati
   )
   assert.ok(ranked.every((r, i) => !i || r.score <= ranked[i - 1].score))
 })
+test('reference pruning preserves exhaustive order at the third distinct repository', async () => {
+  const { default: sharp } = await import('sharp')
+  const bytes = await sharp({
+    create: { width: 32, height: 20, channels: 3, background: 'red' },
+  })
+    .jpeg()
+    .toBuffer()
+  // Different image IDs with identical pixels give visualScore exactly 1.
+  for (const image of ['source', 'match'])
+    fs.writeFileSync(dir + '/screens/' + image + '.jpg', bytes)
+  const [source, example] = corpus(true).screens
+  source.image = 'source'
+  const screen = (repo, score, image = 'match') => ({
+    ...example,
+    repo,
+    score,
+    image,
+  })
+  const early = screen('early/site', 0)
+  const later = screen('later/site', 10, 'missing')
+  const first = screen('web/docs/1', 10)
+  const [label] = first.labels
+  first.labels = [
+    { ...label, votes: [] },
+    { ...label, index: 1, instance: 'winner' },
+    { ...label, index: 2, instance: 'duplicate' },
+  ]
+  const alias = screen('web/docs/2', 9)
+  const second = screen('second/site', 8)
+  const retrieve = (...screens) =>
+    specification(input, { screens: [source, ...screens] }, true)
+
+  // The missing image gets zero. Its higher bound puts it ahead of early
+  // during evaluation, but their final scores tie, even at the cutoff.
+  const [a, b] = retrieve(early, later)
+  assert.equal(a.repo, early.repo)
+  assert.equal(a.score, 100 + 5 + 1 + 2 / 3)
+  assert.equal(a.score, b.score)
+  const [winner] = retrieve(first, alias)
+  assert.equal(winner.region.instance, 'winner')
+  const [runnerUp] = retrieve(second)
+  assert.deepEqual(retrieve(early, first, alias, second, later), [
+    winner,
+    runnerUp,
+    a,
+  ])
+  assert.deepEqual(retrieve(later, first, alias, second, early), [
+    winner,
+    runnerUp,
+    b,
+  ])
+})
 test('retrieval excludes source and held repositories, incompatible books and duplicate repos', () => {
   const spec = specification(input)
   assert.deepEqual(

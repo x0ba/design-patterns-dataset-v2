@@ -49,11 +49,13 @@ export function references(s, l, changes, screens, exclude = []) {
   )
   const nested = components(s, l),
     pool = []
-  const context = evidence(s.id).dom.filter((r) => inside(r[3], l.box))
+  const tags = (rows) => new Set(rows.map((r) => r[2] + (r[4] ? ' text' : '')))
+  const context = tags(evidence(s.id).dom.filter((r) => inside(r[3], l.box)))
   const similarity = (a, b) =>
     [...a].filter((x) => b.has(x)).length /
     Math.max(1, new Set([...a, ...b]).size)
   for (const other of screens) {
+    let snapshot
     if (blocked.has(repository(other.repo)) || other.image === s.image) continue
     for (const candidate of other.labels) {
       if (
@@ -71,12 +73,10 @@ export function references(s, l, changes, screens, exclude = []) {
           !Object.hasOwn(changes, k) && equal(l.attrs[k], candidate.attrs[k]),
       )
       const composition = similarity(nested, components(other, candidate))
-      const dom = evidence(other.id).dom.filter((r) =>
+      const dom = (snapshot ??= evidence(other.id).dom).filter((r) =>
         inside(r[3], candidate.box),
       )
-      const tags = (rows) =>
-        new Set(rows.map((r) => r[2] + (r[4] ? ' text' : '')))
-      const structure = similarity(tags(context), tags(dom))
+      const structure = similarity(context, tags(dom))
       const confidence =
         matches.reduce(
           (a, k) =>
@@ -86,15 +86,19 @@ export function references(s, l, changes, screens, exclude = []) {
               3,
           0,
         ) / matches.length
-      const score =
+      // visualScore is at most 1. Use the same addition order for the
+      // upper bound and the final score, including floating-point rounding.
+      const score = (visual) =>
         matches.length * 100 +
         shared.length * 5 +
         composition * 2 +
         structure +
-        visualScore(s.image, other.image) +
+        visual +
         confidence +
         (other.score || 0) / 10
       pool.push({
+        order: pool.length,
+        bound: score(1),
         score,
         screen: other.id,
         repo: other.repo,
@@ -117,16 +121,25 @@ export function references(s, l, changes, screens, exclude = []) {
       })
     }
   }
-  const seen = new Set()
-  return pool
-    .sort((a, b) => b.score - a.score)
-    .filter((x) => {
-      const key = repository(x.repo)
-      if (seen.has(key)) return false
-      seen.add(key)
-      return true
-    })
-    .slice(0, 3)
+  const best = []
+  const rank = (a, b) => b.score - a.score || a.order - b.order
+  pool.sort((a, b) => b.bound - a.bound)
+  for (const { bound, order, score, ...ref } of pool) {
+    // An equal bound can still win a tie in the original traversal order.
+    if (best.length === 3 && bound < best[2].score) break
+    const key = repository(ref.repo)
+    const i = best.findIndex((r) => r.key === key)
+    if (i >= 0 && bound < best[i].score) continue
+    const value = score(visualScore(s.image, ref.image))
+    const item = { key, order, score: value, ref }
+    if (i >= 0) {
+      if (rank(item, best[i]) >= 0) continue
+      best[i] = item
+    } else best.push(item)
+    best.sort(rank)
+    if (best.length > 3) best.pop()
+  }
+  return best.map(({ score, ref }) => ({ score, ...ref }))
 }
 export function resolve(input, data = corpus(true)) {
   const s = data.screens.find((s) => s.id === input.screen)
