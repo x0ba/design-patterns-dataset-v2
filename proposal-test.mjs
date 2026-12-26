@@ -325,6 +325,42 @@ test('late dimensions trigger a second look at earlier screens and failed batche
   assert.deepEqual(active(28)[0].attrs.placement, ['Sidebar'])
 })
 
+test('matching rechecks both reports and roots after the model responds', async (t) => {
+  const lastJob = one('select max(id) id from jobs').id ?? 0
+  t.after(() => {
+    run('delete from jobs where id>?', lastJob)
+    db.exec(`delete from proposal_links where report in
+      (select id from proposals where screen between 31 and 35);
+      delete from proposals where screen between 31 and 35;
+      delete from ratings where screen between 31 and 35;
+      delete from screens where id between 31 and 35;
+      delete from excluded where repo='hidden-root';`)
+  })
+  const root = add(31, 'Pin')
+  const hidden = add(32, 'Star')
+  run("update screens set repo='hidden-root' where id=32")
+  for (const id of [root, hidden])
+    run('insert into proposal_links(report,root) values(?,?)', id, id)
+  const pin = add(33, 'Pin item')
+  const star = add(34, 'Star item')
+  const dismissed = add(35, 'Pin post')
+  await processProposal({}, async () => {
+    run("update proposals set state='accepted' where id=?", root)
+    run("insert into excluded(repo) values('hidden-root')")
+    run("update proposals set state='dismissed' where id=?", dismissed)
+    return { answer: { [pin]: root, [star]: hidden, [dismissed]: root } }
+  })
+  const link = (id) => one('select root from proposal_links where report=?', id)
+  assert.equal(link(pin).root, root)
+  assert.equal(link(star), undefined)
+  assert.equal(link(dismissed), undefined)
+  const reuse = one(
+    "select payload from jobs where id>? and target='Code new examples'",
+    lastJob,
+  )
+  assert.deepEqual(JSON.parse(reuse.payload), { id: root, existing: true })
+})
+
 async function startServer(t, respond) {
   mkdirSync(dir + '/bin', { recursive: true })
   writeFileSync(
