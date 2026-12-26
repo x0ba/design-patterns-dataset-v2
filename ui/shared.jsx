@@ -30,8 +30,8 @@ export function readState(previous) {
   return request('state', null, undefined, previous)
 }
 
-// Shared only within this page. A screen inspected in the list, agreement
-// view and editor is the same read. Never cache live Design job polling.
+// Shared by URL within this page. Keep inspector reads separate from full
+// editor preloads. Never cache live Design job polling.
 const reads = new Map()
 export function clearData() {
   reads.clear()

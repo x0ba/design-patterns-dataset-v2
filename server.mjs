@@ -131,6 +131,29 @@ function screen(id) {
   }))
   return s
 }
+// Project the resolved screen so reviews, assisted labels and accepted
+// proposals have exactly the same precedence as in the editor.
+function compactScreen({ source, quality, labels, report, ratings, history, assisted }) {
+  const region = ({ id, p }) => ({ id, p })
+  return {
+    source: source && { url: source.url },
+    quality: quality && { details: { reason: quality.details?.reason } },
+    labels: labels.map(region),
+    report: report && {
+      units: report.units?.map(({ votes, indices }) => ({ votes, indices })),
+      consensus: report.consensus?.map(region),
+    },
+    // Vote indices refer to the original rating order and label positions.
+    ratings: ratings.map(({ rater, labels }) => ({
+      rater,
+      labels: labels?.map(({ p }) => ({ p })),
+    })),
+    history: history.map(({ id, created, note, labels }) => ({
+      id, created, note, labelCount: labels.length,
+    })),
+    assisted: assisted.map(({ id, created }) => ({ id, created })),
+  }
+}
 // total_changes covers this connection (including workers); data_version
 // covers commits by other processes. Keep only the current dataset snapshot.
 let cached = {}, explorationEvents = 0
@@ -533,7 +556,10 @@ const server = http.createServer(async (req, res) => {
     }
     if (path === '/feedback') return await resource(path, () => tx(dashboard))
     if (path === '/agreement') return await resource(path, stats)
-    if (path === '/screen') return await send(screen(Number(u.searchParams.get('id'))))
+    if (path === '/screen') {
+      const data = screen(Number(u.searchParams.get('id')))
+      return await send(u.searchParams.has('compact') ? compactScreen(data) : data)
+    }
     if (path === '/setup-report') return await resource(path, setupReport)
     if (path === '/jobs')
       return await resource(path, () =>
