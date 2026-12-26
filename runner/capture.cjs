@@ -157,8 +157,8 @@ async function main() {
     if (r.status() >= 400) record(r.status() + ' ' + r.url().split('?')[0])
   })
   let last, lastRoute
-  // Both setup and replay can pay for the first build and lazy route chunks.
-  const deadline = Date.now() + (service.child ? 150000 : 95000)
+  const { browserDeadline, navigate } = require('./navigation.cjs')
+  const deadline = browserDeadline(service.child)
   for (
     let i = 0;
     Date.now() < deadline &&
@@ -169,39 +169,7 @@ async function main() {
     try {
       missing = []
       const route = (lastRoute = queue[i])
-      // Some development servers bind immediately and return a temporary
-      // HTTP error while the first bundle compiles (notably Nuxt).
-      const cold = service.child && i === 0
-      const until = Math.min(deadline, Date.now() + (cold ? 105000 : 45000))
-      let response
-      for (let delay = 500; ; delay = Math.min(3000, delay * 2)) {
-        response = await page.goto(base + route, {
-          waitUntil: 'domcontentloaded',
-          timeout: plan ? Math.max(1, until - Date.now()) : 9000,
-        })
-        if (
-          !cold ||
-          ![502, 503, 504].includes(response?.status()) ||
-          Date.now() + delay >= until
-        )
-          break
-        await page.waitForTimeout(delay)
-      }
-      if (plan && response?.status() >= 400)
-        throw Error('HTTP ' + response.status())
-      if (plan)
-        await page
-          .addStyleTag({
-            content:
-              '#__vue-devtools-container__, #vue-inspector-container, nuxt-devtools, #nuxt-devtools-container {display:none!important}',
-          })
-          .catch(() => {})
-      if (plan)
-        await require('./ready.cjs')(
-          page,
-          cold ? deadline : Math.min(deadline, Date.now() + 15000),
-        )
-      else await page.waitForTimeout(1600)
+      await navigate(page, base + route, plan, service.child && i === 0, deadline)
       if (
         plan &&
         (await page
