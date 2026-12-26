@@ -240,61 +240,10 @@ async function main() {
         page,
         process.env.ATLAS_FOCUS,
       ).catch(() => undefined)
-      const info = (last = await page.evaluate((dynamic) => {
-        const nodes = [],
-          links = []
-        for (const el of document.querySelectorAll(
-          'button,input,textarea,select,a,summary,[role],[tabindex],canvas,svg,img,video,nav,header,aside,main,form,ul,ol,h1,h2,label,[contenteditable], [onclick]',
-        )) {
-          if (
-            el.closest(
-              'nextjs-portal,#__vue-devtools-container__,#nuxt-devtools-container',
-            )
-          )
-            continue
-          const { x, y, right, bottom, width, height } =
-            el.getBoundingClientRect()
-          if (
-            width < 5 ||
-            height < 5 ||
-            x >= 1280 ||
-            y >= 800 ||
-            right <= 0 ||
-            bottom <= 0 ||
-            !el.checkVisibility({
-              checkOpacity: true,
-              checkVisibilityCSS: true,
-            })
-          )
-            continue
-          if (
-            el.tagName === 'A' &&
-            el.origin === location.origin &&
-            (dynamic || /\.html?$|\/$/.test(el.pathname)) &&
-            !el.download
-          )
-            links.push(el.pathname + el.hash)
-          nodes.push([
-            el.getAttribute('role') ||
-              (el.isContentEditable ? 'textbox' : el.localName),
-            (el.ariaLabel || el.placeholder || el.alt || el.innerText || '')
-              .trim()
-              .slice(0, 35),
-            ...[
-              Math.max(0, x),
-              Math.max(0, y),
-              Math.min(1280, right),
-              Math.min(800, bottom),
-            ].map(Math.round),
-          ])
-        }
-        return {
-          nodes: nodes.slice(0, 100),
-          links: links.slice(0, 20),
-          title: document.title.slice(0, 120),
-          text: document.body.innerText.trim().slice(0, 500),
-        }
-      }, !!service.child))
+      const info = (last = await page.evaluate(
+        require('./metadata.cjs'),
+        !!service.child,
+      ))
       // Some charts and grids render every label and clickable cell as a
       // div or span. Require multiple visible text boxes in that case.
       let dom
