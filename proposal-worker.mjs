@@ -1,5 +1,5 @@
 import fs from 'node:fs'
-import { dir, tx, run, book, json, updateBook, job } from './db.mjs'
+import { all, dir, tx, run, book, json, updateBook, job } from './db.mjs'
 import { reports, queueMatching } from './proposals.mjs'
 import { validate } from './agreement.mjs'
 
@@ -51,7 +51,13 @@ Return an object mapping EVERY incoming report ID to an integer. Use an existing
     }
   }
   tx(() => {
-    const current = reports()
+    // Either end of a match may have been reviewed or excluded while we waited.
+    const current = all(
+      `select p.id,p.state from proposals p join screens s on s.id=p.screen
+      where p.id in (select value from json_each(?))
+        and s.repo not in (select repo from excluded)`,
+      json([...links].flat()),
+    )
     const eligible = new Set(
       current
         .filter((r) => r.state === 'open' || r.state === 'accepted')
