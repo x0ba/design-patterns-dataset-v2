@@ -527,6 +527,31 @@ test(
       await tab.getByText('Reset', { exact: true }).click()
       assert.deepEqual(await shown(), [1, 2, 3, 4, 5, 6, 7])
     })
+    await t.test('screen search follows changes to the same ID', async (t) => {
+      const tab = await browser.newPage()
+      t.after(() => tab.close())
+      tab.setDefaultTimeout(5000)
+      await tab.clock.install()
+      let title = 'CAFÉ'
+      await tab.route('**/state', async (route) => {
+        const state = await (await route.fetch()).json()
+        state.screens.find((s) => s.id === 1).title = title
+        await route.fulfill({ json: state })
+      })
+      await unlock(tab)
+      const search = tab.locator('.criteria input')
+      const rows = tab.locator('.rowList button')
+      await search.fill('#1')
+      assert.match(await rows.innerText(), /CAFÉ/)
+      // Match across the source/title boundary, including on a warm search.
+      await search.fill('  TURE café  ')
+      assert.match(await rows.innerText(), /CAFÉ/)
+      title = 'Renamed'
+      await tab.clock.fastForward(5100)
+      await tab.getByText('No matching screens').waitFor()
+      await search.fill('rename')
+      assert.match(await rows.innerText(), /Renamed/)
+    })
     await t.test('touch filters and editor gestures at 320px', async (t) => {
       const phone = await browser.newPage({
         viewport: { width: 320, height: 640 },

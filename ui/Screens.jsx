@@ -52,6 +52,22 @@ const toggles = {
 function reaches(s, cutoff) {
   return s.alpha == null ? s.observed === 1 : s.alpha >= cutoff
 }
+// The workspace replaces the screens array when it rebuilds the rows.
+// Cache by position in that snapshot, before filtering and sorting.
+const searchIndexes = new WeakMap()
+function searchIndex(screens) {
+  let texts = searchIndexes.get(screens)
+  if (!texts) {
+    texts = new Array(screens.length)
+    searchIndexes.set(screens, texts)
+  }
+  return texts
+}
+function searchText(s) {
+  return [s.id, '#' + s.id, s.repo, s.source, s.title, s.view, s.topic, s.route]
+    .join(' ')
+    .toLowerCase()
+}
 export function filterScreens(screens, options) {
   const {
     query = '',
@@ -67,9 +83,10 @@ export function filterScreens(screens, options) {
     alpha800,
   } = options
   const q = query.trim().toLowerCase()
+  const texts = q && searchIndex(screens)
   return screens
     .filter(
-      (s) =>
+      (s, i) =>
         Boolean(s.excluded) === (status === 'Excluded') &&
         statuses[status](s) &&
         (!kind || kind === s.kind) &&
@@ -79,20 +96,7 @@ export function filterScreens(screens, options) {
         (!low || (s.observed != null && s.observed < 0.5)) &&
         (!alpha667 || reaches(s, 0.667)) &&
         (!alpha800 || reaches(s, 0.8)) &&
-        (!q ||
-          [
-            s.id,
-            '#' + s.id,
-            s.repo,
-            s.source,
-            s.title,
-            s.view,
-            s.topic,
-            s.route,
-          ]
-            .join(' ')
-            .toLowerCase()
-            .includes(q)),
+        (!q || (texts[i] ??= searchText(s)).includes(q)),
     )
     .sort((a, b) => {
       const x = a[sort],
