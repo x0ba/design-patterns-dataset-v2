@@ -8,19 +8,29 @@ import { queueMatching } from './proposals.mjs'
 import { processProposal } from './proposal-worker.mjs'
 import { policy } from './resilience.mjs'
 import { nextCapture } from './discovery.mjs'
-import { get, set, run, one, all, tx } from './db.mjs'
+import { db, get, set, run, one, all, tx } from './db.mjs'
 import { discover, capture, recoverSetups } from './collect.mjs'
+
+// The queue index orders equal due times by id. Seek straight to the first
+// due=0 job, then compare it with the oldest eligible id on either side of zero.
+// Comparing 0 directly to :now keeps SQLite's min(id) shortcut for that group.
+const fifo = db.prepare(`with queued as not materialized (
+  select id,due from jobs where stage='queued' and kind=:kind
+)
+select * from jobs where id=(
+  select min(id) from (
+    select min(id) as id from queued where due=0 and 0<=:now
+    union all select min(id) from queued where due<0 and due<=:now
+    union all select min(id) from queued where due>0 and due<=:now
+  )
+)`)
+
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 const proposalConcurrency = 5
 
-function nextJob(kind) {
-  const now = Date.now()
+export function nextJob(kind, now = Date.now()) {
   if (kind !== 'setup' && kind !== 'capture') {
-    const j = one(
-      "select * from jobs where stage='queued' and kind=? and due<=? order by id limit 1",
-      kind,
-      now,
-    )
+    const j = fifo.get({ kind, now })
     // Matching can regroup any report. Let it run alone, and serialize
     // updates to the same proposal while independent groups run together.
     if (
@@ -50,6 +60,19 @@ function nextJob(kind) {
   return j
 }
 
+// Count only the directly updated row of an autocommitted claim. Trigger
+// writes and changes in a transaction still invalidate the full dashboard.
+export let jobClaims = 0
+export function claimJob(j) {
+  const { changes } = run(
+    "update jobs set stage='running',payload=? where id=? and stage='queued'",
+    j.payload,
+    j.id,
+  )
+  if (!db.isTransaction) jobClaims += changes
+  return changes
+}
+
 export async function loop(kind, handler) {
   while (true) {
     await sleep(kind === 'discover' ? 2200 : 600)
@@ -60,15 +83,7 @@ export async function loop(kind, handler) {
     if (get('paused') === '1' || Number(get(quota + 'Until')) > Date.now())
       continue
     const j = nextJob(kind)
-    if (!j) continue
-    if (
-      !run(
-        "update jobs set stage='running',payload=? where id=? and stage='queued'",
-        j.payload,
-        j.id,
-      ).changes
-    )
-      continue
+    if (!j || !claimJob(j)) continue
     if (ai) {
       const status = await authStatus(ai.provider)
       if (!status.signedIn) {

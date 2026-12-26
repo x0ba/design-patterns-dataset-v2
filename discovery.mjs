@@ -379,6 +379,15 @@ export function plan(n, terms, random) {
 // to current gaps at dispatch, while keeping explicit targets stable on retry.
 export function nextCapture(jobs) {
   if (!jobs.length) return
+  const focuses = jobs.map((j) => JSON.parse(j.payload)?.focus)
+  const first = focuses[0]
+  // A shared target gives every job the same projected count and rate.
+  // Retired targets fall through to the original row without a focus field.
+  if (first && focuses.every((focus) => focus === first))
+    return book().some((entry) => entry.id === first)
+      ? { ...jobs[0], focus: first }
+      : jobs[0]
+
   const data = coverage()
   const pending = reservations(false)
   const pairs = Map.groupBy(
@@ -391,8 +400,8 @@ export function nextCapture(jobs) {
   let next = jobs[0],
     level = Infinity,
     score = 0
-  for (const j of jobs) {
-    const focus = JSON.parse(j.payload)?.focus
+  for (const [i, j] of jobs.entries()) {
+    const focus = focuses[i]
     const options = focus ? [{ focus, rate: 1 }] : pairs.get(j.topic) || []
     for (const p of options) {
       const projected = data.counts.get(p.focus) + (pending.get(p.focus) || 0)

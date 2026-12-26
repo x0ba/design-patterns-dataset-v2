@@ -99,6 +99,7 @@
   // ---- the grid
   const G = { cols: 4, tw: 240, th: 220, gap: 14, rows: 0, els: new Map(), cursor: 0 };
   function layout() {
+    if (A.view() !== 'screens') return;
     const sc = root().querySelector('.gscroll');
     if (!sc) return;
     const w = sc.clientWidth - 2 * 20;
@@ -107,6 +108,7 @@
     G.tw = Math.floor((w - (G.cols - 1) * G.gap) / G.cols);
     G.th = Math.round(G.tw * 0.625) + (F.tiles === 'small' ? 46 : 62);
     G.rows = Math.ceil(list.length / G.cols);
+    G.padding = parseFloat(getComputedStyle(sc).paddingTop);
     const sizer = sc.querySelector('.gsizer');
     sizer.style.height = `${G.rows * (G.th + G.gap) + 40}px`;
     sizer.style.setProperty('--tw', G.tw + 'px');
@@ -127,23 +129,20 @@
     return '';
   }
   function render() {
+    if (A.view() !== 'screens') return;
     const sc = root().querySelector('.gscroll');
-    if (!sc || !G.rows) return;
-    const top = sc.scrollTop - 20, h = sc.clientHeight;
+    if (!sc || !G.rows) return A.galleryImages([]);
+    const top = sc.scrollTop - G.padding, h = sc.clientHeight;
     const r0 = Math.max(0, Math.floor(top / (G.th + G.gap)) - 2);
     const r1 = Math.min(G.rows - 1, Math.ceil((top + h) / (G.th + G.gap)) + 2);
     const lo = r0 * G.cols, hi = Math.min(list.length - 1, (r1 + 1) * G.cols - 1);
     for (const [i, el] of G.els) if (i < lo || i > hi) { el.remove(); G.els.delete(i); }
     const sizer = sc.querySelector('.gsizer');
-    const vis0 = Math.floor(Math.max(0, sc.scrollTop) / (G.th + G.gap)) * G.cols;
-    const vis1 = Math.ceil((sc.scrollTop + h) / (G.th + G.gap)) * G.cols;
     let frag = '';
-    const fresh = [];
     for (let i = lo; i <= hi; i++) {
       if (G.els.has(i)) continue;
       const s = list[i];
       frag += A.tile(s, { overlay: hl(s), extra: ` data-n="${i}" style="--c:#${s.color || 'ddd'};transform:translate(${(i % G.cols) * (G.tw + G.gap)}px,${Math.floor(i / G.cols) * (G.th + G.gap)}px)"${G.kbd && i === G.cursor ? ' data-hot=""' : ''}` });
-      fresh.push(i);
     }
     if (frag) {
       const tmp = document.createElement('div');
@@ -152,9 +151,16 @@
         const i = +el.dataset.n;
         G.els.set(i, el);
         sizer.append(el);
-        A.setImg(el.querySelector('img'), list[i], 'm', i >= vis0 && i < vis1 ? 3 : 1);
       }
     }
+    // A retained overscan row can become visible without creating a tile.
+    const tiles = [];
+    for (const [i, el] of G.els) {
+      const y = Math.floor(i / G.cols) * (G.th + G.gap);
+      const visible = y + G.th > top && y < top + h;
+      tiles.push({ img: el.querySelector('img'), s: list[i], prio: visible ? 3 : 1 });
+    }
+    A.galleryImages(tiles);
   }
   let raf = 0;
   const onScroll = () => { if (!raf) raf = requestAnimationFrame(() => { raf = 0; render(); }); };
@@ -219,6 +225,7 @@
   // The list the arrows step through on a screen, before this view was opened.
   A.screenList = () => { if (!list.length && D.core) { F = A.vals('screens'); compute(); } return list; };
   A.views.screens = {
+    hide() { A.galleryImages([]); },
     show() {
       if (!built) { build(); built = true; }
       F = A.vals('screens');

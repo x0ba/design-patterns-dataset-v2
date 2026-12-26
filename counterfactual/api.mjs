@@ -28,6 +28,9 @@ export function designIndex(labels) {
           }
 
   return {
+    // A completed branch can outlive its source's last editable label.
+    // Resolve against all eligible screens, including those outside the picker.
+    examples: { screens, loadVotes: labels ? withVotes : undefined },
     screens: available.map(({ id, repo, route, sha, replay }) => ({
       id,
       repo,
@@ -39,7 +42,22 @@ export function designIndex(labels) {
     counts,
   }
 }
-export function design(screen, index = designIndex()) {
+// Controls offer every catalog value, including ones absent from this screen.
+// Keep the corpus totals, keyed by each region's frozen book version.
+function countsFor(regions, counts) {
+  const subset = {}
+  for (const region of regions)
+    for (const dim of region.entry?.dims || [])
+      for (const value of dim.values) {
+        const key = json([region.version, region.id, dim.key, value])
+        if (counts[key]) subset[key] = counts[key]
+      }
+  return subset
+}
+function branchRegion(run) {
+  return { ...run.spec.region, ...run.result?.annotation }
+}
+export function design(screen, index = designIndex(), compact = false) {
   const { available, screens, counts } = index
   const selected = screen
     ? available.find((r) => r.id === screen)
@@ -52,17 +70,35 @@ export function design(screen, index = designIndex()) {
   // The default workspace opens the newest completed comparison. Send it in
   // the same snapshot so neither pane waits for another round trip.
   const latest = !screen && runs.find((run) => run.stage === 'done')
+  const initialRun = latest ? readRun(latest.id) : undefined
   return {
-    screens, s, counts, links, history: runs,
-    initialRun: latest ? readRun(latest.id) : undefined,
+    screens,
+    s,
+    counts: compact
+      ? countsFor(
+          initialRun ? [...s.labels, branchRegion(initialRun)] : s.labels,
+          counts,
+        )
+      : counts,
+    links,
+    history: runs,
+    initialRun,
   }
 }
-export function action(path, b) {
+export function action(path, b, index) {
   switch (path) {
     case '/cf/examples':
-      return specification(b, undefined, true)
-    case '/cf/generate':
-      return submit(b)
+      return specification(b, index?.examples, true)
+    case '/cf/generate': {
+      const data = index?.examples
+      if (!data?.loadVotes || b.parent) return submit(b, data)
+      // A new run freezes all source annotations. Branches inherit the
+      // parent's source, and references load their own votes during ranking.
+      const screens = data.screens.map((s) =>
+        s.id === b.screen ? data.loadVotes(s) : s,
+      )
+      return submit(b, { ...data, screens })
+    }
     case '/cf/cancel':
       return cancel(b.id)
     case '/cf/retry': {
@@ -108,7 +144,7 @@ export function action(path, b) {
       throw Error('Unknown design action')
   }
 }
-export async function read(url, res, send) {
+export async function read(url, res, send, getIndex) {
   const id = Number(url.searchParams.get('id'))
   switch (url.pathname) {
     case '/cf/history':
@@ -120,8 +156,18 @@ export async function read(url, res, send) {
           id,
         ).map((m) => ({ ...JSON.parse(m.detail), parent: m.branch, id: m.id })),
       )
-    case '/cf/run':
-      return send(readRun(id))
+    case '/cf/run': {
+      const run = readRun(id)
+      // A run may predate the current labels or arrive after Design loaded.
+      // Polling unfinished jobs doesn't need the corpus index.
+      if (
+        url.searchParams.has('counts') &&
+        run.stage === 'done' &&
+        run.result?.annotation
+      )
+        run.counts = countsFor([branchRegion(run)], getIndex().counts)
+      return send(run)
+    }
     case '/cf/audit':
       return send(audit())
     case '/cf/patch': {

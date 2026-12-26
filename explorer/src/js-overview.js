@@ -81,6 +81,7 @@
   }
   A.palette = {
     open() {
+      if (!D.core) return; // Don't request proposals before the data source is known.
       ensure();
       if (!pop.matches(':popover-open')) pop.showPopover();
       const input = pop.querySelector('input');

@@ -47,8 +47,11 @@ function JobControls({ run, state, back, update }) {
     </div>
   )
 }
+export function designPath(id) {
+  return 'cf/design?id=' + (+id || 0) + '&compact=1'
+}
 export default function Design(props) {
-  const { data, error } = useData('cf/design?id=' + props.id)
+  const { data, error } = useData(designPath(props.id))
   if (!data && !error)
     return (
       <main className="research work design">
@@ -155,7 +158,7 @@ function Studio({ data, id, region: index, branch, state, refresh }) {
       ? data.initialRun
       : null
   const request = useData(
-    selected && !initialRun ? 'cf/run?id=' + selected : null,
+    selected && !initialRun ? 'cf/run?id=' + selected + '&counts=1' : null,
     current?.updated + '-' + current?.stage + '-' + revision,
   )
   const run =

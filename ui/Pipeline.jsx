@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { memo, useMemo, useState } from 'react'
 import ImportBatch from './ImportBatch'
 import {
   Snapshot,
@@ -387,6 +387,17 @@ function Reporting({ tab, state, batch, setBatch, change, refresh }) {
     </div>
   )
 }
+const BatchSelect = memo(function BatchSelect({ batches, value, set }) {
+  const items = useMemo(
+    () => ({
+      all: 'All batches',
+      ...Object.fromEntries(batches.map((b) => [b.batch, stamp(b.batch)])),
+    }),
+    [batches],
+  )
+  return <Select label="Batch" items={items} value={value} set={set} />
+})
+
 export default function Pipeline({
   screens,
   entries,
@@ -576,14 +587,8 @@ export default function Pipeline({
               set={task}
               items={{ all: 'All tasks', ...tasks }}
             />
-            <Select
-              label="Batch"
-              items={{
-                all: 'All batches',
-                ...Object.fromEntries(
-                  state.batches.map((b) => [b.batch, stamp(b.batch)]),
-                ),
-              }}
+            <BatchSelect
+              batches={state.batches}
               value={batch}
               set={setBatch}
             />

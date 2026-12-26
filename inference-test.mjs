@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
+import { DatabaseSync } from 'node:sqlite'
 import { inferGraph, patterns } from './inference.mjs'
 
 const catalog = new Map(
@@ -171,7 +172,7 @@ test('typed subtrees count occurrences and distinct screens, including nested mu
 
 test('batch keeps all screens, patterns follow eligibility and current revisions', async (t) => {
   process.env.ATLAS_DATA = mkdtempSync(tmpdir() + '/graph-test-')
-  const { db, dir, run, json } = await import('./db.mjs')
+  const { db, dir, run, json, set } = await import('./db.mjs')
   const { batch, recurringPatterns, screenGraph } = await import('./graphs.mjs')
   t.after(() => {
     db.close()
@@ -193,9 +194,58 @@ test('batch keeps all screens, patterns follow eligibility and current revisions
   run("insert into assisted(screen,labels) values(2,'[]')")
   assert.deepEqual(await recurringPatterns(), [])
   run('insert into edits(screen,labels) values(2,?)', json(cards))
+  const { timers } = t.mock
+  timers.enable({ apis: ['setTimeout'] })
   assert.equal(screenGraph(2).nodes.length, 4)
   assert.equal((await recurringPatterns())[0].count, 3)
   assert.throws(() => screenGraph(99), /Unknown screen/)
+
+  await t.test('screen reads reuse the catalog until a commit', async (t) => {
+    const entries = (name) => json([{ id: 'card', name, level: 'component' }])
+    run("insert into books values('test',?)", entries('Card'))
+    set('version', 'test')
+    const parse = t.mock.method(JSON, 'parse')
+    assert.equal(screenGraph(1).nodes[0].name, 'Card')
+    assert.equal(screenGraph(2).nodes[0].name, 'Card')
+    assert.equal(
+      parse.mock.calls.filter((c) => c.arguments[0] === entries('Card')).length,
+      1,
+    )
+    parse.mock.restore()
+
+    // Suspend a pattern scan on the old snapshot during a same-version edit.
+    const before = batch().patterns
+    let now = 0
+    t.mock.method(performance, 'now', () => (now += 20)) // Yield after each screen.
+    const pending = recurringPatterns()
+    const writer = new DatabaseSync(db.location())
+    try {
+      writer.exec('begin')
+      writer.prepare("replace into books values('test',?)").run(entries('Tile'))
+      assert.equal(screenGraph(1).nodes[0].name, 'Card')
+      writer.exec('commit')
+    } finally {
+      writer.close()
+    }
+    assert.equal(screenGraph(1).nodes[0].name, 'Tile')
+    assert.deepEqual(screenGraph(1), batch().graphs[0])
+    assert.deepEqual(await pending, before)
+    assert.notDeepEqual(await recurringPatterns(), before)
+  })
+
+  await t.test('failed reads roll back and idle readers close', (t) => {
+    run("insert into books values('broken','invalid')")
+    set('version', 'broken')
+    assert.throws(() => screenGraph(1), SyntaxError)
+    assert.equal(db.prepare('pragma wal_checkpoint(truncate)').get().busy, 0)
+    run("update books set entries='[]' where version='broken'")
+    assert.equal(screenGraph(1).nodes[0].name, 'Unknown')
+    const close = t.mock.method(DatabaseSync.prototype, 'close')
+    timers.tick(1000)
+    assert.equal(close.mock.callCount(), 1)
+    assert.deepEqual(screenGraph(1), batch().graphs[0])
+    timers.tick(1000)
+  })
 })
 
 test('graphs CLI emits JSON and JSONL while importing stays silent', (t) => {

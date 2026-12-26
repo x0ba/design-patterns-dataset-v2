@@ -8,6 +8,7 @@ node_modules/
 
 ui/.next/
 ui/out/
+/.atlas-ui-build
 
 # explorer: the copied dataset (screenshots, JSON shards) is made by explorer/kit
 /explorer/Design Patterns Dataset data

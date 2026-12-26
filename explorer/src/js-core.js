@@ -32,6 +32,25 @@
     if (r.top < p.top) pane.scrollTop += r.top - p.top - 8;
     else if (r.bottom > p.bottom) pane.scrollTop += r.bottom - p.bottom + 8;
   };
+  // Keep transient content (and focus) until its inputs change or the host
+  // clears it. Data shards are replaced as a unit, so compare by identity.
+  A.drawIfChanged = (el, inputs, draw) => {
+    const prev = el._drawn;
+    if (prev && prev.first === el.firstElementChild && prev.count === el.childElementCount &&
+        inputs.length === prev.inputs.length && inputs.every((x, i) => x === prev.inputs[i])) return prev.result;
+    const result = draw(el);
+    el._drawn = { inputs, result, first: el.firstElementChild, count: el.childElementCount };
+    return result;
+  };
+  A.selectRow = (list, index) => {
+    const prev = list.querySelector('[aria-current]');
+    const next = index < 0 ? null : list.children[index];
+    if (prev !== next) {
+      prev?.removeAttribute('aria-current');
+      next?.setAttribute('aria-current', 'true');
+    }
+    A.reveal(list.closest('.pane'), next);
+  };
   A.plural = (n, one, many) => `${A.n(n)} ${n === 1 ? one : many || one + 's'}`;
   A.LEVELS = ['Archetype', 'Pattern', 'Component', 'Unclassified'];
   A.LEVELS_PL = ['Archetypes', 'Patterns', 'Components', 'Unclassified'];
@@ -58,13 +77,12 @@
   A.icon = (name, cls = '') => `<svg class="i ${cls}" viewBox="0 0 20 20" aria-hidden="true">${P[name] || ''}</svg>`;
 
   // ---- where the data is
-  function folder() {
-    const app = String(window.marble?.app ?? '');
-    return app.includes('/') ? app.split('/').slice(0, -1).join('/') : '';
-  }
-  A.dataDir = () => (folder() ? folder() + '/' : '') + 'Design Patterns Dataset data/';
+  // Choose once, before the manifest. A carrier appearing during a slow read
+  // must not redirect subsequent shards, screenshots or retries.
+  let folder = null, cachePrefix;
+  A.dataDir = () => (folder ? folder + '/' : '') + 'Design Patterns Dataset data/';
   A.url = (name) =>
-    window.marble?.app != null ? '/drive/file?path=' + encodeURIComponent(A.dataDir() + name) : 'data/' + name;
+    folder != null ? '/drive/file?path=' + encodeURIComponent(A.dataDir() + name) : 'data/' + name;
 
   // ---- the status line in the bar: what is still arriving, and errors
   const loading = new Map(); // name -> {got, total}
@@ -89,7 +107,7 @@
   let manifest = null;
   const files = new Map();
   async function cacheFor() {
-    try { return 'caches' in window ? await caches.open('dpd-' + manifest.stamp) : null; } catch { return null; }
+    try { return 'caches' in window ? await caches.open(cachePrefix + manifest.stamp) : null; } catch { return null; }
   }
   async function read(name) {
     const total = manifest?.files?.[name] || 0;
@@ -120,8 +138,9 @@
     } else text = await res.text();
     loading.delete(name);
     paintStatus();
+    const data = JSON.parse(text);
     if (store) store.put(key, new Response(text, { headers: { 'Content-Type': 'application/json' } })).catch(() => {});
-    return JSON.parse(text);
+    return data;
   }
   A.get = (name) => {
     if (!files.has(name)) {
@@ -198,6 +217,11 @@
   const queue = [];
   let active = 0;
   const LIMIT = 3;
+  function discard(index) {
+    const [job] = queue.splice(index, 1);
+    IMG[job.size].delete(job.key);
+    job.rej(new Error('Image no longer queued'));
+  }
   A.imgPath = (s, size = 'm') => A.url(`img/${size}/${s.img}.jpg`);
   A.img = (s, size = 'm', prio = 0) => {
     const map = IMG[size];
@@ -211,25 +235,52 @@
     const job = { size, key, prio, url: A.imgPath(s, size) };
     const entry = { job };
     entry.p = new Promise((res, rej) => { job.res = res; job.rej = rej; });
-    entry.p.catch(() => map.delete(key));
+    entry.p.catch(() => { if (map.get(key) === entry) map.delete(key); });
     map.set(key, entry);
     queue.push(job);
     pump();
     while (map.size > MAX[size]) {
       const [oldKey, old] = map.entries().next().value;
-      map.delete(oldKey);
-      if (old.blob) URL.revokeObjectURL(old.blob);
-      if (old.job && !old.job.started) old.job.cancelled = true;
+      if (old.job && !old.job.started) discard(queue.indexOf(old.job));
+      else {
+        map.delete(oldKey);
+        if (old.blob) URL.revokeObjectURL(old.blob);
+        else map.set(oldKey, old); // keep the three in-flight requests shared
+      }
     }
     return entry.p;
   };
   A.imgNow = (s, size = 'm') => IMG[size].get(s.img)?.blob || null;
+  // The grid replaces its priorities on each render. Keep requests from
+  // other views on the same job, with their own priority, even after a scroll.
+  const gallery = new Map();
+  const galleryRequests = new WeakMap();
+  const galleryOnly = -Infinity;
+  A.galleryImages = (tiles) => {
+    tiles = tiles.filter(({ img }) => img.isConnected);
+    gallery.clear();
+    for (const { s, prio } of tiles) gallery.set(s.img, Math.max(gallery.get(s.img) || 0, prio));
+    for (let i = queue.length - 1; i >= 0; i--) {
+      const job = queue[i];
+      if (job.prio === galleryOnly && !gallery.has(job.key)) discard(i);
+    }
+    // An idle queue starts immediately, so submit visible tiles first.
+    for (const { img, s } of tiles.sort((a, b) => b.prio - a.prio)) {
+      if (img.dataset.ok != null) continue;
+      // A failure removes its cache entry. Retry on the next render, but
+      // never attach twice to the same request or retry from a rejection.
+      const entry = IMG.m.get(s.img);
+      if (entry && galleryRequests.get(img) === entry) continue;
+      A.setImg(img, s, 'm', galleryOnly);
+      galleryRequests.set(img, IMG.m.get(s.img));
+    }
+  };
+  const priority = (job) => job.size === 'm' ? Math.max(job.prio, gallery.get(job.key) ?? -Infinity) : job.prio;
   function pump() {
     while (active < LIMIT && queue.length) {
       let best = 0;
-      for (let i = 1; i < queue.length; i++) if (queue[i].prio > queue[best].prio) best = i;
+      for (let i = 1; i < queue.length; i++) if (priority(queue[i]) > priority(queue[best])) best = i;
       const job = queue.splice(best, 1)[0];
-      if (job.cancelled) continue;
       job.started = true;
       active++;
       fetch(job.url)
@@ -428,7 +479,10 @@
       if (!res.ok) throw new Error(`The data folder is missing (${res.status}).`);
       manifest = await res.json();
       for (const old of (await window.caches?.keys?.().catch(() => [])) || []) {
-        if (old.startsWith("dpd-") && old !== "dpd-" + manifest.stamp) window.caches.delete(old);
+        // Before folder scoping, caches used just the ten hex digits from kit/build.py.
+        const legacy = /^dpd-[0-9a-f]{10}$/.test(old);
+        const stale = old.startsWith(cachePrefix) && old !== cachePrefix + manifest.stamp;
+        if (legacy || stale) window.caches.delete(old).catch(() => {});
       }
       const core = await A.get('core.json');
       index(core);
@@ -458,20 +512,30 @@
   };
 
   A.ORDER = ORDER;
-  const start = () => {
-    if (window.marble?.pageOnly) window.marble.pageOnly('aria-current', 'aria-pressed', 'data-sel', 'data-hot', 'data-filters', 'data-off');
+  let started = false;
+  const start = (host) => {
+    if (started || !window.marbleRecords) return;
+    started = true;
+    paintStatus();
+    if (host) folder = String(host.app).split('/').slice(0, -1).join('/');
+    // Two copies on the same origin can have the same stamp.
+    const source = host ? A.url('') : new URL('data/', document.baseURI).pathname;
+    cachePrefix = 'dpd-' + encodeURIComponent(source) + ':';
+    host?.pageOnly?.('aria-current', 'aria-pressed', 'data-sel', 'data-hot', 'data-filters', 'data-off');
     A.boot();
   };
-  // Start once the page is parsed (so every view's script has registered)
-  // and the carrier is here; a page opened with no host still reads its data.
-  let started = false;
-  const go = () => { if (!started && window.marbleRecords) { started = true; start(); } };
+  // A top-level page can still be waiting for a carrier. Only a static
+  // export explicitly opts out of that wait. Marble injects its own markers.
   const parsed = () => {
-    if (window.marble) go();
-    else {
-      addEventListener('marble:ready', go, { once: true });
-      setTimeout(() => { if (!window.marble) go(); }, 4000);
-    }
+    if (window.marble?.app != null) return start(window.marble);
+    const hosted = window.marble || $('script[data-marble-app], meta[name="marble-version"]');
+    if (!hosted && $('meta[name="dpd-standalone"][content="true"]')) return start();
+    addEventListener('marble:ready', (e) => {
+      const host = e.detail?.app != null ? e.detail : window.marble;
+      if (host?.app != null) start(host);
+    });
+    if (hosted) $('.top .status').textContent = 'Waiting for Marble…';
+    else setTimeout(() => { if (!window.marble || window.marble.app != null) start(window.marble); }, 4000);
   };
   if (document.readyState === 'loading') addEventListener('DOMContentLoaded', parsed, { once: true });
   else parsed();

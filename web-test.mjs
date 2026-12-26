@@ -381,6 +381,80 @@ test(
   },
 )
 
+test('capture samples visible nodes and crawl links independently in document order', async (t) => {
+  const { chromium } = await import('playwright-core')
+  const { default: metadata } = await import('./runner/metadata.cjs')
+  const browser = await chromium
+    .launch({ args: ['--no-sandbox'] })
+    .catch(() => null)
+  if (!browser) return t.skip('Chromium is not installed')
+  t.after(() => browser.close())
+  const page = await browser.newPage({
+    viewport: { width: 1280, height: 800 },
+    offline: true,
+  })
+  await page.route('https://fixture.test/', (route) =>
+    route.fulfill({ contentType: 'text/html', body: '<body></body>' }),
+  )
+  await page.goto('https://fixture.test/')
+  const indices = Array.from({ length: 100 }, (_, i) => i)
+  const controls = indices.map((i) => `<button>${i}</button>`).join('')
+  const links = indices.slice(0, 22).map((i) => `/page${i}.html`)
+  const anchors = links.map((url) => `<a href="${url}">${url}</a>`).join('')
+  const style = `<style>
+    button, a { position:fixed; left:10px; top:20px; width:80px; height:25px }
+  </style>`
+  const buttons = indices.map((i) => ['button', String(i), 10, 20, 90, 45])
+  await page.setContent(`${style}<title>${'T'.repeat(130)}</title>
+    <nextjs-portal><a href="/tools/">Tools</a></nextjs-portal>
+    <a style="visibility:hidden" href="/hidden/">Hidden</a>
+    <a style="top:800px" href="/below/">Below</a>
+    ${controls}<button id="extra">Extra</button>
+    <a style="opacity:0" href="/transparent/">Transparent</a>
+    <a href="/file.html" download="file.html">Download</a>
+    <a href="https://other.test/">External</a>
+    <a href="/repo/1">Dynamic</a>
+    <a style="left:-79px" href="/dir/?q=1#top">Partial</a>
+    ${anchors}<a id="last" href="/last/">Last</a>
+    <p>${'X'.repeat(500)}</p>`)
+  // Fail on layout reads beyond the samples, even if the output is sliced.
+  await page.evaluate(() => {
+    for (const el of document.querySelectorAll('#extra, #last'))
+      el.getBoundingClientRect = () => {
+        throw Error('Unexpected layout read for ' + el.id)
+      }
+  })
+  const text = await page.evaluate(() =>
+    document.body.innerText.trim().slice(0, 500),
+  )
+  for (const dynamic of [false, true]) {
+    const routes = dynamic ? ['/repo/1', '/dir/#top'] : ['/dir/#top']
+    assert.deepEqual(await page.evaluate(metadata, dynamic), {
+      nodes: buttons,
+      links: routes.concat(links).slice(0, 20),
+      title: 'T'.repeat(120),
+      text,
+    })
+  }
+  await page.setContent(style + anchors + controls)
+  const early = await page.evaluate(metadata, true)
+  assert.deepEqual(early.links, links.slice(0, 20))
+  assert.deepEqual(early.nodes, [
+    ...links.map((url) => ['a', url, 10, 20, 90, 45]),
+    ...buttons.slice(0, 100 - links.length),
+  ])
+  await page.setContent(`${style}
+    <form style="position:fixed;top:795px;left:1278px;width:80px;height:25px">
+      <input name="matches" hidden>
+    </form>${controls}`)
+  const none = await page.evaluate(metadata, false)
+  assert.deepEqual(none.nodes, [
+    ['form', '', 1278, 795, 1280, 800],
+    ...buttons.slice(0, 99),
+  ])
+  assert.deepEqual(none.links, [])
+})
+
 test('DOM snapshots keep late controls, shadow content and native inputs behind custom controls', async (t) => {
   const { chromium } = await import('playwright-core')
   const { default: snapshot } = await import('./runner/dom.cjs')
