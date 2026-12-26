@@ -5,6 +5,8 @@ import { tmpdir } from 'node:os'
 import { DatabaseSync } from 'node:sqlite'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
+import { Readable } from 'node:stream'
+import { setImmediate } from 'node:timers/promises'
 import sharp from 'sharp'
 import { localSession } from './local-session.mjs'
 
@@ -59,7 +61,7 @@ test('a collaborator labels an assignment on an independent dashboard and sends 
     {
       id: 'extra-widget',
       name: 'Extra widget',
-      def: 'One extra widget',
+      def: 'One extra widget 🧩',
       level: 'component',
       dims: [],
     },
@@ -124,6 +126,39 @@ test('a collaborator labels an assignment on an independent dashboard and sends 
   )
   assert.equal(download.status, 200)
   const assignment = await download.text()
+  const { importBatch } = await import('./transfer.mjs')
+  const upload = (chunks) =>
+    importBatch(
+      Readable.from(chunks, { objectMode: false, highWaterMark: 1 }),
+      'assignment',
+    )
+  await t.test('failed streams discard staged screens and jobs', async () => {
+    await assert.rejects(upload([]), /Incomplete batch file/)
+    await assert.rejects(upload([assignment, '\n']), /Invalid JSON/)
+    await assert.rejects(upload([assignment, '{', 'x}\n']), /Invalid JSON/)
+    await assert.rejects(
+      upload([assignment, '{', '}']),
+      /Incomplete batch file/,
+    )
+    async function* dropped() {
+      yield assignment
+      yield '{'
+      throw Error('upload dropped')
+    }
+    await assert.rejects(upload(dropped()), /upload dropped/)
+    assert.equal(one('select count(*) n from jobs').n, 0)
+    assert.equal(one('select count(*) n from screens').n, 0)
+    assert.deepEqual(fs.readdirSync(helper.dir + '/screens'), [])
+    assert.ok(
+      !fs.readdirSync(helper.dir).some((f) => f.startsWith('.transfer-')),
+    )
+  })
+  await t.test('fragmented records enforce the line limit', async () => {
+    const spaces = ' '.repeat(8 * 1024 * 1024 - 1)
+    await assert.rejects(upload([spaces, '0', '\n']), /Invalid batch header/)
+    await assert.rejects(upload([spaces, '00']), /Batch record too large/)
+    await assert.rejects(upload([spaces, '00\n']), /Batch record too large/)
+  })
   assert.equal(owner.one("select count(*) n from jobs where kind='rate'").n, 0)
   assert.equal((await helper.upload('results', assignment)).status, 400)
   const broken = assignment.trim().split('\n').map(JSON.parse)
@@ -141,6 +176,27 @@ test('a collaborator labels an assignment on an independent dashboard and sends 
   assert.deepEqual(fs.readdirSync(helper.dir + '/screens'), [])
   const received = await (await helper.upload('assignment', assignment)).json()
   assert.equal(received.added, 2, json(received))
+  await t.test('a slow stream can split UTF-8 inside a codebook', async () => {
+    const bytes = Buffer.from(assignment)
+    const end = bytes.indexOf('🧩') + Buffer.byteLength('🧩')
+    assert.ok(end > 2048)
+    async function* fragments() {
+      let i = 0
+      for (; i + 4096 < end - 2048; i += 4096) yield bytes.subarray(i, i + 4096)
+      await setImmediate()
+      let drained = false
+      setImmediate().then(() => {
+        drained = true
+      })
+      for (; i < end; i++) yield bytes.subarray(i, i + 1)
+      assert.ok(
+        drained,
+        'stream callbacks should run during a fragmented record',
+      )
+      yield bytes.subarray(i)
+    }
+    assert.equal((await upload(fragments())).skipped, 2)
+  })
   assert.equal(
     (await (await helper.upload('assignment', assignment)).json()).skipped,
     2,
