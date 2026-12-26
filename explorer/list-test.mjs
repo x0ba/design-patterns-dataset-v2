@@ -56,6 +56,7 @@ test('Explorer keeps list rows on selection and redraws them on input changes', 
     await page.evaluate((v) => window.DPD.go(v), view)
     const rows = page.locator(list)
     const buttons = rows.locator('button')
+    const heading = page.locator(detail + ' h2')
     await buttons.first().waitFor()
     const first = await buttons.first().elementHandle()
     const second = buttons.nth(1)
@@ -67,7 +68,7 @@ test('Explorer keeps list rows on selection and redraws them on input changes', 
       view,
     )
     assert.equal(await rows.locator('[aria-current]').count(), 1)
-    assert.equal(await page.locator(detail + ' h2').textContent(), names[1])
+    assert.equal(await heading.textContent(), names[1])
 
     // A selection from another view can be far outside the visible pane.
     await buttons.last().evaluate((el) => el.click())
@@ -83,7 +84,46 @@ test('Explorer keeps list rows on selection and redraws them on input changes', 
     assert.equal(await buttons.count(), 1)
     assert.equal(await rows.locator('[aria-current]').count(), 0)
     await buttons.first().click()
-    assert.equal(await page.locator(detail + ' h2').textContent(), names[0])
+    assert.equal(await heading.textContent(), names[0])
+
+    // The host can clear transient content without changing any view values.
+    const selected = rows.locator('[aria-current] button')
+    const original = await selected.textContent()
+    await rows.evaluate((list, view) => {
+      list.replaceChildren()
+      if (view === 'trees')
+        document.querySelector('.repdetail').replaceChildren()
+      window.DPD.views[view].show()
+    }, view)
+    assert.deepEqual(await selected.allTextContents(), [original], view)
+    assert.deepEqual(await heading.allTextContents(), [names[0]], view)
+
+    // Replace just the backing data, keeping the same search and selected ID.
+    const updated = names[0] + ' updated'
+    await page.evaluate(
+      ({ view, updated }) => {
+        const { D, views } = window.DPD
+        if (view === 'codebook') {
+          const entry = { ...D.book[0], name: updated }
+          D.book = D.book.with(0, entry)
+          D.byEntry.set(entry.id, entry)
+        } else if (view === 'trees') {
+          const rep = D.trees.rep.with(0, [updated, 77, 1, [0]])
+          D.trees = { ...D.trees, rep }
+        } else {
+          D.props = D.props.with(0, D.props[0].with(1, updated))
+        }
+        views[view].show()
+      },
+      { view, updated },
+    )
+    if (view === 'trees') {
+      assert.equal(await selected.locator('.rc b').textContent(), '77')
+    } else {
+      assert.ok((await selected.textContent()).includes(updated), view)
+    }
+    assert.equal(await heading.textContent(), updated, view)
+
     await page.evaluate(() => window.DPD.set({ search: 'no match' }))
     assert.equal(await rows.locator('li.empty').count(), 1)
   }
