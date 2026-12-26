@@ -7,6 +7,7 @@ import {
   corpus,
   check,
   evidence,
+  regions,
   repository,
 } from './counterfactual/corpus.mjs'
 import { readRun, specification } from './counterfactual/spec.mjs'
@@ -83,6 +84,7 @@ async function main() {
   }
   if (action === 'run') return execute(args.map(Number))
   if (action === 'show') return write(readRun(Number(args[0])))
+  if (action === 'regions') return write(regions(Number(args[0])))
   const data = corpus(true)
   if (action === 'replay') {
     for (const id of args.map(Number)) {
@@ -104,18 +106,6 @@ async function main() {
       }
     }
     return
-  }
-  if (action === 'regions') {
-    const s = data.screens.find((x) => x.id === Number(args[0]))
-    check(s, 'Unknown eligible screen')
-    return write(
-      s.labels.map(({ index, instance, id, attrs }) => ({
-        index,
-        instance,
-        id,
-        attrs,
-      })),
-    )
   }
   const read = () =>
     JSON.parse(

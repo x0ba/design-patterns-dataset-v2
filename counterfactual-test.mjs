@@ -203,6 +203,52 @@ test('revision-bound instances, locks, multi-select validity and matrix atomicit
     db.exec('rollback to revision;release revision')
   }
 })
+test('regions reads one eligible screen and preserves current instance IDs', async () => {
+  const { regions } = await import('./counterfactual/corpus.mjs')
+  const compare = () => {
+    const { labels } = corpus(true).screens.find((s) => s.id === 1)
+    const expected = labels.map(({ index, instance, id, attrs }) => ({
+      index,
+      instance,
+      id,
+      attrs,
+    }))
+    assert.deepEqual(regions(1), expected)
+  }
+  db.exec('savepoint regions')
+  try {
+    compare()
+    run(
+      "insert into assisted(screen,labels,version) values(1,?,'old')",
+      json([field('Filled')]),
+    )
+    run(
+      'insert into proposals(id,screen,rater,region) values(1,1,1,?)',
+      json(p),
+    )
+    run("insert into proposal_links values(1,1,'{}',0)")
+    compare()
+    assert.equal(regions(1)[1].id, 'addition-1')
+    run(
+      'insert into edits(screen,labels) values(1,?)',
+      json([field('Outlined')]),
+    )
+    compare()
+    assert.equal(regions(1).length, 1)
+
+    // A lookup must not decode unrelated screens or their proposal codings.
+    run("update screens set report='invalid' where id=2")
+    run("insert into proposals(id,screen,rater,region) values(2,3,1,'invalid')")
+    run("insert into proposal_links values(2,2,'{}',0)")
+    assert.equal(regions(1).length, 1)
+    run("insert into quality(screen,state) values(1,'held'),(4,'pending')")
+    run("insert into excluded(repo) values('e/site')")
+    for (const id of [1, 4, 7, 999, NaN, 1.5])
+      assert.throws(() => regions(id), /Unknown eligible screen/)
+  } finally {
+    db.exec('rollback to regions; release regions')
+  }
+})
 test('benchmark contexts give the same source task but separate visual and structured evidence', () => {
   const spec = specification({
     ...input,

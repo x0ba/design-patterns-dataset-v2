@@ -100,15 +100,18 @@ export function codings(screen, connection = db) {
     ${screen ? 'and p.screen=?' : ''} order by p.rater,p.id`,
   ).all(...(screen ? [screen] : []))
 }
-export function retainedLabels(codedOnly = false) {
-  const byScreen = Map.groupBy(codings(), (r) => r.screen)
-  return all(`select s.id, r.topic, (select max(id) from reviews where screen=s.id) revision, coalesce(
+export function retainedLabels(codedOnly = false, screen) {
+  const byScreen = Map.groupBy(codings(screen), (r) => r.screen)
+  const query = `select s.id, r.topic, (select max(id) from reviews where screen=s.id) revision, coalesce(
       (select labels from reviews where screen=s.id order by id desc limit 1),
       (select labels from assisted where screen=s.id order by id desc limit 1), json_extract(s.report,'$.consensus'), '[]') labels
     from eligible_screens s join repos r on s.repo=r.name
     where s.repo not in (select repo from excluded)
+    ${screen === undefined ? '' : 'and s.id=?'}
     ${codedOnly ? 'and s.id in (select p.screen from proposal_links l join proposals p on p.id=l.report where l.attrs is not null)' : ''}
-    order by s.id`).map(({ revision, ...s }) => {
+    order by s.id`
+  const screens = screen === undefined ? all(query) : all(query, screen)
+  return screens.map(({ revision, ...s }) => {
     const rows = byScreen.get(s.id)
     if (rows)
       s.labels = json(applyCodings(JSON.parse(s.labels), rows, revision || 0))
