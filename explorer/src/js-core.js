@@ -198,6 +198,11 @@
   const queue = [];
   let active = 0;
   const LIMIT = 3;
+  function discard(index) {
+    const [job] = queue.splice(index, 1);
+    IMG[job.size].delete(job.key);
+    job.rej(new Error('Image no longer queued'));
+  }
   A.imgPath = (s, size = 'm') => A.url(`img/${size}/${s.img}.jpg`);
   A.img = (s, size = 'm', prio = 0) => {
     const map = IMG[size];
@@ -211,25 +216,44 @@
     const job = { size, key, prio, url: A.imgPath(s, size) };
     const entry = { job };
     entry.p = new Promise((res, rej) => { job.res = res; job.rej = rej; });
-    entry.p.catch(() => map.delete(key));
+    entry.p.catch(() => { if (map.get(key) === entry) map.delete(key); });
     map.set(key, entry);
     queue.push(job);
     pump();
     while (map.size > MAX[size]) {
       const [oldKey, old] = map.entries().next().value;
-      map.delete(oldKey);
-      if (old.blob) URL.revokeObjectURL(old.blob);
-      if (old.job && !old.job.started) old.job.cancelled = true;
+      if (old.job && !old.job.started) discard(queue.indexOf(old.job));
+      else {
+        map.delete(oldKey);
+        if (old.blob) URL.revokeObjectURL(old.blob);
+        else map.set(oldKey, old); // keep the three in-flight requests shared
+      }
     }
     return entry.p;
   };
   A.imgNow = (s, size = 'm') => IMG[size].get(s.img)?.blob || null;
+  // The grid replaces its priorities on each render. Keep requests from
+  // other views on the same job, with their own priority, even after a scroll.
+  const gallery = new Map();
+  const galleryOnly = -Infinity;
+  A.galleryImages = (tiles) => {
+    gallery.clear();
+    for (const { s, prio } of tiles) gallery.set(s.img, Math.max(gallery.get(s.img) || 0, prio));
+    for (let i = queue.length - 1; i >= 0; i--) {
+      const job = queue[i];
+      if (job.prio === galleryOnly && !gallery.has(job.key)) discard(i);
+    }
+    // An idle queue starts immediately, so submit visible tiles first.
+    for (const { img, s } of tiles.sort((a, b) => b.prio - a.prio)) {
+      if (!img.dataset.want) A.setImg(img, s, 'm', galleryOnly);
+    }
+  };
+  const priority = (job) => job.size === 'm' ? Math.max(job.prio, gallery.get(job.key) ?? -Infinity) : job.prio;
   function pump() {
     while (active < LIMIT && queue.length) {
       let best = 0;
-      for (let i = 1; i < queue.length; i++) if (queue[i].prio > queue[best].prio) best = i;
+      for (let i = 1; i < queue.length; i++) if (priority(queue[i]) > priority(queue[best])) best = i;
       const job = queue.splice(best, 1)[0];
-      if (job.cancelled) continue;
       job.started = true;
       active++;
       fetch(job.url)
