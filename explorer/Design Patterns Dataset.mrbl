@@ -2996,20 +2996,44 @@ if (window.DPD) location.reload();
       ${q.kids.length ? `<ol>${q.kids.map((k, i) => editor(k, path + (path ? '.' : '') + i)).join('')}</ol>` : ''}</li>`;
   }
   const at = (q, path) => (path ? path.split('.').reduce((n, i) => n.kids[+i], q) : q);
+  // Each row has a full codebook. Reuse it while the child counts at every
+  // path match, falling back to editor() for structural edits or unknown entries.
+  function updateEditor(item, q) {
+    const row = item.firstElementChild;
+    const kids = row?.nextElementSibling?.children || [];
+    const menu = row?.querySelector('select');
+    if (!menu || kids.length !== q.kids.length || !Number.isInteger(q.e)) return false;
+
+    // Restoring a query changes the value. Native input already changed it,
+    // but the selected attribute and level still describe the previous entry.
+    if (menu.value !== String(q.e)) menu.value = q.e;
+    const option = menu.selectedOptions[0];
+    if (!option) return false;
+    if (!option.defaultSelected) {
+      menu.querySelector('[selected]')?.removeAttribute('selected');
+      option.defaultSelected = true;
+      row.querySelector('.lv').dataset.l = A.entryLevel(q.e);
+    }
+    for (const b of row.querySelectorAll('[data-act="tr-qdeep"]')) {
+      const on = String(+b.dataset.k === +q.deep);
+      if (b.getAttribute('aria-pressed') !== on) b.setAttribute('aria-pressed', on);
+    }
+    return q.kids.every((kid, i) => updateEditor(kids[i], kid));
+  }
   function find(el) {
     const q = Q;
     const res = A.searchAll(q, { partial: T['near-misses'] });
     const full = res.hits.filter((h) => h.full);
     const near = res.hits.filter((h) => !h.full);
     const ref = JSON.stringify(A.qArr(q));
-    // Keep the native selects (a full codebook per node) across result changes.
     // Store the inputs on the rendered root so clearing the transient list invalidates them.
     const tree = el.querySelector('.qtree');
-    const prev = tree.firstElementChild?._editor;
-    if (!prev || prev.ref !== ref || prev.book !== D.book) {
+    const item = tree.firstElementChild;
+    const prev = item?._editor;
+    if (!prev || prev.book !== D.book || (prev.ref !== ref && !updateEditor(item, q))) {
       tree.innerHTML = editor(q);
-      tree.firstElementChild._editor = { ref, book: D.book };
     }
+    tree.firstElementChild._editor = { ref, book: D.book };
     el.querySelector('.d-qacts').innerHTML = `${A.starBtn('search', ref, A.qName(q))}${T.from ? `<button class="btn quiet" data-act="tr-from">${A.icon('back')}Back to the screen it came from</button>` : ''}`;
     el.querySelector('.d-found').innerHTML = `<b>${res.screens ? `Found ${A.n(res.occurrences)} times on ${A.plural(res.screens, 'screen')}` : 'No screen has this exact shape'}</b>${near.length ? ` · ${A.plural(near.length, 'near miss', 'near misses')}` : ''}`;
     const box = el.querySelector('.fres');

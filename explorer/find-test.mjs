@@ -35,7 +35,7 @@ const files = {
   },
 }
 
-test('Find keeps native entry menus across result changes and redraws edited or restored queries', async (t) => {
+test('Find keeps native entry menus across result changes and same-shape query edits', async (t) => {
   const browser = await chromium.launch({
     executablePath: process.env.CHROME_PATH || undefined,
   })
@@ -58,6 +58,14 @@ test('Find keeps native entry menus across result changes and redraws edited or 
   const find = page.locator('.t-find')
   const entries = find.getByRole('combobox', { name: 'Entry' })
   const values = () => entries.evaluateAll((els) => els.map((el) => el.value))
+  const lastEntry = () =>
+    entries.last().evaluate((el) => ({
+      value: el.value,
+      defaults: [...el.options]
+        .filter((o) => o.defaultSelected)
+        .map((o) => o.value),
+      level: el.parentElement.querySelector('.lv').dataset.l,
+    }))
   await entries.last().waitFor()
   assert.deepEqual(await values(), ['0', '1', '2'])
   const menus = await find.evaluateHandle((el) => [
@@ -82,7 +90,16 @@ test('Find keeps native entry menus across result changes and redraws edited or 
   )
 
   await find.locator('.star').click()
+  await entries.last().focus()
   await entries.last().selectOption('-1')
+  assert.ok(
+    await entries.last().evaluate((el) => document.activeElement === el),
+  )
+  assert.deepEqual(await lastEntry(), {
+    value: '-1',
+    defaults: ['-1'],
+    level: '3',
+  })
   assert.equal(
     await find.locator('.d-found b').textContent(),
     'No screen has this exact shape',
@@ -90,17 +107,29 @@ test('Find keeps native entry menus across result changes and redraws edited or 
   const anywhere = find.getByText('anywhere inside').last()
   await anywhere.click()
   assert.equal(await anywhere.getAttribute('aria-pressed'), 'true')
+  assert.ok(await anywhere.evaluate((el) => document.activeElement === el))
+  assert.ok(
+    await menus.evaluate((nodes) => nodes.every((node) => node.isConnected)),
+  )
   await find.getByTitle('Remove this part').last().click()
   await find.getByText('Holds…').last().click()
   assert.deepEqual(await values(), ['0', '1', '-9'])
+  await anywhere.click()
 
   await page.evaluate(() => window.DPD.go('marks'))
   await page.locator('.mark[data-kind="search"] .mk-open').first().click()
   assert.deepEqual(await values(), ['0', '1', '2'])
+  assert.deepEqual(await lastEntry(), {
+    value: '2',
+    defaults: ['2'],
+    level: '2',
+  })
+  assert.equal(await anywhere.getAttribute('aria-pressed'), 'false')
   assert.equal(await find.locator('.star').getAttribute('aria-pressed'), 'true')
   await page.goBack()
   await page.goBack()
   assert.deepEqual(await values(), ['0', '1', '-9'])
+  assert.equal(await anywhere.getAttribute('aria-pressed'), 'true')
   await page.goForward()
   await page.goForward()
   assert.deepEqual(await values(), ['0', '1', '2'])
