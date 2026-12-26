@@ -259,12 +259,18 @@ export const stamp = (ms) =>
     hour: 'numeric',
     minute: '2-digit',
   })
-export const labelName = (entries, id) =>
+export const labelName = (entries, id, names) =>
   id === '∅'
     ? 'Missed'
     : id === '?'
       ? 'Unknown'
-      : entries.find((e) => e.id === id)?.name || id || 'No majority'
+      : entries.find((e) => e.id === id)?.name ||
+        names?.[id] ||
+        id ||
+        'No majority'
+// A region outside the codebook goes by the name its labeler suggested.
+export const regionName = (entries, label, names) =>
+  label?.gap?.[0] || labelName(entries, label?.id, names)
 export function bounds(p) {
   const xs = p.map((a) => a[0]),
     ys = p.map((a) => a[1]),

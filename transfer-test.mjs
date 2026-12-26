@@ -269,6 +269,14 @@ test('a collaborator labels an assignment on an independent dashboard and sends 
       { step: 'sweep', listed: 4, added: 0, regions: 2 },
     ],
   })
+  // The collaborator's codebook lacks this entry, but its name still shows.
+  for (const query of ['', '&compact=1']) {
+    const s = await (
+      await helper.read('/screen?id=' + reviewed.id + query)
+    ).json()
+    assert.deepEqual(s.names, { 'extra-widget': 'Extra widget' })
+    assert.equal(s.labels[1].gap[0], 'Other widget')
+  }
   const result = await (
     await helper.read('/batch-export?batch=' + received.batch)
   ).text()
