@@ -4,28 +4,64 @@ import { codings, db, relations } from './db.mjs'
 import { applyCodings } from './proposal-labels.mjs'
 import { inferGraph, patterns, patternIndex } from './inference.mjs'
 
+function readCatalog(reader) {
+  const { entries } = reader
+    .prepare(
+      "select entries from books where version=(select value from settings where key='version')",
+    )
+    .get()
+  return new Map(
+    JSON.parse(entries).map(({ id, name, level }) => [
+      id,
+      { name, level, relations: relations.get(id) },
+    ]),
+  )
+}
+
+// Explorer requests one graph per screen. Keep a single read-only connection
+// for the burst, but never hold a transaction between requests.
+let single
+function screenReader() {
+  if (!single) {
+    const reader = new DatabaseSync(db.location(), { readOnly: true })
+    const idle = setTimeout(() => {
+      single = undefined
+      reader.close()
+    }, 1000).unref()
+    single = { reader, idle }
+  } else single.idle.refresh()
+  return single
+}
+
+// data_version is local to a connection. Check it inside BEGIN so the
+// catalog and screen share a snapshot. This reader never writes, so even
+// replacing a book under the same version invalidates the cache.
+function screenCatalog(cache) {
+  const { data_version } = cache.reader.prepare('pragma data_version').get()
+  if (cache.version !== data_version) {
+    cache.catalog = readCatalog(cache.reader)
+    cache.version = data_version
+  }
+  return cache.catalog
+}
+
 // A separate read transaction keeps the catalog, codings and streamed
 // screens consistent across event-loop yields without blocking WAL writers.
 function* generate(id, eligibleOnly = false) {
-  const reader = new DatabaseSync(db.location(), { readOnly: true })
+  const cache = id === undefined ? undefined : screenReader()
+  const reader =
+    cache?.reader ?? new DatabaseSync(db.location(), { readOnly: true })
   try {
     reader.exec('begin')
-    const { entries } = reader
-      .prepare(
-        "select entries from books where version=(select value from settings where key='version')",
-      )
-      .get()
-    const catalog = new Map(
-      JSON.parse(entries).map((e) => [
-        e.id,
-        { ...e, relations: relations.get(e.id) },
-      ]),
-    )
+    const catalog = cache ? screenCatalog(cache) : readCatalog(reader)
     const reports = Map.groupBy(codings(id, reader), (r) => r.screen)
+    const eligibility =
+      id === undefined
+        ? 's.id in (select id from eligible_screens where repo not in (select repo from excluded)) eligible,'
+        : ''
     const rows = reader
       .prepare(
-        `select s.id,s.nodes,d.snapshot,
-      s.id in (select id from eligible_screens where repo not in (select repo from excluded)) eligible,
+        `select s.id,s.nodes,d.snapshot,${eligibility}
       (select max(id) from reviews where screen=s.id) revision,
       coalesce((select labels from reviews where screen=s.id order by id desc limit 1),
         (select labels from assisted where screen=s.id order by id desc limit 1),
@@ -50,7 +86,8 @@ function* generate(id, eligibleOnly = false) {
       yield { graph, eligible: row.eligible }
     }
   } finally {
-    reader.close()
+    if (!cache) reader.close()
+    else if (reader.isTransaction) reader.exec('rollback')
   }
 }
 
