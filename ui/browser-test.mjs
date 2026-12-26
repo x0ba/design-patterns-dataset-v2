@@ -351,6 +351,7 @@ test(
           const response = await route.fetch()
           const state = await response.json()
           if (enabled) {
+            state.screens.find((s) => s.id === 2).labels = currentGraph.nodes.length
             state.screens[1].labels = updated ? 1 : null
             state.screens.push(
               ...Array.from({ length: 32 }, (_, i) => ({
@@ -401,12 +402,13 @@ test(
             })),
           ],
         }
-        let requests = 0,
+        let currentGraph = graph,
+          requests = 0,
           emptyAttempts = 0
         await tab.route('**/graph?*', (route) => {
           requests++
           if (route.request().url().endsWith('id=2'))
-            return route.fulfill({ json: graph })
+            return route.fulfill({ json: currentGraph })
           if (!route.request().url().endsWith('id=1'))
             return route.fulfill({ json: { screen: 41, nodes: [], edges: [] } })
           if (updated)
@@ -459,13 +461,19 @@ test(
         await find('.screenGraph').click()
         await tab.setViewportSize({ width: 1280, height: 800 })
         await tab.waitForURL('**/#graphs/2')
+        const inspector = find('.graphInfo')
+        await inspector.evaluate((el) => (el.scrollTop = el.scrollHeight))
+        assert.ok(await inspector.evaluate((el) => el.scrollTop > 0))
         await find('.graphNode').nth(1).click()
+        assert.equal(await inspector.evaluate((el) => el.scrollTop), 0)
         assert.equal(await find('.graphNode').count(), 42)
         assert.equal(await find('.graphSheet text').count(), 41)
         const repeats = find('[marker-end="url(#repeatArrow)"]')
         assert.equal(await repeats.count(), 1)
+        assert.equal(await find('.graphNode i').count(), 2)
         await tab.getByLabel('Repeats', { exact: true }).uncheck()
         assert.equal(await repeats.count(), 0)
+        assert.equal(await find('.graphNode i').count(), 0)
         assert.equal(await find('.graphLink').count(), 7)
         await tab
           .getByLabel('Filter relationships')
@@ -475,6 +483,11 @@ test(
           /Evidence for aligned with/,
         )
         await find('.graphLink').click()
+        assert.equal(
+          await tab.getByLabel('Filter relationships').inputValue(),
+          '',
+        )
+        assert.equal(await find('.graphLink').count(), 7)
         assert.equal(
           await find('.graphSource').getAttribute('href'),
           '#screen/2/2',
@@ -494,7 +507,8 @@ test(
         await tab.mouse.up()
         const after = await offset()
         assert.ok(after[0] > before[0] + 50 && after[1] > before[1] + 50)
-        assert.equal(await tab.getByLabel('Selected region').inputValue(), 'n2')
+        const picker = tab.getByLabel('Selected region')
+        assert.equal(await picker.inputValue(), 'n2')
         await tab.mouse.wheel(0, -40)
         await tab.waitForFunction(
           (y) => document.querySelector('.graphViewport').scrollTop < y,
@@ -502,8 +516,21 @@ test(
         )
         await canvas.focus()
         await tab.keyboard.press('ArrowDown')
+        // Keyboard navigation should keep focus and the existing option list.
+        const option = await picker.locator('option').first().elementHandle()
+        await picker.focus()
+        await tab.keyboard.press('ArrowDown')
+        await tab.keyboard.press('ArrowDown')
+        assert.equal(await picker.inputValue(), 'n4')
+        assert.ok(
+          await option.evaluate((el) => el.parentNode === document.activeElement),
+        )
+        assert.equal(
+          await find('.graphNode[aria-pressed=true] small').innerText(),
+          '#5',
+        )
         await tab.setViewportSize({ width: 320, height: 680 })
-        await tab.getByLabel('Selected region').selectOption('n41')
+        await picker.selectOption('n41')
         await tab.getByLabel('Zoom in').click()
         assert.ok(
           await find('.graphViewport').evaluate((el) => el.scrollLeft > 0),
@@ -587,7 +614,21 @@ test(
         await tab.getByText('Screen 2 · #3', { exact: false }).click()
         await tab.waitForURL('**/#graphs/2/n2')
         await find('.graphNode').nth(2).waitFor()
-        assert.equal(await tab.getByLabel('Selected region').inputValue(), 'n2')
+        assert.equal(await picker.inputValue(), 'n2')
+        // A refresh can remove the selection and rename a retained region.
+        currentGraph = {
+          screen: 2,
+          nodes: [{ ...nodes[0], name: 'Updated form' }],
+          edges: [],
+        }
+        await tab.clock.fastForward(5100)
+        await find('.graphNode').getByText('Updated form').waitFor()
+        assert.equal(await picker.inputValue(), 'n0')
+        assert.equal(
+          await picker.locator('option').innerText(),
+          '#1 · Updated form',
+        )
+        assert.equal(await find('.graphSheet text').count(), 0)
         const gallery = tab.getByText('Gallery', { exact: true })
         await gallery.click()
         await search.fill('#1')
@@ -659,6 +700,21 @@ test(
           .first()
           .getByText(/2 occurrences/)
           .waitFor()
+
+        // A dropped capture should retry on the next region, even at the same URL.
+        currentGraph = graph
+        const capture = url + '/screens/' + image + '.jpg'
+        await tab.route(capture, (route) => route.abort(), { times: 1 })
+        await tab.goto(url + '/?retry#graphs/2')
+        await inspector.getByText('Capture unavailable').waitFor()
+        const [retry] = await Promise.all([
+          tab.waitForResponse(capture),
+          picker.press('ArrowDown'),
+        ])
+        assert.ok(retry.ok())
+        await find('.graphSource image').waitFor()
+        assert.equal(await picker.inputValue(), 'n1')
+        assert.ok(await picker.evaluate((el) => el === document.activeElement))
       },
     )
     await t.test(
