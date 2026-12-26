@@ -203,6 +203,25 @@ test('revision-bound instances, locks, multi-select validity and matrix atomicit
     db.exec('rollback to revision;release revision')
   }
 })
+test('benchmark contexts give the same source task but separate visual and structured evidence', () => {
+  const spec = specification({
+    ...input,
+    engine: 'claude',
+    locks: ['supporting'],
+  })
+  const [a, b, c, d] = ['A', 'B', 'C', 'D'].map((condition) =>
+    context({ ...spec, condition }),
+  )
+  assert.equal(a.examples.length + c.examples.length, 0)
+  assert.equal(a.task, b.task)
+  assert.equal(c.task, d.task)
+  assert.equal(b.examples.length, 1)
+  assert.equal(b.examples[0].data, d.examples[0].data)
+  assert.ok(!b.examples[0].caption.includes('supporting'))
+  assert.ok(d.examples[0].caption.includes('supporting'))
+  assert.ok(a.task.includes('Filled') && a.task.includes('Placeholder'))
+  assert.deepEqual(JSON.parse(c.task).preserve.hard, ['supporting'])
+})
 test('regions reads one eligible screen and preserves current instance IDs', async () => {
   const { regions } = await import('./counterfactual/corpus.mjs')
   const compare = () => {
@@ -248,25 +267,6 @@ test('regions reads one eligible screen and preserves current instance IDs', asy
   } finally {
     db.exec('rollback to regions; release regions')
   }
-})
-test('benchmark contexts give the same source task but separate visual and structured evidence', () => {
-  const spec = specification({
-    ...input,
-    engine: 'claude',
-    locks: ['supporting'],
-  })
-  const [a, b, c, d] = ['A', 'B', 'C', 'D'].map((condition) =>
-    context({ ...spec, condition }),
-  )
-  assert.equal(a.examples.length + c.examples.length, 0)
-  assert.equal(a.task, b.task)
-  assert.equal(c.task, d.task)
-  assert.equal(b.examples.length, 1)
-  assert.equal(b.examples[0].data, d.examples[0].data)
-  assert.ok(!b.examples[0].caption.includes('supporting'))
-  assert.ok(d.examples[0].caption.includes('supporting'))
-  assert.ok(a.task.includes('Filled') && a.task.includes('Placeholder'))
-  assert.deepEqual(JSON.parse(c.task).preserve.hard, ['supporting'])
 })
 test('patch contract rejects traversal, shell files and empty edits', () => {
   for (const file of [
