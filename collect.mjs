@@ -15,6 +15,7 @@ import {
   signature,
   duplicate,
   indexScreens,
+  roles,
   retained,
   remember,
 } from './similarity.mjs'
@@ -228,7 +229,7 @@ export async function capture(j, { focus } = {}, ask) {
 
 export async function ingest(j, repo, result, inputs) {
   if (!Array.isArray(result) || !result.length) throw Error('No screens')
-  await indexScreens()
+  await indexScreens(new Set(result.map((s) => roles(s.nodes))))
   const shots = []
   for (const s of result) {
     const bytes = Buffer.from(s.image, 'base64')

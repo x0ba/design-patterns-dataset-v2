@@ -379,7 +379,10 @@ export async function importBatch(stream, kind) {
     const existing = new Set(
       all('select image from screens').map((s) => s.image),
     )
-    if (rows.some((r) => !existing.has(r.image))) await indexScreens()
+    const wanted = new Set(
+      rows.filter((r) => r.compatible && !existing.has(r.image)).map((r) => r.sig.roles),
+    )
+    if (wanted.size) await indexScreens(wanted)
     const added = []
     try {
       return tx(() => merge(rows, books, kind, added))
