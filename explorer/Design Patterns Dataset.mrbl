@@ -1282,7 +1282,10 @@ if (window.DPD) location.reload();
       if (!res.ok) throw new Error(`The data folder is missing (${res.status}).`);
       manifest = await res.json();
       for (const old of (await window.caches?.keys?.().catch(() => [])) || []) {
-        if (old.startsWith(cachePrefix) && old !== cachePrefix + manifest.stamp) window.caches.delete(old);
+        // Before folder scoping, caches used just the ten hex digits from kit/build.py.
+        const legacy = /^dpd-[0-9a-f]{10}$/.test(old);
+        const stale = old.startsWith(cachePrefix) && old !== cachePrefix + manifest.stamp;
+        if (legacy || stale) window.caches.delete(old).catch(() => {});
       }
       const core = await A.get('core.json');
       index(core);

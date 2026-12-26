@@ -101,11 +101,24 @@ test('static HTML starts without a timer, and a ready carrier wins even on that 
   )
 
   // Same browser, origin and stamp. Drive must not read the standalone shards from cache.
+  const legacy = 'dpd-012345abcd'
+  const unrelated = 'dpd-012345abcd-backup'
+  const [staticCache] = await page.evaluate(() => caches.keys())
+  await page.evaluate(
+    async (names) => {
+      for (const name of names) await caches.open(name)
+    },
+    [legacy, unrelated],
+  )
   requests.length = 0
   await page.addInitScript(connect)
   await page.reload()
   await ready()
   checkBoot(requests, drive)
+  const remaining = await page.evaluate(() => caches.keys())
+  assert.ok(!remaining.includes(legacy))
+  assert.ok(remaining.includes(staticCache))
+  assert.ok(remaining.includes(unrelated))
 })
 
 test('a top-level page waits for a delayed carrier, even if search is pressed', async (t) => {
@@ -176,7 +189,11 @@ test('a dropped manifest and truncated core can be retried without changing sour
   const retry = page.locator('[data-act="retry"]')
   await retry.waitFor()
   await page.evaluate(connect)
+  const core = page.waitForResponse('**/data/core.json')
   await retry.evaluate((b) => b.click())
+  assert.equal(await (await core).text(), '{')
+  await retry.waitFor()
+  assert.match(await page.locator('.top .status').textContent(), /JSON/)
   await retry.evaluate((b) => b.click())
   await ready()
   checkBoot(requests, '/data/', [
