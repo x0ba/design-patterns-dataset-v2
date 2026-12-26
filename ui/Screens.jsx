@@ -144,7 +144,13 @@ export default function Screens({
       const name = s.route?.match(/\[v1 ([^/ ]+)\//)?.[1]
       options.set(s.batch, name || 'Legacy import')
     }
-    return [...options].sort(([a], [b]) => b - a)
+    return [...options]
+      .sort(([a], [b]) => b - a)
+      .map(([id, name]) => (
+        <option key={id} value={id}>
+          {stamp(id)} · {name ?? 'Legacy import'}
+        </option>
+      ))
   }, [screens, state.batches])
   const { id, ...filtersAndSort } = q
   const cursor = Math.max(
@@ -285,11 +291,7 @@ export default function Screens({
             onChange={(e) => update({ batch: e.target.value })}
           >
             <option value="">All batches</option>
-            {batchOptions.map(([id, name]) => (
-              <option key={id} value={id}>
-                {stamp(id)} · {name ?? 'Legacy import'}
-              </option>
-            ))}
+            {batchOptions}
           </select>
           <Tool
             name="SlidersHorizontal"
