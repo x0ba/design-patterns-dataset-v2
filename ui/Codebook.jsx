@@ -1,7 +1,7 @@
 import { useState, useMemo, useEffect, useLayoutEffect, useRef } from 'react'
 import { count, Workspace, Records, useKeys, useList } from './Workbench'
 import { Icon, Modal, Search, Pager, Capture, useData } from './shared'
-const screenCount = (items) => new Set(items.map((l) => l.screen.id)).size
+const values = (l, dim) => l.attrs[dim?.key] || []
 const valueText = (l, d) => l.attrs[d?.key]?.join(', ') || 'Unset'
 function PendingEntry() {
   return (
@@ -92,7 +92,7 @@ export default function Codebook({
   const [modal, show] = useState('')
   const [selection, pick] = useState([])
   const update = (patch) => setView((prev) => ({ ...prev, start: 0, ...patch }))
-  const groups = useMemo(() => {
+  const { groups, screenCounts } = useMemo(() => {
     const map = new Map(screens.map((s) => [s.id, s])),
       groups = new Map(entries.map((e) => [e.id, []]))
     for (const row of data || []) {
@@ -108,69 +108,89 @@ export default function Codebook({
         }),
       )
     }
-    return groups
+    const screenCounts = new Map()
+    for (const [id, labels] of groups)
+      screenCounts.set(id, new Set(labels.map((l) => l.screen.id)).size)
+    return { groups, screenCounts }
   }, [screens, entries, data])
-  const size = (e) => groups.get(e.id).length
   const { level = 'all', query = '', asc = false, full = false } = v
-  const shown = entries
-    .filter(
-      (e) =>
-        (level === 'all' ||
-          e.level === level ||
-          (level === 'rare' && size(e) && screenCount(groups.get(e.id)) <= 2) ||
-          (level === 'empty' && !size(e)) ||
-          (level === 'added' && e.id.startsWith('addition-'))) &&
-        (e.id + ' ' + e.name + ' ' + e.def)
-          .toLowerCase()
-          .includes(query.toLowerCase().trim()),
-    )
-    .sort(
-      (a, b) =>
-        (asc ? 1 : -1) * (size(a) - size(b)) || a.name.localeCompare(b.name),
-    )
+  const shown = useMemo(() => {
+    const size = (e) => groups.get(e.id).length
+    const search = query.toLowerCase().trim()
+    return entries
+      .filter(
+        (e) =>
+          (level === 'all' ||
+            e.level === level ||
+            (level === 'rare' && size(e) && screenCounts.get(e.id) <= 2) ||
+            (level === 'empty' && !size(e)) ||
+            (level === 'added' && e.id.startsWith('addition-'))) &&
+          (e.id + ' ' + e.name + ' ' + e.def).toLowerCase().includes(search),
+      )
+      .sort(
+        (a, b) =>
+          (asc ? 1 : -1) * (size(a) - size(b)) || a.name.localeCompare(b.name),
+      )
+  }, [entries, groups, screenCounts, level, query, asc])
   const entry = data && (shown.find((e) => e.id === v.id) || shown[0])
   const labels = groups.get(entry?.id) || []
   const dim = entry?.dims.find((d) => d.key === v.dim) || entry?.dims[0]
-  const values = (l) => l.attrs[dim?.key] || []
-  const counts = (dim ? [...dim.values, null] : [])
-    .map((name) => ({
-      name,
-      n: labels.filter((l) =>
-        name == null ? !values(l).length : values(l).includes(name),
-      ).length,
-    }))
-    .sort((a, b) => b.n - a.n)
-  const facet = entry?.id === v.id ? v.facet || '' : ''
-  const matches = labels.filter(
-    (l) =>
-      !facet ||
-      (facet === '__unset' ? !values(l).length : values(l).includes(facet)),
-  )
-  const seen = new Set(),
-    first = [],
-    rest = []
-  // Give each recorded value a slot before repeating a value or showing missing data.
-  for (const item of matches.slice().reverse()) {
-    if (dim && !values(item).length) {
-      rest.push(item)
-      continue
+  const counts = useMemo(() => {
+    if (!dim) return []
+    const totals = new Map()
+    let unset = 0
+    for (const label of labels) {
+      const names = values(label, dim)
+      if (!names.length) unset++
+      // A region contributes at most once to each value.
+      for (const name of names.length > 1 ? new Set(names) : names)
+        totals.set(name, (totals.get(name) || 0) + 1)
     }
-    const key = dim ? valueText(item, dim) : item.screen.source
-    ;(seen.has(key) ? rest : first).push(item)
-    seen.add(key)
-  }
-  const sorted = [...first, ...rest],
-    start = Math.min(
-      v.start || 0,
-      Math.max(0, Math.floor((sorted.length - 1) / 4) * 4),
-    )
-  const picked = labels.filter((l) => selection.includes(l.key))
+    return [...dim.values, null]
+      .map((name) => ({
+        name,
+        n: name == null ? unset : totals.get(name) || 0,
+      }))
+      .sort((a, b) => b.n - a.n)
+  }, [labels, dim])
+  const facet = entry?.id === v.id ? v.facet || '' : ''
+  const { matches, sorted } = useMemo(() => {
+    const matches = facet
+      ? labels.filter((l) =>
+          facet === '__unset'
+            ? !values(l, dim).length
+            : values(l, dim).includes(facet),
+        )
+      : labels
+    const seen = new Set(),
+      first = [],
+      rest = []
+    // Give each recorded value a slot before repeating a value or showing missing data.
+    for (let i = matches.length - 1; i >= 0; i--) {
+      const item = matches[i]
+      if (dim && !values(item, dim).length) {
+        rest.push(item)
+        continue
+      }
+      const key = dim ? valueText(item, dim) : item.screen.source
+      ;(seen.has(key) ? rest : first).push(item)
+      seen.add(key)
+    }
+    return { matches, sorted: [...first, ...rest] }
+  }, [labels, dim, facet])
+  const start = Math.min(
+    v.start || 0,
+    Math.max(0, Math.floor((sorted.length - 1) / 4) * 4),
+  )
+  const picked = selection.length
+    ? labels.filter((l) => selection.includes(l.key))
+    : []
   const choose = (id) => update({ id, facet: '', dim: null })
   useLayoutEffect(() => {
     if (target) setView({ id: target })
   }, [target])
   useEffect(() => {
-    pick([])
+    pick((previous) => (previous.length ? [] : previous))
   }, [entry?.id])
   const list = useList(data ? shown : [], v.id, choose)
   useKeys(data ? { ...list.keys, Enter: () => setInspect(true) } : {})
@@ -202,7 +222,7 @@ export default function Codebook({
                 <div className="flex">
                   <Icon name="Layers" />
                   {count(labels.length, 'region')} <i />
-                  {count(screenCount(labels), 'screen')} <i />
+                  {count(screenCounts.get(entry.id), 'screen')} <i />
                   {count(entry.dims.length, 'dimension')}
                 </div>
               </div>
@@ -460,8 +480,8 @@ export default function Codebook({
         {(e) => (
           <>
             <span title={e.name}>{e.name}</span>
-            <span className="mono">{size(e)}</span>
-            <span className="mono">{screenCount(groups.get(e.id))}</span>
+            <span className="mono">{groups.get(e.id).length}</span>
+            <span className="mono">{screenCounts.get(e.id)}</span>
           </>
         )}
       </Records>

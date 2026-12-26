@@ -156,6 +156,68 @@ test(
       },
     )
     await t.test(
+      'Codebook refreshes distinct screens, facet counts and filtered examples',
+      async (t) => {
+        const tab = await browser.newPage()
+        t.after(() => tab.close())
+        tab.setDefaultTimeout(5000)
+        tab.on('pageerror', (e) => errors.push(e.message))
+        await tab.clock.install()
+        let revised = false
+        const values = ['A', 'B']
+        const region = (...labels) => ({ ...form, attrs: { labels } })
+        await tab.route('**/state', async (route) => {
+          const state = await (await route.fetch()).json()
+          if (revised) state.screens.find((s) => s.id === 2).excluded = true
+          state.version = values.join('-')
+          await route.fulfill({ json: state })
+        })
+        await tab.route('**/book', (route) => {
+          const dims = [{ key: 'labels', name: 'Labels', values }]
+          return route.fulfill({ json: [{ id: 'form', name: 'Form', dims }] })
+        })
+        await tab.route('**/labels?*', (route) =>
+          route.fulfill({
+            json: [
+              {
+                screen: 1,
+                labels: revised
+                  ? [region('B', 'B'), region('A')]
+                  : [region('A', 'A'), region('B')],
+              },
+              { screen: 2, labels: [region('A')] },
+            ],
+          }),
+        )
+        await unlock(tab)
+        await tab.locator('a[href="#codebook"]').click()
+        const counts = tab.locator('button.dataRow .mono')
+        const facet = tab.getByLabel('Filter dimension value')
+        const options = facet.locator('option')
+        await facet.waitFor()
+        assert.deepEqual(await counts.allTextContents(), ['3', '2'])
+        assert.deepEqual(await options.allTextContents(), [
+          'All values', 'A (2)', 'B (1)', 'Unset (0)',
+        ])
+        await facet.selectOption('A')
+        assert.equal(await tab.locator('.example').count(), 2)
+
+        revised = true
+        await tab.clock.fastForward(5100)
+        await tab.locator('.example a[href="#screen/1/1/codebook"]').waitFor()
+        assert.deepEqual(await counts.allTextContents(), ['2', '1'])
+        assert.deepEqual(await options.allTextContents(), [
+          'All values', 'A (1)', 'B (1)', 'Unset (0)',
+        ])
+        assert.equal(await tab.locator('.example').count(), 1)
+
+        values.push('C')
+        await tab.clock.fastForward(5100)
+        await facet.locator('option[value="C"]').waitFor({ state: 'attached' })
+        assert.equal(await facet.inputValue(), 'A')
+      },
+    )
+    await t.test(
       'capability-gated screen and repeated pattern graphs',
       async (t) => {
         const tab = await browser.newPage()
