@@ -216,7 +216,7 @@ ${context}`,
     }
   }
   if (pending && requested.size)
-    throw Error('Missing dimension coding for ' + [...requested][0])
+    error ??= Error('Missing dimension coding for ' + [...requested][0])
   if (error) {
     // Omitted rows were never confirmed. Include them in the repair.
     failed.push(...requested)

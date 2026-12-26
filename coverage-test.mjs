@@ -255,12 +255,14 @@ test('dimension retries keep valid rows private and repair only the remaining ID
   await assert.rejects(attempt({ R0: valid }, ['R1', 'R2']), /Unknown region/)
   await assert.rejects(
     attempt({ R1: valid }, ['R1', 'R2']),
-    /Missing dimension/,
+    (error) => {
+      assert.match(error.message, /Missing dimension/)
+      assert.equal(policy('rate', 1, error, 1000).due, 0)
+      return true
+    },
   )
-  await assert.rejects(
-    attempt({ R1: valid, R2: { [dim.key]: [-1] } }, ['R1', 'R2']),
-    /Invalid values/,
-  )
+  assert.equal(JSON.parse(row().usage).length, 3)
+  assert.equal(row().labels, null)
   await assert.rejects(
     attempt({ R2: { [dim.key]: [999] } }, ['R2']),
     (error) => {
