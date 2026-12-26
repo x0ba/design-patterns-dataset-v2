@@ -6,7 +6,8 @@ import { agreement } from './agreement.mjs'
 
 process.env.ATLAS_DATA = mkdtempSync(tmpdir() + '/atlas-coverage-')
 const { db, run, one, book, json } = await import('./db.mjs')
-const { controls, uncovered, ratingPhase } = await import('./coverage.mjs')
+const { controls, uncovered, resolve, ratingPhase } =
+  await import('./coverage.mjs')
 const { rate } = await import('./rate.mjs')
 test.after(() => {
   db.close()
@@ -94,6 +95,52 @@ test('each switch or radio needs its own region, whatever surrounds it', () => {
     ]),
     [],
   )
+})
+
+test('resolution keeps the first matching region and records every requested addition', () => {
+  const box = [0, 0, 100, 40]
+  const original = region('button', box)
+  const narrower = region('button', [0, 0, 89, 40])
+  const save = region('?', box, 'Save')
+  const cancel = region('?', box, 'Cancel')
+  const other = region('link', box)
+  const labels = [original]
+  const missing = ['button']
+  const list = ['D0', 'D1', 'D2'].map((node) => ({ node, box, missing }))
+  const answer = {
+    D1: { add: [region('button', [0, 0, 89, 40]), cancel, other] },
+    D0: {
+      add: [
+        region('button', [0, 0, 90, 40]),
+        narrower,
+        save,
+        { ...region('?', box), gap: ['Save', 'Another reason'] },
+      ],
+    },
+    D2: { covered: 'R0' },
+  }
+  const result = resolve(answer, list, labels, (a) => a)
+  assert.deepEqual(result.labels, [original, narrower, save, cancel, other])
+  assert.deepEqual(result.decisions, [
+    { node: 'D0', missing, added: ['button', 'button', 'Save', 'Save'] },
+    { node: 'D1', missing, added: ['button', 'Cancel', 'link'] },
+    { node: 'D2', missing, covered: 'R0' },
+  ])
+  assert.deepEqual(labels, [original])
+  answer.D2.covered = 'R1'
+  assert.throws(() => resolve(answer, list, labels, (a) => a), {
+    message: 'Invalid region R1 for control D2',
+  })
+})
+
+test('rechecking an edited polygon uses its new position', () => {
+  const box = [0, 0, 100, 40]
+  const label = region('button', box)
+  const list = [{ node: 'D0', box, missing: ['button'] }]
+  const check = () => resolve({ D0: { covered: 'R0' } }, list, [label])
+  assert.equal(check().decisions[0].covered, 'R0')
+  for (const point of label.p) point[0] += 100
+  assert.throws(check, { message: 'Invalid region R0 for control D0' })
 })
 
 test('labels that share a box keep their own votes in consensus', () => {
