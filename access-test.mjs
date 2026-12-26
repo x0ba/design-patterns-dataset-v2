@@ -163,7 +163,11 @@ test('only local worker claims preserve dataset responses and the screen index',
     else process.env.ATLAS_DATA = previous
     fs.rmSync(dir, { recursive: true, force: true })
   })
+  // Capture the real request handler without starting a listener or workers.
+  const create = t.mock.method(http, 'createServer')
   const { prepare, state } = await import('./server.mjs')
+  const [handle] = create.mock.calls.at(-1).arguments
+  create.mock.restore()
   const { claimJob } = await import('./worker.mjs')
   const queue = (kind) => ({ id: job(1, kind, 'fixture'), payload: '{}' })
   const proposal = queue('proposal')
@@ -242,4 +246,73 @@ test('only local worker claims preserve dataset responses and the screen index',
   await assert.rejects(stale, /retry/)
   assert.notEqual(load('/patterns'), pending)
   assert.equal(load('/jobs'), fresh)
+
+  await t.test('retained route bodies and ETags match a fresh read after a claim', async () => {
+    const { Readable } = await import('node:stream')
+    const passcode = fs.readFileSync(dir + '/.atlas-passcode', 'utf8').trim()
+    const login = Readable.from([new URLSearchParams({ passcode }).toString()])
+    login.method = 'POST'
+    login.url = '/'
+    login.headers = {
+      host: 'localhost',
+      origin: 'http://localhost',
+      'content-type': 'application/x-www-form-urlencoded',
+    }
+    const auth = new http.ServerResponse(login)
+    auth.end = () => {}
+    await handle(login, auth)
+    assert.equal(auth.statusCode, 303)
+    const cookie = auth.getHeader('set-cookie').split(';')[0]
+    async function get(url) {
+      const req = { method: 'GET', url, headers: { host: 'localhost', cookie } }
+      const res = new http.ServerResponse(req)
+      let body
+      res.end = bytes => { body = bytes }
+      await handle(req, res)
+      assert.equal(res.statusCode, 200, url)
+      const etag = res.getHeader('etag')
+      assert.ok(etag && body.length, url)
+      return { body, etag }
+    }
+
+    const consensus = [
+      { id: 'card', p: [[0, 0], [100, 0], [100, 100], [0, 100]], attrs: {} },
+      { id: 'button', p: [[10, 10], [40, 10], [40, 30], [10, 30]], attrs: {} },
+    ]
+    const units = consensus.map(({ id }) => ({ votes: [id, id, id] }))
+    const report = JSON.stringify({ consensus, units, dimensions: {} })
+    for (const id of [2, 3])
+      run("insert into screens(id,repo,report) values(?,'fixture',?)", id, report)
+    const next = { id: job(1, 'rate', 2, { rater: 1 }), payload: '{"rater":1}' }
+    const retained = [
+      '/patterns', '/agreement', '/book', '/labels', '/labels?compact',
+      '/labels?evidence', '/labels?compact&evidence',
+    ]
+    const sensitive = ['/jobs', '/state']
+    async function readAll() {
+      const results = new Map()
+      for (const path of [...retained, ...sensitive]) results.set(path, await get(path))
+      return results
+    }
+    const warm = await readAll()
+    assert.equal(JSON.parse(warm.get('/patterns').body)[0].count, 2)
+    const cached = new Map(stable.map(key => [key, prepare(key, assert.fail)]))
+    await Promise.all(cached.values())
+    assert.equal(claimJob(next), 1)
+    const claimed = await readAll()
+    for (const key of stable) assert.equal(prepare(key, assert.fail), cached.get(key), key)
+    for (const path of retained)
+      assert.deepEqual(claimed.get(path), warm.get(path), path)
+    for (const path of sensitive) {
+      assert.notEqual(claimed.get(path).etag, warm.get(path).etag, path)
+      assert.notDeepEqual(claimed.get(path).body, warm.get(path).body, path)
+    }
+
+    // Force a full invalidation without changing the claimed job or dataset.
+    run('update screens set title=title where id=2')
+    const rebuilt = await readAll()
+    for (const key of stable) assert.notEqual(prepare(key, assert.fail), cached.get(key), key)
+    for (const [path, result] of rebuilt)
+      assert.deepEqual(claimed.get(path), result, path)
+  })
 })
