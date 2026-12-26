@@ -13,6 +13,7 @@ db.exec(`pragma journal_mode=WAL;pragma busy_timeout=5000;
 create table if not exists jobs(id integer primary key,batch int,kind text,target text,stage text default 'queued',tries int default 0,due int default 0,error text default '',payload text,created int);
 create index if not exists queue on jobs(stage,kind,due);
 create table if not exists job_failures(id integer primary key,job int,created int,phase text,error text,retry int,until int);
+create index if not exists failures_job on job_failures(job);
 create table if not exists repos(name text primary key,batch int,topic text,license text,sha text,status text,limitN int);
 create table if not exists screens(id integer primary key,repo text,route text,title text,image text,nodes text,version text,examples text,report text);
 create table if not exists capture_context(screen integer primary key, focus text, interaction text);
