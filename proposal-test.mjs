@@ -14,7 +14,7 @@ import { once } from 'node:events'
 import { setTimeout as wait } from 'node:timers/promises'
 
 process.env.ATLAS_DATA = mkdtempSync(tmpdir() + '/proposal-test-')
-const { db, dir, one, run, book, json, get, retainedLabels } =
+const { db, dir, one, run, book, json, get, retainedLabels, updateBook } =
   await import('./db.mjs')
 const { grouped, review } = await import('./proposals.mjs')
 const { processProposal } = await import('./proposal-worker.mjs')
@@ -183,7 +183,17 @@ test('cross-screen groups, acceptance sweep, independent values, later matches a
   )
 })
 
-test('coding known values rechecks the group and leaves the accepted book untouched', async () => {
+test('coding known values rechecks the group and leaves the accepted book untouched', async (t) => {
+  // processProposal commits its own transactions, so clean up after the test.
+  t.after(() => {
+    db.exec(`delete from proposal_links where report in
+      (select id from proposals where screen in (10,11,12));
+      delete from proposals where screen in (10,11,12);
+      delete from ratings where screen in (10,11,12);
+      delete from screens where id in (10,11,12);
+      delete from excluded where repo='hidden-pin';`)
+    updateBook()
+  })
   const id = add(10, 'Pin item')
   await processProposal(
     { id, level: 'component', name: 'Pin item', def: 'Keep an item on top' },
@@ -197,8 +207,8 @@ test('coding known values rechecks the group and leaves the accepted book untouc
   const first = add(11, 'Pin left')
   const second = add(11, 'Pin right', 200)
   const hidden = add(12, 'Hidden pin')
-  run("update screens set repo='hidden' where id=12")
-  run("insert into excluded(repo) values('hidden')")
+  run("update screens set repo='hidden-pin' where id=12")
+  run("insert into excluded(repo) values('hidden-pin')")
   for (const report of [first, second, hidden])
     run('insert into proposal_links(report,root) values(?,?)', report, id)
   const code = (during) =>
