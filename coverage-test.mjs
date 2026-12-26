@@ -206,3 +206,104 @@ test('unsupported answers are rejected before they change a rating', async () =>
     )
   }
 })
+
+test('dimension retries keep valid rows private and repair only the remaining IDs', async () => {
+  const { policy } = await import('./resilience.mjs')
+  const target = run(
+    "insert into screens(repo,nodes) values('repair','[]')",
+  ).lastInsertRowid
+  const row = () =>
+    one('select * from ratings where screen=? and rater=1', target)
+  const job = { target }
+  const dim = book()
+    .find((e) => e.id === 'form')
+    .dims.find((d) => d.sel === 'one' && d.values.length > 1)
+  const valid = { [dim.key]: [0] }
+  const attempt = (answer, ids) =>
+    rate(job, { rater: 1 }, async (prompt) => {
+      if (prompt.startsWith('Catalogue'))
+        return {
+          answer: [0, 1, 2].map((i) =>
+            region('form', [10 * i, 0, 10 * i + 5, 10]),
+          ),
+          usage: { step: 'detect' },
+        }
+      const regions = JSON.parse(
+        prompt.match(/explicit string identifiers: (.*)/)[1],
+      )
+      assert.deepEqual(
+        regions.map(([id]) => id),
+        ids,
+      )
+      return { answer, usage: { step: ids.join() } }
+    })
+  await assert.rejects(
+    attempt({ R0: valid, R1: { [dim.key]: [0, 1] }, R2: { other: [1] } }, [
+      'R0',
+      'R1',
+      'R2',
+    ]),
+    (error) => {
+      assert.match(error.message, /Invalid values/)
+      assert.equal(policy('rate', 0, error, 1000).due, 0)
+      assert.equal(policy('rate', 5, error, 1000).retry, false)
+      return true
+    },
+  )
+  assert.equal(row().labels, null)
+  assert.deepEqual(JSON.parse(row().raw)[0].attrs, {})
+  await assert.rejects(attempt({ R0: valid }, ['R1', 'R2']), /Unknown region/)
+  await assert.rejects(
+    attempt({ R1: valid }, ['R1', 'R2']),
+    (error) => {
+      assert.match(error.message, /Missing dimension/)
+      assert.equal(policy('rate', 1, error, 1000).due, 0)
+      return true
+    },
+  )
+  assert.equal(JSON.parse(row().usage).length, 3)
+  assert.equal(row().labels, null)
+  await assert.rejects(
+    attempt({ R2: { [dim.key]: [999] } }, ['R2']),
+    (error) => {
+      assert.equal(policy('rate', 1, error, 1000).due, 61000)
+      return true
+    },
+  )
+  await attempt({ R2: { [dim.key]: [1] } }, ['R2'])
+  assert.deepEqual(
+    JSON.parse(row().labels).map((l) => l.attrs[dim.key]),
+    [[dim.values[0]], [dim.values[0]], [dim.values[1]]],
+  )
+  assert.equal(JSON.parse(row().usage).length, 5)
+  assert.equal(
+    one('select 1 from dimension_repairs where screen=?', target),
+    undefined,
+  )
+})
+
+test('changed detection invalidates a saved dimension repair', async () => {
+  const target = run(
+    "insert into screens(repo,nodes) values('redo','[]')",
+  ).lastInsertRowid
+  const key = book().find((e) => e.id === 'form').dims[0].key
+  const labels = [
+    region('form', [0, 0, 40, 40]),
+    region('form', [50, 0, 80, 40]),
+  ]
+  const valid = { [key]: [0] }
+  await assert.rejects(
+    rate({ target }, { rater: 1 }, async (prompt) =>
+      prompt.startsWith('Catalogue')
+        ? { answer: labels }
+        : { answer: { R0: valid, R1: { [key]: [-1] } } },
+    ),
+    /Invalid values/,
+  )
+  run('update ratings set raw=? where screen=?', json(labels.reverse()), target)
+  await rate({ target }, { rater: 1 }, async (prompt) => {
+    assert.match(prompt, /"R0","form"/)
+    assert.match(prompt, /"R1","form"/)
+    return { answer: { R0: valid, R1: valid } }
+  })
+})
