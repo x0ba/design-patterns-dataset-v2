@@ -39,7 +39,58 @@ export function validate(labels, entries) {
     }
   }
 }
+// Canonical integer boxes have the same span on every row from y to b - 1.
+// Fractional edges still need pixel-center sampling.
+function rectangle(p) {
+  if (p.length !== 4) return
+  const [[x, y], [r, y2], [r2, b], [x2, b2]] = p
+  if (
+    x === x2 &&
+    y === y2 &&
+    r === r2 &&
+    b === b2 &&
+    x >= 0 &&
+    y >= 0 &&
+    r <= 1280 &&
+    b <= 800 &&
+    x < r &&
+    y < b &&
+    [x, y, r, b].every(Number.isSafeInteger)
+  )
+    return { x, y, r, b }
+}
+// Expose the original sparse rows on demand. Once exposed they can be
+// edited, so use those rows for subsequent comparisons too.
+function rectangleRows() {
+  const { x, y, r, b } = this.box
+  const rows = []
+  // Adding zero matches the scanline interpolation at -0.
+  for (let i = y; i < b; i++) rows[i] = [x + 0, r]
+  this.rows = rows
+  return rows
+}
+function setRows(rows) {
+  delete this.box
+  Object.defineProperty(this, 'rows', { value: rows, writable: true })
+}
 export function mask(p) {
+  const box = rectangle(p)
+  if (box) {
+    const { x, y, r, b } = box
+    return Object.defineProperties(
+      { area: (r - x) * (b - y) },
+      {
+        box: { value: box, configurable: true },
+        rows: {
+          configurable: true,
+          enumerable: true,
+          get: rectangleRows,
+          set: setRows,
+        },
+      },
+    )
+  }
+
   const rows = [],
     ys = p.map((a) => a[1])
   let area = 0
@@ -58,15 +109,39 @@ export function mask(p) {
   return { area, rows }
 }
 export function overlap(a, b) {
+  const u = a.box,
+    v = b.box
+  let hit
+  if (u && v) {
+    if (u.r <= v.x || v.r <= u.x || u.b <= v.y || v.b <= u.y) return 0
+    hit =
+      (Math.min(u.r, v.r) - Math.max(u.x, v.x)) *
+      (Math.min(u.b, v.b) - Math.max(u.y, v.y))
+  } else if (u) hit = clippedArea(u, b.rows)
+  else if (v) hit = clippedArea(v, a.rows)
+  else hit = scanlineArea(a.rows, b.rows)
+  return hit / (a.area + b.area - hit)
+}
+function clippedArea(box, rows) {
   let hit = 0
-  a.rows.forEach((u, y) => {
-    const v = b.rows[y]
+  for (let y = box.y; y < box.b; y++) {
+    const xs = rows[y]
+    if (!xs) continue
+    for (let i = 0; i < xs.length; i += 2)
+      hit += Math.max(0, Math.min(box.r, xs[i + 1]) - Math.max(box.x, xs[i]))
+  }
+  return hit
+}
+function scanlineArea(left, right) {
+  let hit = 0
+  left.forEach((u, y) => {
+    const v = right[y]
     if (!v) return
     for (let i = 0; i < u.length; i += 2)
       for (let j = 0; j < v.length; j += 2)
         hit += Math.max(0, Math.min(u[i + 1], v[j + 1]) - Math.max(u[i], v[j]))
   })
-  return hit / (a.area + b.area - hit)
+  return hit
 }
 export function masi(a, b) {
   if (a === b) return 0

@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { agreement, validate, krippendorff, masi } from './agreement.mjs'
+import { agreement, validate, mask, overlap, krippendorff, masi } from './agreement.mjs'
 import { policy, cliError } from './resilience.mjs'
 process.env.ATLAS_DATA = mkdtempSync(tmpdir() + '/atlas-lab-')
 const { db, tx, run, one, book, updateBook, json, get } =
@@ -153,6 +153,39 @@ test('matches geometry without using IDs, retains missed votes, excludes singlet
   assert.equal(a.consensus[0].id, 'form')
   assert.deepEqual(a.units[1].votes, ['navigate', '∅', '∅'])
   assert.equal(a.observed, 1 / 3)
+})
+test('integer boxes match scanline masks and IoU in either order', () => {
+  const box = (x, y, r, b) => [[x, y], [r, y], [r, b], [x, b]]
+  const polygons = [
+    box(0, 0, 1280, 800),
+    box(-0, 1, 2, 4),
+    box(1279, 799, 1280, 800),
+    box(2, 3, 12, 13),
+    box(2, 3, 7, 13), // IoU 0.5
+    box(2, 3, 11, 13), // IoU 0.9
+    box(12, 3, 22, 13), // touching
+    box(2, 3.6, 12, 12.4),
+    box(2, 3, 2, 13),
+    box(3, 4, 9, 8).reverse(),
+    [[0, 0], [10, 0], [7, 10], [0, 10]],
+    // A notch splits the lower scanlines into two spans.
+    [[0, 0], [14, 0], [14, 12], [9, 12], [7, 4], [5, 12], [0, 12]],
+  ]
+  // Repeating the first vertex forces the general path without changing the shape.
+  const reference = polygons.map((p) => mask([...p, p[0]]))
+  const actual = polygons.map(mask)
+  for (const [i, a] of actual.entries())
+    for (const [j, b] of actual.entries())
+      assert.equal(overlap(a, b), overlap(reference[i], reference[j]))
+  assert.deepEqual(actual, reference)
+})
+test('overlap honors edits to exposed rectangle rows', () => {
+  const p = square('form').p
+  const a = mask(p), b = mask(p)
+  a.rows[0][1] = 0
+  assert.equal(overlap(a, b), 9900 / 10100)
+  b.rows = []
+  assert.equal(overlap(a, b), 0)
 })
 test('polygon matching uses intersection rather than bounding boxes', () => {
   const a = {
