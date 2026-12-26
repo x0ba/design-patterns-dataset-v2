@@ -14,18 +14,26 @@ Prefer an existing definition that covers the mechanism. A different subject, st
 Recheck every "?" without a gap. Leave it unresolved only when the evidence cannot establish even a general reusable role. Never invent hidden behavior.`
 
 const visible = 's.repo not in (select repo from excluded)'
-export function reports(screenId) {
+function reportRows(where, ...params) {
   return all(
     `select p.*,s.repo,s.image,l.root,l.attrs from proposals p
     join screens s on s.id=p.screen left join proposal_links l on l.report=p.id
-    where ${screenId ? 'p.screen=?' : visible} order by p.id`,
-    ...(screenId ? [screenId] : []),
+    where ${where} order by p.id`,
+    ...params,
   )
 }
 
+export function reports(screenId) {
+  return screenId ? reportRows('p.screen=?', screenId) : reportRows(visible)
+}
+
 export function grouped(screenId, readyOnly = false) {
+  return groupReports(reports(screenId), readyOnly)
+}
+
+function groupReports(rows, readyOnly) {
   const groups = new Map()
-  for (const p of reports(screenId)) {
+  for (const p of rows) {
     if (p.state === 'open' && !p.root && readyOnly) continue
     // Reports remain addressable while a new batch is being matched.
     const key =
@@ -96,10 +104,26 @@ export function queueMatching() {
     job(0, 'proposal', 'Match reports')
 }
 
-export function review({ id, state, name, def, level = 'Auto' }) {
-  const group = grouped(null, true).find(
+function reviewGroup(id) {
+  if (!Number.isSafeInteger(id)) return
+  const root =
+    one('select root from proposal_links where report=?', id)?.root ?? id
+  // A root can lack a self-link or belong to another group. Include it as
+  // a candidate, then require the requested report to be visible and ready.
+  const rows = reportRows(
+    `${visible} and p.id in (
+      select ? union all select report from proposal_links where root=?
+    )`,
+    root,
+    root,
+  )
+  return groupReports(rows, true).find(
     (p) => p.id === id || p.related.some((r) => r.id === id),
   )
+}
+
+export function review({ id, state, name, def, level = 'Auto' }) {
+  const group = reviewGroup(id)
   if (group?.state !== 'open' || (group.task && group.task.stage !== 'failed'))
     throw Error('Proposal already reviewed or being processed')
   if (group.task)

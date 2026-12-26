@@ -1,7 +1,7 @@
 import { screenGraph, recurringPatterns } from './graphs.mjs'
 import { labelModels } from './label-provenance.mjs'
 import { authorize, sessionChanges } from './access.mjs'
-import { representation, sendFile, sendShot } from './responses.mjs'
+import { representation, stateRepresentation, sendFile, sendShot } from './responses.mjs'
 import { evidence, matchEvidence } from './ui/evidence.mjs'
 import * as design from './counterfactual/api.mjs'
 import { preview } from './counterfactual/preview.mjs'
@@ -37,7 +37,7 @@ import {
 import { webBatch, catalog, curatedSources } from './web.mjs'
 import { batch } from './collect.mjs'
 import { defaultTopics } from './discovery.mjs'
-import { start, loop } from './worker.mjs'
+import { start, loop, jobClaims } from './worker.mjs'
 import { approveScreen } from './quality.mjs'
 import { models, selection, chooseModel, authStatus, quotaKey } from './ai.mjs'
 import { rate } from './rate.mjs'
@@ -46,6 +46,29 @@ const port = Number(process.env.PORT || 4317)
 const parse = (s) => (s ? JSON.parse(s) : null)
 function check(test, msg = 'Invalid request') {
   if (!test) throw Error(msg)
+}
+// Project the resolved screen so reviews, assisted labels and accepted
+// proposals have exactly the same precedence as in the editor.
+function compactScreen({ source, quality, labels, report, ratings, history, assisted }) {
+  const region = ({ id, p }) => ({ id, p })
+  return {
+    source: source && { url: source.url },
+    quality: quality && { details: { reason: quality.details?.reason } },
+    labels: labels.map(region),
+    report: report && {
+      units: report.units?.map(({ votes, indices }) => ({ votes, indices })),
+      consensus: report.consensus?.map(region),
+    },
+    // Vote indices refer to the original rating order and label positions.
+    ratings: ratings.map(({ rater, labels }) => ({
+      rater,
+      labels: labels?.map(({ p }) => ({ p })),
+    })),
+    history: history.map(({ id, created, note, labels }) => ({
+      id, created, note, labelCount: labels.length,
+    })),
+    assisted: assisted.map(({ id, created }) => ({ id, created })),
+  }
 }
 function screen(id) {
   const s = one(
@@ -131,13 +154,24 @@ function screen(id) {
   }))
   return s
 }
-// total_changes covers this connection (including workers); data_version
-// covers commits by other processes. Keep only the current dataset snapshot.
+// Only a queued -> running claim can keep the screen and Design indexes.
+// The screen list checks for failed quality jobs, so neither stage changes it.
+// Design responses still need fresh job history, as do other live resources.
+const datasetOnly = new Set([
+  '/patterns', '/agreement', '/book',
+  '/labelstruefalse', '/labelstruetrue', '/labelsfalsefalse', '/labelsfalsetrue',
+])
 let cached = {}, explorationEvents = 0
 function snapshot() {
   const local = one('select total_changes() n').n - sessionChanges - explorationEvents
-  const key = local + ':' + one('pragma data_version').data_version
-  if (cached.key !== key) cached = { key, responses: new Map() }
+  const key = (local - jobClaims) + ':' + one('pragma data_version').data_version
+  if (cached.key !== key) {
+    cached = { key, jobClaims, responses: new Map() }
+  } else if (cached.jobClaims !== jobClaims) {
+    cached.jobClaims = jobClaims
+    for (const resource of cached.responses.keys())
+      if (!datasetOnly.has(resource)) cached.responses.delete(resource)
+  }
   return cached
 }
 // Only fixed dashboard resources are cached; never key the cache on arbitrary
@@ -145,11 +179,18 @@ function snapshot() {
 function prepare(key, load) {
   const cache = snapshot()
   if (!cache.responses.has(key)) {
-    const pending = Promise.resolve().then(() => load(cache)).then(representation)
+    const pending = Promise.resolve()
+      .then(() => load(cache))
+      .then(key === '/state' ? stateRepresentation : representation)
     cache.responses.set(key, pending)
-    pending.catch(() => cache.responses.delete(key))
+    pending.catch(() => {
+      if (cache.responses.get(key) === pending) cache.responses.delete(key)
+    })
   }
   return cache.responses.get(key)
+}
+function designIndex(cache = snapshot()) {
+  return cache.design ??= design.designIndex(screenIndex(cache).active)
 }
 function screenIndex(cache) {
   if (cache.index) return cache.index
@@ -482,7 +523,18 @@ const server = http.createServer(async (req, res) => {
       if (path === '/ai/status') return send(await authStatus(JSON.parse(raw).provider))
       if (path === '/cf/preview') return send(await preview(JSON.parse(raw)))
       if (path.startsWith('/cf/')) {
-        const result = tx(() => design.action(path, JSON.parse(raw)))
+        const result = tx(() => {
+          const body = JSON.parse(raw)
+          if (path === '/cf/examples') {
+            const cache = snapshot()
+            cache.design ??= design.designIndex(screenIndex(cache).active)
+            return design.action(path, body, cache.design)
+          }
+          // Check freshness after BEGIN IMMEDIATE, before any jobs are queued.
+          if (path === '/cf/generate')
+            return design.action(path, body, snapshot().design)
+          return design.action(path, body)
+        })
         // A successful exploration event only appends one analytics row.
         // Switching Design regions must not evict the entire dashboard.
         if (path === '/cf/event') explorationEvents++
@@ -508,14 +560,12 @@ const server = http.createServer(async (req, res) => {
     }
     if (path === '/cf/design') {
       const id = Number(u.searchParams.get('id'))
-      const load = cache => {
-        cache.design ??= design.designIndex(screenIndex(cache).active)
-        return design.design(id, cache.design)
-      }
-      if (!id) return await resource(path, load)
+      const compact = u.searchParams.has('compact')
+      const load = cache => design.design(id, designIndex(cache), compact)
+      if (!id) return await resource(path + compact, load)
       return await send(load(snapshot()))
     }
-    if (path.startsWith('/cf/')) return await design.read(u,res,send)
+    if (path.startsWith('/cf/')) return await design.read(u, res, send, designIndex)
     if (path === '/state') return await resource(path, state)
     if (path === '/graph') return await send(screenGraph(Number(u.searchParams.get('id') || NaN)))
     if (path === '/patterns') return await resource(path, recurringPatterns)
@@ -533,7 +583,10 @@ const server = http.createServer(async (req, res) => {
     }
     if (path === '/feedback') return await resource(path, () => tx(dashboard))
     if (path === '/agreement') return await resource(path, stats)
-    if (path === '/screen') return await send(screen(Number(u.searchParams.get('id'))))
+    if (path === '/screen') {
+      const data = screen(Number(u.searchParams.get('id')))
+      return await send(u.searchParams.has('compact') ? compactScreen(data) : data)
+    }
     if (path === '/setup-report') return await resource(path, setupReport)
     if (path === '/jobs')
       return await resource(path, () =>
@@ -596,7 +649,9 @@ const server = http.createServer(async (req, res) => {
     res.end(json({ error: e.message }))
   }
 })
-server.listen(port, '127.0.0.1', () => {
+export { prepare, state }
+
+function onListening() {
   console.log('http://127.0.0.1:' + server.address().port)
   if (!process.env.UI_ONLY) designWorker()
   if (!process.env.UI_ONLY && !process.env.CF_ONLY) {
@@ -608,4 +663,6 @@ server.listen(port, '127.0.0.1', () => {
   // still go through authorize and retry on demand if warming fails.
   prepare('/state', state).catch(() => {})
   prepare('/book', () => book()).catch(() => {})
-})
+}
+if (import.meta.main ?? (process.argv[1] === import.meta.filename))
+  server.listen(port, '127.0.0.1', onListening)

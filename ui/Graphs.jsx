@@ -1,4 +1,4 @@
-import { useState, useLayoutEffect, useMemo, useRef } from 'react'
+import { memo, useState, useLayoutEffect, useMemo, useRef } from 'react'
 import { Capture, Icon, Tool, count, useData } from './shared'
 import { layout, width, height } from './graph-layout.mjs'
 import GraphGallery from './GraphGallery'
@@ -158,7 +158,7 @@ export default function Graphs({ screens, id, target }) {
   )
 }
 
-function Connectors({ scene, repeats }) {
+const Connectors = memo(function Connectors({ scene, repeats }) {
   return (
     <svg width={scene.width} height={scene.height} aria-hidden="true">
       <defs>
@@ -213,7 +213,32 @@ function Connectors({ scene, repeats }) {
         })}
     </svg>
   )
-}
+})
+
+const GraphNode = memo(function GraphNode({
+  node,
+  selected,
+  repeated,
+  choose,
+}) {
+  return (
+    <button
+      className="graphNode"
+      data-level={node.level}
+      style={{ left: node.x - width / 2, top: node.y, width, height }}
+      title={node.name}
+      aria-pressed={selected}
+      onClick={() => choose(node.id)}
+    >
+      <span className="flex">
+        {node.level}
+        {repeated && <i aria-label="Repeated">⟳</i>}
+        <small>{number(node)}</small>
+      </span>
+      <strong>{node.name}</strong>
+    </button>
+  )
+})
 
 // Touch uses the browser's inertial scrolling. Mouse and pen can grab
 // anywhere, including on a region, without activating it after a drag.
@@ -359,22 +384,13 @@ function Viewer({ graph, source, pattern, target }) {
               >
                 <Connectors scene={scene} repeats={repeats} />
                 {[...scene.nodes.values()].map((n) => (
-                  <button
+                  <GraphNode
                     key={n.id}
-                    className="graphNode"
-                    data-level={n.level}
-                    style={{ left: n.x - width / 2, top: n.y, width, height }}
-                    title={n.name}
-                    aria-pressed={node === n}
-                    onClick={() => choose(n.id)}
-                  >
-                    <span className="flex">
-                      {n.level}
-                      {repeats && n.repeated && <i aria-label="Repeated">⟳</i>}
-                      <small>{number(n)}</small>
-                    </span>
-                    <strong>{n.name}</strong>
-                  </button>
+                    node={n}
+                    selected={node === n}
+                    repeated={repeats && !!n.repeated}
+                    choose={choose}
+                  />
                 ))}
               </div>
             </div>
@@ -384,16 +400,33 @@ function Viewer({ graph, source, pattern, target }) {
           Drag or scroll to pan · Select a region for evidence
         </div>
       </section>
-      <Inspector key={node.id} {...{ node, scene, choose, pattern, source }} />
+      <Inspector {...{ node, scene, choose, pattern, source }} />
     </div>
   )
 }
 
-function Inspector({ node, scene, choose, pattern, source }) {
-  const [filter, setFilter] = useState('')
-  const types = [...new Set(node.links.map((l) => l.edge.type))]
+const Inspector = memo(function Inspector({
+  node,
+  scene,
+  choose,
+  pattern,
+  source,
+}) {
+  const panel = useRef()
+  useLayoutEffect(() => {
+    panel.current.scrollTop = 0
+  }, [node.id])
+  const options = useMemo(
+    () =>
+      [...scene.nodes.values()].map((n) => (
+        <option key={n.id} value={n.id}>
+          {number(n)} · {n.name}
+        </option>
+      )),
+    [scene],
+  )
   return (
-    <aside className="graphInfo">
+    <aside className="graphInfo" ref={panel}>
       {pattern && (
         <section>
           <h2>{pattern.name}</h2>
@@ -420,18 +453,15 @@ function Inspector({ node, scene, choose, pattern, source }) {
           value={node.id}
           onChange={(e) => choose(e.target.value)}
         >
-          {[...scene.nodes.values()].map((n) => (
-            <option key={n.id} value={n.id}>
-              {number(n)} · {n.name}
-            </option>
-          ))}
+          {options}
         </select>
         {source && (
           <a
             className="graphSource"
             href={'#screen/' + source.id + '/' + node.index}
           >
-            <Capture screen={source} polygon={node.p} />
+            {/* Retry a failed snapshot on region changes without replacing the picker. */}
+            <Capture key={node.id} screen={source} polygon={node.p} />
             <span className="flex">
               {sourceName(source)} <Icon name="ArrowUpRight" />
             </span>
@@ -442,42 +472,48 @@ function Inspector({ node, scene, choose, pattern, source }) {
         </p>
         <h2>{node.name}</h2>
       </section>
-      <section>
-        <h3>Relationships ({node.links.length})</h3>
-        {!node.links.length && (
-          <p>No inferred relationships for this region.</p>
-        )}
-        {types.length > 1 && (
-          <select
-            aria-label="Filter relationships"
-            value={filter}
-            onChange={(e) => setFilter(e.target.value)}
-          >
-            <option value="">All relationships</option>
-            {types.map((type) => (
-              <option key={type}>{type}</option>
-            ))}
-          </select>
-        )}
-        {node.links
-          .filter((l) => !filter || l.edge.type === filter)
-          .map(({ edge, other, outgoing }, i) => (
-            <button
-              key={i}
-              className="graphLink"
-              onClick={() => choose(other.id)}
-            >
-              <span data-repeat={edge.type === 'repeats'}>
-                {number(outgoing ? node : other)} {edge.type} →{' '}
-                {number(outgoing ? other : node)}
-              </span>
-              <strong>
-                {number(other)} · {other.name}
-              </strong>
-              {edge.evidence}
-            </button>
-          ))}
-      </section>
+      <Relationships key={node.id} node={node} choose={choose} />
     </aside>
+  )
+})
+
+function Relationships({ node, choose }) {
+  const [filter, setFilter] = useState('')
+  const types = [...new Set(node.links.map((l) => l.edge.type))]
+  return (
+    <section>
+      <h3>Relationships ({node.links.length})</h3>
+      {!node.links.length && <p>No inferred relationships for this region.</p>}
+      {types.length > 1 && (
+        <select
+          aria-label="Filter relationships"
+          value={filter}
+          onChange={(e) => setFilter(e.target.value)}
+        >
+          <option value="">All relationships</option>
+          {types.map((type) => (
+            <option key={type}>{type}</option>
+          ))}
+        </select>
+      )}
+      {node.links
+        .filter((l) => !filter || l.edge.type === filter)
+        .map(({ edge, other, outgoing }, i) => (
+          <button
+            key={i}
+            className="graphLink"
+            onClick={() => choose(other.id)}
+          >
+            <span data-repeat={edge.type === 'repeats'}>
+              {number(outgoing ? node : other)} {edge.type} →{' '}
+              {number(outgoing ? other : node)}
+            </span>
+            <strong>
+              {number(other)} · {other.name}
+            </strong>
+            {edge.evidence}
+          </button>
+        ))}
+    </section>
   )
 }

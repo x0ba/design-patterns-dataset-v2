@@ -114,7 +114,9 @@ export function exportBatch(params) {
 }
 
 async function* records(stream) {
-  let pending = '',
+  const blocks = [],
+    fragments = []
+  let pending = 0,
     bytes = 0
   stream.setEncoding('utf8')
   // Leave the HTTP socket open on a validation error so the caller can
@@ -122,15 +124,33 @@ async function* records(stream) {
   for await (const chunk of stream.iterator({ destroyOnReturn: false })) {
     bytes += Buffer.byteLength(chunk)
     check(bytes <= maxFile, 'Batch exceeds 512 MB')
-    const parts = (pending + chunk).split('\n')
-    pending = parts.pop()
-    check(pending.length <= maxLine, 'Batch record too large')
-    for (const line of parts) {
-      check(line.length <= maxLine, 'Batch record too large')
+    const parts = chunk.split('\n')
+    const tail = parts.pop()
+    const tailLength = parts.length ? tail.length : pending + tail.length
+    check(tailLength <= maxLine, 'Batch record too large')
+    for (let line of parts) {
+      check(pending + line.length <= maxLine, 'Batch record too large')
+      if (pending) {
+        line = blocks.join('') + fragments.join('') + line
+        blocks.length = 0
+        fragments.length = 0
+        pending = 0
+      }
       try {
         yield JSON.parse(line)
       } catch {
         throw Error('Invalid JSON in Atlas batch')
+      }
+    }
+    if (tail) {
+      pending = tailLength
+      fragments.push(tail)
+      // Bound the number of retained strings even for one-byte chunks.
+      if (fragments.length === 1024) {
+        blocks.push(fragments.join(''))
+        fragments.length = 0
+        // Let a fast producer's queued stream callbacks drain too.
+        await yieldToRequests()
       }
     }
   }

@@ -101,6 +101,126 @@ test(
       await tab.getByLabel('Passcode').fill(passcode)
       await tab.getByRole('button', { name: 'Unlock' }).click()
     }
+    await t.test('compact evidence follows assisted and human revisions', async (t) => {
+      const tab = await browser.newPage()
+      t.after(async () => {
+        await tab.close()
+        db.exec(`delete from assisted where screen=2;
+          delete from edits where screen=2;
+          delete from quality where screen=2;
+          delete from screen_sources where screen=2`)
+      })
+      tab.setDefaultTimeout(5000)
+      await tab.clock.install()
+      const source = 'https://example.org/directions'
+      run('insert into screen_sources values(2,?)', json({ url: source }))
+      run(
+        "insert into quality(screen,job,state,details) values(2,1,'passed',?)",
+        json({ reason: 'Readable', extra: 'unused' }),
+      )
+      await unlock(tab)
+      await tab.locator('.evidenceTitle h2 a[href="' + source + '"]').waitFor()
+      const path = url + '/screen?id=2'
+      const compact = path + '&compact=1'
+      const initial = await tab.request.get(compact)
+      const data = await initial.json()
+      assert.deepEqual(data.quality, { details: { reason: 'Readable' } })
+      const { id, p } = form
+      assert.deepEqual(data.labels, [{ id, p }])
+      assert.deepEqual(data.report.consensus, data.labels)
+      assert.deepEqual(data.report.units, [
+        { votes: ['form', '∅', 'form'], indices: [0, null, 0] },
+      ])
+      assert.deepEqual(data.ratings, [
+        { rater: 1, labels: [{ p }] },
+        { rater: 2, labels: [] },
+        { rater: 3, labels: [{ p }] },
+      ])
+      const headers = { 'If-None-Match': initial.headers().etag }
+      assert.equal((await tab.request.get(compact, { headers })).status(), 304)
+      const full = await tab.request.get(path, { headers })
+      assert.deepEqual((await full.json()).labels, [form])
+
+      await tab.locator('a[href="#agreement"]').click()
+      await tab.locator('.inspect a[href="#screen/2/0"]').waitFor()
+      const refreshed = tab.waitForResponse(compact)
+      run("insert into assisted(id,screen,labels,created) values(7,2,'[]',100)")
+      await tab.clock.fastForward(5100)
+      await refreshed
+      await tab.locator('.inspect a[href="#screen/2/vote-0"]').waitFor()
+      const changed = await tab.request.get(compact, { headers })
+      assert.equal(changed.status(), 200)
+      assert.deepEqual((await changed.json()).labels, [])
+
+      run(
+        `insert into edits(id,screen,labels,note,created)
+         values(8,2,'[]','',200),(9,2,?,'Checked',300)`,
+        json([form]),
+      )
+      await tab.clock.fastForward(5100)
+      await tab.locator('.inspect a[href="#screen/2/0"]').waitFor()
+      await tab.locator('.navigation a[href="#screens"]').first().click()
+      await tab.getByRole('button', { name: 'History', exact: true }).click()
+      const panel = tab.locator('.votesPanel')
+      await panel.getByText('Checked').waitFor()
+      await panel.getByText('0 regions').waitFor()
+      await panel.getByText(/Assisted review 7/).waitFor()
+      const current = await (await tab.request.get(compact)).json()
+      assert.deepEqual(current.history, [
+        { id: 9, created: 300, note: 'Checked', labelCount: 1 },
+        { id: 8, created: 200, note: '', labelCount: 0 },
+      ])
+      assert.deepEqual(current.assisted, [{ id: 7, created: 100 }])
+    })
+    await t.test('inspector recovery on a throttled connection', async (t) => {
+      const tab = await browser.newPage()
+      const slow = Promise.withResolvers()
+      t.after(() => {
+        slow.resolve()
+        return tab.close()
+      })
+      tab.setDefaultTimeout(5000)
+      const first = url + '/screen?id=1'
+      const second = url + '/screen?id=2&compact=1'
+      await tab.route(second, async (route) => {
+        await slow.promise
+        await route.continue()
+      })
+      let attempts = 0
+      await tab.route(first + '&compact=1', async (route) => {
+        if (++attempts === 1) return route.abort('internetdisconnected')
+        // An older server ignores the compact flag and returns full reviews.
+        const full = await (await route.fetch({ url: first })).json()
+        full.history = [{ id: 10, labels: [form], created: 400 }]
+        await route.fulfill({ json: full })
+      })
+      await unlock(tab)
+      await tab.getByLabel('Loading screen 2 regions').waitFor()
+      const network = await tab.context().newCDPSession(tab)
+      await network.send('Network.emulateNetworkConditions', {
+        offline: false,
+        latency: 100,
+        downloadThroughput: 128 * 1024,
+        uploadThroughput: 64 * 1024,
+      })
+      const choose = (id) =>
+        tab.locator('.rowList button').filter({ hasText: 'Directions ' + id }).click()
+      await choose(1)
+      await tab.locator('.evidencePane [role=alert]').waitFor()
+      const late = tab.waitForResponse(second)
+      slow.resolve()
+      await (await late).finished()
+      await tab.locator('.evidencePane [role=alert]').waitFor()
+      await choose(2)
+      await tab.locator('.evidencePane a[href="#screen/2/0"]').first().waitFor()
+      await choose(1)
+      await tab.getByRole('button', { name: 'History', exact: true }).click()
+      await tab.locator('.votesPanel').getByText('1 region').waitFor()
+      const editor = tab.waitForResponse(first)
+      await tab.getByRole('link', { name: 'Open editor' }).click()
+      assert.deepEqual((await (await editor).json()).labels, [form])
+      await tab.locator('.classification').waitFor()
+    })
     await t.test(
       'documentation link includes unrated imports missing from the server catalog',
       async (t) => {
@@ -120,7 +240,7 @@ test(
           })
           await route.fulfill({ json: state })
         })
-        await tab.route('**/screen?id=2', async (route) => {
+        await tab.route(/\/screen\?id=2(?:&compact=1)?$/, async (route) => {
           const screen = await (await route.fetch()).json()
           await route.fulfill({
             json: {
@@ -155,6 +275,160 @@ test(
         assert.ok(await tab.getByRole('button', { name: 'Box', exact: true }).isEnabled())
       },
     )
+    await t.test('Codebook revalidates after passive state changes', async (t) => {
+      const tab = await browser.newPage()
+      const held = Promise.withResolvers()
+      const slow = Promise.withResolvers()
+      t.after(async () => {
+        slow.resolve()
+        await tab.close()
+        run("delete from settings where key='paused'")
+        run('delete from edits where id=17')
+      })
+      tab.setDefaultTimeout(10000)
+      await tab.clock.install()
+      await tab.addInitScript(() => {
+        Object.defineProperty(navigator, 'connection', {
+          value: { effectiveType: '3g', downlink: 1 },
+        })
+      })
+      const labels = url + '/labels?evidence=1&compact=1'
+      const examples = tab.locator('.example input')
+      const loading = tab.getByLabel('Loading codebook')
+      const visit = (hash) => tab.evaluate((h) => (location.hash = h), hash)
+      async function poll(paused) {
+        run("insert or replace into settings values('paused',?)", String(paused))
+        await tab.clock.fastForward(5100)
+        await tab.getByLabel('Paused', { exact: true }).waitFor({
+          state: paused ? 'visible' : 'hidden',
+        })
+      }
+      await unlock(tab)
+      await tab.locator('.rowList button').first().waitFor()
+      const initial = tab.waitForResponse(labels)
+      await visit('codebook')
+      const tag = (await initial).headers().etag
+      assert.ok(tag)
+      await examples.nth(1).waitFor()
+      await visit('screens')
+      await tab.locator('.rowList button').first().waitFor()
+      await poll(1)
+
+      const unchanged = tab.waitForResponse(labels)
+      await visit('codebook')
+      const response = await unchanged
+      assert.equal(response.request().headers()['if-none-match'], tag)
+      assert.equal(response.status(), 304)
+      await examples.nth(1).waitFor()
+      assert.equal((await response.request().sizes()).responseBodySize, 0)
+
+      // Keep the old conditional read pending while an edit changes the data.
+      await visit('screens')
+      await tab.locator('.rowList button').first().waitFor()
+      await poll(0)
+      await tab.route(
+        labels,
+        async (route) => {
+          const old = await route.fetch()
+          held.resolve(old.status())
+          await slow.promise
+          await route.fulfill({ response: old })
+        },
+        { times: 1 },
+      )
+      await visit('codebook')
+      await loading.waitFor()
+      assert.equal(await held.promise, 304)
+      assert.equal(await examples.count(), 0)
+      const changed = tab.waitForResponse(labels)
+      run(
+        "insert into edits(id,screen,labels,note,created) values(17,2,'[]','',123)",
+      )
+      await poll(1)
+      const updated = await changed
+      assert.equal(updated.status(), 200)
+      assert.notEqual(updated.headers().etag, tag)
+      await examples.first().waitFor()
+      const late = tab.waitForResponse(labels)
+      slow.resolve()
+      await (await late).finished()
+      assert.equal(await examples.count(), 1)
+
+      // A failed forced read must not reveal the retained copy or poison retry.
+      await tab.route(labels, (route) => route.abort('internetdisconnected'), {
+        times: 1,
+      })
+      run('delete from edits where id=17')
+      await poll(0)
+      await tab.locator('.blank[role=alert]').waitFor()
+      assert.equal(await examples.count(), 0)
+      await visit('screens')
+      await tab.locator('.rowList button').first().waitFor()
+      await visit('codebook')
+      await examples.nth(1).waitFor()
+    })
+    await t.test(
+      'Codebook refreshes distinct screens, facet counts and filtered examples',
+      async (t) => {
+        const tab = await browser.newPage()
+        t.after(() => tab.close())
+        tab.setDefaultTimeout(5000)
+        tab.on('pageerror', (e) => errors.push(e.message))
+        await tab.clock.install()
+        let revised = false
+        const values = ['A', 'B']
+        const region = (...labels) => ({ ...form, attrs: { labels } })
+        await tab.route('**/state', async (route) => {
+          const state = await (await route.fetch()).json()
+          if (revised) state.screens.find((s) => s.id === 2).excluded = true
+          state.version = values.join('-')
+          await route.fulfill({ json: state })
+        })
+        await tab.route('**/book', (route) => {
+          const dims = [{ key: 'labels', name: 'Labels', values }]
+          return route.fulfill({ json: [{ id: 'form', name: 'Form', dims }] })
+        })
+        await tab.route('**/labels?*', (route) =>
+          route.fulfill({
+            json: [
+              {
+                screen: 1,
+                labels: revised
+                  ? [region('B', 'B'), region('A')]
+                  : [region('A', 'A'), region('B')],
+              },
+              { screen: 2, labels: [region('A')] },
+            ],
+          }),
+        )
+        await unlock(tab)
+        await tab.locator('a[href="#codebook"]').click()
+        const counts = tab.locator('button.dataRow .mono')
+        const facet = tab.getByLabel('Filter dimension value')
+        const options = facet.locator('option')
+        await facet.waitFor()
+        assert.deepEqual(await counts.allTextContents(), ['3', '2'])
+        assert.deepEqual(await options.allTextContents(), [
+          'All values', 'A (2)', 'B (1)', 'Unset (0)',
+        ])
+        await facet.selectOption('A')
+        assert.equal(await tab.locator('.example').count(), 2)
+
+        revised = true
+        await tab.clock.fastForward(5100)
+        await tab.locator('.example a[href="#screen/1/1/codebook"]').waitFor()
+        assert.deepEqual(await counts.allTextContents(), ['2', '1'])
+        assert.deepEqual(await options.allTextContents(), [
+          'All values', 'A (1)', 'B (1)', 'Unset (0)',
+        ])
+        assert.equal(await tab.locator('.example').count(), 1)
+
+        values.push('C')
+        await tab.clock.fastForward(5100)
+        await facet.locator('option[value="C"]').waitFor({ state: 'attached' })
+        assert.equal(await facet.inputValue(), 'A')
+      },
+    )
     await t.test(
       'capability-gated screen and repeated pattern graphs',
       async (t) => {
@@ -169,6 +443,7 @@ test(
           const response = await route.fetch()
           const state = await response.json()
           if (enabled) {
+            state.screens.find((s) => s.id === 2).labels = currentGraph.nodes.length
             state.screens[1].labels = updated ? 1 : null
             state.screens.push(
               ...Array.from({ length: 32 }, (_, i) => ({
@@ -219,12 +494,13 @@ test(
             })),
           ],
         }
-        let requests = 0,
+        let currentGraph = graph,
+          requests = 0,
           emptyAttempts = 0
         await tab.route('**/graph?*', (route) => {
           requests++
           if (route.request().url().endsWith('id=2'))
-            return route.fulfill({ json: graph })
+            return route.fulfill({ json: currentGraph })
           if (!route.request().url().endsWith('id=1'))
             return route.fulfill({ json: { screen: 41, nodes: [], edges: [] } })
           if (updated)
@@ -277,13 +553,19 @@ test(
         await find('.screenGraph').click()
         await tab.setViewportSize({ width: 1280, height: 800 })
         await tab.waitForURL('**/#graphs/2')
+        const inspector = find('.graphInfo')
+        await inspector.evaluate((el) => (el.scrollTop = el.scrollHeight))
+        assert.ok(await inspector.evaluate((el) => el.scrollTop > 0))
         await find('.graphNode').nth(1).click()
+        assert.equal(await inspector.evaluate((el) => el.scrollTop), 0)
         assert.equal(await find('.graphNode').count(), 42)
         assert.equal(await find('.graphSheet text').count(), 41)
         const repeats = find('[marker-end="url(#repeatArrow)"]')
         assert.equal(await repeats.count(), 1)
+        assert.equal(await find('.graphNode i').count(), 2)
         await tab.getByLabel('Repeats', { exact: true }).uncheck()
         assert.equal(await repeats.count(), 0)
+        assert.equal(await find('.graphNode i').count(), 0)
         assert.equal(await find('.graphLink').count(), 7)
         await tab
           .getByLabel('Filter relationships')
@@ -293,6 +575,11 @@ test(
           /Evidence for aligned with/,
         )
         await find('.graphLink').click()
+        assert.equal(
+          await tab.getByLabel('Filter relationships').inputValue(),
+          '',
+        )
+        assert.equal(await find('.graphLink').count(), 7)
         assert.equal(
           await find('.graphSource').getAttribute('href'),
           '#screen/2/2',
@@ -312,7 +599,8 @@ test(
         await tab.mouse.up()
         const after = await offset()
         assert.ok(after[0] > before[0] + 50 && after[1] > before[1] + 50)
-        assert.equal(await tab.getByLabel('Selected region').inputValue(), 'n2')
+        const picker = tab.getByLabel('Selected region')
+        assert.equal(await picker.inputValue(), 'n2')
         await tab.mouse.wheel(0, -40)
         await tab.waitForFunction(
           (y) => document.querySelector('.graphViewport').scrollTop < y,
@@ -320,8 +608,21 @@ test(
         )
         await canvas.focus()
         await tab.keyboard.press('ArrowDown')
+        // Keyboard navigation should keep focus and the existing option list.
+        const option = await picker.locator('option').first().elementHandle()
+        await picker.focus()
+        await tab.keyboard.press('ArrowDown')
+        await tab.keyboard.press('ArrowDown')
+        assert.equal(await picker.inputValue(), 'n4')
+        assert.ok(
+          await option.evaluate((el) => el.parentNode === document.activeElement),
+        )
+        assert.equal(
+          await find('.graphNode[aria-pressed=true] small').innerText(),
+          '#5',
+        )
         await tab.setViewportSize({ width: 320, height: 680 })
-        await tab.getByLabel('Selected region').selectOption('n41')
+        await picker.selectOption('n41')
         await tab.getByLabel('Zoom in').click()
         assert.ok(
           await find('.graphViewport').evaluate((el) => el.scrollLeft > 0),
@@ -405,7 +706,21 @@ test(
         await tab.getByText('Screen 2 · #3', { exact: false }).click()
         await tab.waitForURL('**/#graphs/2/n2')
         await find('.graphNode').nth(2).waitFor()
-        assert.equal(await tab.getByLabel('Selected region').inputValue(), 'n2')
+        assert.equal(await picker.inputValue(), 'n2')
+        // A refresh can remove the selection and rename a retained region.
+        currentGraph = {
+          screen: 2,
+          nodes: [{ ...nodes[0], name: 'Updated form' }],
+          edges: [],
+        }
+        await tab.clock.fastForward(5100)
+        await find('.graphNode').getByText('Updated form').waitFor()
+        assert.equal(await picker.inputValue(), 'n0')
+        assert.equal(
+          await picker.locator('option').innerText(),
+          '#1 · Updated form',
+        )
+        assert.equal(await find('.graphSheet text').count(), 0)
         const gallery = tab.getByText('Gallery', { exact: true })
         await gallery.click()
         await search.fill('#1')
@@ -477,6 +792,74 @@ test(
           .first()
           .getByText(/2 occurrences/)
           .waitFor()
+
+        // A dropped capture should retry on the next region, even at the same URL.
+        currentGraph = graph
+        const capture = url + '/screens/' + image + '.jpg'
+        await tab.route(capture, (route) => route.abort(), { times: 1 })
+        await tab.goto(url + '/?retry#graphs/2')
+        await inspector.getByText('Capture unavailable').waitFor()
+        const [retry] = await Promise.all([
+          tab.waitForResponse(capture),
+          picker.press('ArrowDown'),
+        ])
+        assert.ok(retry.ok())
+        await find('.graphSource image').waitFor()
+        assert.equal(await picker.inputValue(), 'n1')
+        assert.ok(await picker.evaluate((el) => el === document.activeElement))
+      },
+    )
+    await t.test(
+      'screen and agreement lists follow filters, sort and refreshed data',
+      async (t) => {
+        const tab = await browser.newPage()
+        t.after(() => tab.close())
+        tab.setDefaultTimeout(5000)
+        await tab.clock.install()
+        let revised = false
+        await tab.route('**/state', async (route) => {
+          const state = await (await route.fetch()).json()
+          if (revised) state.screens.find((s) => s.id === 1).title = 'Updated'
+          await route.fulfill({ json: state })
+        })
+        await tab.route('**/agreement', async (route) => {
+          const stats = await (await route.fetch()).json()
+          stats.regionCounts = revised ? { 1: 3, 2: 0 } : { 1: 1, 2: 2 }
+          await route.fulfill({ json: stats })
+        })
+        await unlock(tab)
+        const screens = tab.locator('.rowList button')
+        await tab.locator('.criteria input').fill('Directions')
+        await tab.locator('.sortRow button[title="ID"]').click()
+        await screens.nth(1).click()
+        assert.match(await screens.nth(1).innerText(), /Directions 2/)
+        await tab.getByLabel('Grid view').click()
+        await tab
+          .locator('.tile[aria-pressed=true]:has-text("Directions 2")')
+          .waitFor()
+
+        await tab.getByRole('link', { name: 'Agreement', exact: true }).click()
+        const list = tab.locator('.agreementList')
+        const rows = list.locator('button.dataRow')
+        const source = tab.getByLabel('Source type')
+        await source.selectOption('documentation')
+        await tab.getByText('No rated screens for this source').waitFor()
+        await source.selectOption('all')
+        const regions = list.getByRole('button', { name: /Regions/ })
+        await regions.click()
+        assert.match(await rows.first().innerText(), /Directions 1/)
+        await regions.click()
+        assert.match(await rows.first().innerText(), /Directions 2/)
+        await rows.nth(1).click()
+        revised = true
+        await tab.clock.fastForward(5100)
+        await rows.first().getByText('Updated').waitFor()
+        assert.equal(await rows.first().getAttribute('aria-pressed'), 'true')
+        await rows.nth(1).getByText('0', { exact: true }).waitFor()
+
+        await tab.getByRole('link', { name: 'Screens', exact: true }).click()
+        await tab.locator('.tile:has-text("Directions 2")').waitFor()
+        assert.equal(await tab.locator('.tile').count(), 1)
       },
     )
     await t.test('α cutoffs filter screens independently', async (t) => {
@@ -527,6 +910,44 @@ test(
       await tab.getByText('Reset', { exact: true }).click()
       assert.deepEqual(await shown(), [1, 2, 3, 4, 5, 6, 7])
     })
+    await t.test('screen search respects sort, filters and refreshed rows', async (t) => {
+      const tab = await browser.newPage()
+      t.after(() => tab.close())
+      tab.setDefaultTimeout(5000)
+      await tab.clock.install()
+      let title = 'CAFÉ'
+      await tab.route('**/state', async (route) => {
+        const state = await (await route.fetch()).json()
+        state.screens.find((s) => s.id === 1).title = title
+        await route.fulfill({ json: state })
+      })
+      await unlock(tab)
+      const search = tab.locator('.criteria input')
+      const rows = tab.locator('.rowList button')
+      const ids = () => rows.locator('.mono:first-child').allInnerTexts()
+      await search.fill('#1')
+      assert.match(await rows.innerText(), /CAFÉ/)
+      await search.fill('ture')
+      assert.deepEqual(await ids(), ['2', '1'])
+      await tab.locator('.sortRow button[title="ID"]').click()
+      assert.deepEqual(await ids(), ['1', '2'])
+      // Narrow across the source/title boundary, then backspace.
+      await search.fill('  TURE café  ')
+      assert.match(await rows.innerText(), /CAFÉ/)
+      await search.fill('ture')
+      assert.deepEqual(await ids(), ['1', '2'])
+      const status = tab.getByLabel('Status', { exact: true })
+      await status.selectOption('Pending')
+      await tab.getByText('No matching screens').waitFor()
+      await status.selectOption('Rated')
+      await search.fill('ture café')
+      assert.match(await rows.innerText(), /CAFÉ/)
+      title = 'Renamed'
+      await tab.clock.fastForward(5100)
+      await tab.getByText('No matching screens').waitFor()
+      await search.fill('rename')
+      assert.match(await rows.innerText(), /Renamed/)
+    })
     await t.test('touch filters and editor gestures at 320px', async (t) => {
       const phone = await browser.newPage({
         viewport: { width: 320, height: 640 },
@@ -560,6 +981,8 @@ test(
       await filters.tap()
       await phone.locator('.rowList button').first().tap()
       await phone.getByRole('link', { name: 'Open editor' }).tap()
+      // Opening the editor replaces the loading canvas after the full read.
+      await phone.getByRole('group', { name: 'Drawing tools' }).waitFor()
       const canvas = phone.locator('.stage svg')
       const action = () =>
         canvas.evaluate((el) => getComputedStyle(el).touchAction)
@@ -669,7 +1092,29 @@ test(
     await page.mouse.move(x + 350, y + 400, { steps: 3 })
     await page.mouse.up()
     await find('.regionNav option[value="1"]').waitFor({ state: 'attached' })
+    await click('[aria-label="All regions"]')
+    await search.fill('02')
+    const drawnRow = find('button.regionRow:has-text("Unknown")')
+    await drawnRow.hover()
+    await find('.regionCaption:has-text("Unknown")').waitFor()
+    assert.equal(await search.inputValue(), '02')
+    assert.ok(await search.evaluate((el) => el === document.activeElement))
+    await search.hover()
+    await find('.regionCaption').waitFor({ state: 'detached' })
+    await find('button:has-text("Original votes")').press('Tab')
+    await find('button.regionRow:focus-visible').waitFor()
+    assert.equal(
+      await find('polygon[data-index]').getAttribute('data-index'),
+      '1',
+    )
+    assert.equal(await find('[data-handle]').count(), 0)
+    await drawnRow.click()
+    assert.equal(await find('[aria-label="Region"]').inputValue(), '1')
+    await click('[aria-label="All regions"]')
+    assert.equal(await find('button.regionRow').count(), 2)
     await click('[aria-label="Undo"]')
+    assert.equal(await find('button.regionRow').count(), 1)
+    assert.match(await formRow.innerText(), /2 of 3/)
     await find('[aria-label="Region"]').selectOption('0')
     await find('.field select').first().selectOption('Top-aligned')
     await click('.deskHead .primary')

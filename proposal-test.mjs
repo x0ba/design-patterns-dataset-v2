@@ -14,7 +14,7 @@ import { once } from 'node:events'
 import { setTimeout as wait } from 'node:timers/promises'
 
 process.env.ATLAS_DATA = mkdtempSync(tmpdir() + '/proposal-test-')
-const { db, dir, one, run, book, json, get, retainedLabels } =
+const { db, dir, one, run, book, json, get, retainedLabels, updateBook } =
   await import('./db.mjs')
 const { grouped, review } = await import('./proposals.mjs')
 const { processProposal } = await import('./proposal-worker.mjs')
@@ -163,9 +163,11 @@ test('cross-screen groups, acceptance sweep, independent values, later matches a
   const later = add(5, 'Clickable home brand')
   await processProposal({}, async () => ({ answer: { [later]: a } }))
   const reuse = one("select payload from jobs where target='Code new examples'")
+  const acceptedVersion = get('version')
   await processProposal(JSON.parse(reuse.payload), async () => ({
     answer: { dimensions: [], regions: { [later]: attrs('Combined') } },
   }))
+  assert.notEqual(get('version'), acceptedVersion)
   assert.equal(book().length, book(initial).length + 1)
   assert.equal(active(5)[0].id, entry.id)
   assert.deepEqual(book().at(-1).dims[0].values, [
@@ -178,6 +180,80 @@ test('cross-screen groups, acceptance sweep, independent values, later matches a
   assert.equal(
     grouped().some((g) => g.state === 'open'),
     false,
+  )
+})
+
+test('coding known values rechecks the group and leaves the accepted book untouched', async (t) => {
+  // processProposal commits its own transactions, so clean up after the test.
+  t.after(() => {
+    db.exec(`delete from proposal_links where report in
+      (select id from proposals where screen in (10,11,12));
+      delete from proposals where screen in (10,11,12);
+      delete from ratings where screen in (10,11,12);
+      delete from screens where id in (10,11,12);
+      delete from excluded where repo='hidden-pin';`)
+    updateBook()
+  })
+  const id = add(10, 'Pin item')
+  await processProposal(
+    { id, level: 'component', name: 'Pin item', def: 'Keep an item on top' },
+    async (prompt, s, f, shots) => ({
+      answer: shots.length
+        ? { dimensions: [dim], regions: { [id]: attrs('Icon') } }
+        : [],
+    }),
+  )
+  const version = get('version')
+  const first = add(11, 'Pin left')
+  const second = add(11, 'Pin right', 200)
+  const hidden = add(12, 'Hidden pin')
+  run("update screens set repo='hidden-pin' where id=12")
+  run("insert into excluded(repo) values('hidden-pin')")
+  for (const report of [first, second, hidden])
+    run('insert into proposal_links(report,root) values(?,?)', report, id)
+  const code = (during) =>
+    processProposal({ id, existing: true }, async (prompt, s, f, shots) => {
+      assert.equal(shots.length, 1)
+      assert.match(shots[0].caption, /Pin left.*Pin right/)
+      during?.()
+      return {
+        answer: {
+          dimensions: [],
+          regions: { [first]: attrs('Icon'), [second]: attrs('Icon') },
+        },
+      }
+    })
+  await assert.rejects(
+    code(() =>
+      run('update proposal_links set root=report where report=?', second),
+    ),
+    /membership changed/,
+  )
+  assert.equal(
+    one('select attrs from proposal_links where report=?', first).attrs,
+    null,
+  )
+  run('update proposal_links set root=? where report=?', id, second)
+  await assert.rejects(
+    code(() => run("update proposals set entry=entry || ' ' where id=?", id)),
+    /Accepted entry changed/,
+  )
+  run('update proposals set entry=trim(entry) where id=?', id)
+  db.exec(`create temp trigger no_rebuild before insert on books
+    begin select raise(abort, 'Unexpected codebook rebuild'); end`)
+  try {
+    await code()
+  } finally {
+    db.exec('drop trigger no_rebuild')
+  }
+  assert.equal(get('version'), version)
+  assert.deepEqual(
+    active(11).map((l) => l.attrs),
+    [attrs('Icon'), attrs('Icon')],
+  )
+  assert.equal(
+    one('select state from proposals where id=?', hidden).state,
+    'open',
   )
 })
 
@@ -247,6 +323,42 @@ test('late dimensions trigger a second look at earlier screens and failed batche
   assert.equal(calls, 3)
   assert.deepEqual(active(20)[0].attrs.placement, ['Header', 'Toolbar'])
   assert.deepEqual(active(28)[0].attrs.placement, ['Sidebar'])
+})
+
+test('matching rechecks both reports and roots after the model responds', async (t) => {
+  const lastJob = one('select max(id) id from jobs').id ?? 0
+  t.after(() => {
+    run('delete from jobs where id>?', lastJob)
+    db.exec(`delete from proposal_links where report in
+      (select id from proposals where screen between 31 and 35);
+      delete from proposals where screen between 31 and 35;
+      delete from ratings where screen between 31 and 35;
+      delete from screens where id between 31 and 35;
+      delete from excluded where repo='hidden-root';`)
+  })
+  const root = add(31, 'Pin')
+  const hidden = add(32, 'Star')
+  run("update screens set repo='hidden-root' where id=32")
+  for (const id of [root, hidden])
+    run('insert into proposal_links(report,root) values(?,?)', id, id)
+  const pin = add(33, 'Pin item')
+  const star = add(34, 'Star item')
+  const dismissed = add(35, 'Pin post')
+  await processProposal({}, async () => {
+    run("update proposals set state='accepted' where id=?", root)
+    run("insert into excluded(repo) values('hidden-root')")
+    run("update proposals set state='dismissed' where id=?", dismissed)
+    return { answer: { [pin]: root, [star]: hidden, [dismissed]: root } }
+  })
+  const link = (id) => one('select root from proposal_links where report=?', id)
+  assert.equal(link(pin).root, root)
+  assert.equal(link(star), undefined)
+  assert.equal(link(dismissed), undefined)
+  const reuse = one(
+    "select payload from jobs where id>? and target='Code new examples'",
+    lastJob,
+  )
+  assert.deepEqual(JSON.parse(reuse.payload), { id: root, existing: true })
 })
 
 async function startServer(t, respond) {
@@ -451,4 +563,93 @@ test('matching never invents a report or uses excluded examples, including durin
   assert.equal(get('version'), v)
   assert.equal(active(401)[0].id, '?')
   assert.equal(grouped().find((g) => g.id === first).related.length, 0)
+})
+
+function link(report, root) {
+  run('insert into proposal_links(report,root) values(?,?)', report, root)
+}
+
+test('review requires a visible, ready member even when its siblings are ready', (t) => {
+  db.exec('begin')
+  t.after(() => db.exec('rollback'))
+  const root = add(501, 'Unmatched root')
+  const child = add(502, 'Visible child')
+  const hidden = add(503, 'Excluded child')
+  run("update screens set repo='hidden' where id=503")
+  run("insert into excluded(repo) values('hidden')")
+  link(child, root)
+  link(hidden, root)
+
+  const dismiss = (id) => review({ id, state: 'dismissed' })
+  for (const id of [root, hidden, String(child), null, undefined, {}, [child]])
+    assert.throws(() => dismiss(id), /already reviewed or being processed/)
+  run("update proposals set state='accepted' where id=?", root)
+  assert.throws(() => dismiss(child), /already reviewed/)
+  run("update screens set repo='hidden' where id=501")
+  assert.throws(() => dismiss(child), /already reviewed/)
+  run('delete from proposals where id=?', root)
+  assert.throws(() => dismiss(root), /already reviewed/)
+  dismiss(child)
+  assert.equal(
+    one('select root from proposal_links where report=?', child).root,
+    child,
+  )
+  assert.equal(
+    one('select state from proposals where id=?', hidden).state,
+    'open',
+  )
+})
+
+test('review follows one link even when the root belongs to another group', (t) => {
+  db.exec('begin')
+  t.after(() => db.exec('rollback'))
+  const first = add(504, 'First visible member')
+  const root = add(505, 'Linked elsewhere')
+  const second = add(506, 'Second visible member')
+  const other = add(507, 'Other group')
+  link(root, other)
+  link(other, other)
+  link(first, root)
+  link(second, root)
+
+  review({ id: second, state: 'dismissed' })
+  assert.equal(
+    one('select root from proposal_links where report=?', second).root,
+    first,
+  )
+  for (const id of [root, other])
+    assert.equal(
+      one('select state from proposals where id=?', id).state,
+      'open',
+    )
+})
+
+test('review checks the latest task per member, root first, and supersedes only the selected failure', (t) => {
+  db.exec('begin')
+  t.after(() => db.exec('rollback'))
+  const child = add(508, 'Earlier member')
+  const root = add(509, 'Later root')
+  link(child, root)
+  link(root, root)
+  const task = (id, stage) =>
+    run(
+      "insert into jobs(kind,stage,payload) values('proposal',?,?)",
+      stage,
+      json({ id }),
+    ).lastInsertRowid
+  const dismiss = () => review({ id: child, state: 'dismissed' })
+  const queued = task(child, 'queued')
+  assert.throws(dismiss, /being processed/)
+  task(root, 'running')
+  const failed = task(root, 'failed')
+  task(root, 'done')
+  dismiss()
+  const result = one('select stage,error from jobs where id=?', failed)
+  assert.equal(result.stage, 'done')
+  assert.equal(result.error, 'Superseded')
+  assert.equal(one('select stage from jobs where id=?', queued).stage, 'queued')
+  assert.equal(
+    one('select root from proposal_links where report=?', child).root,
+    root,
+  )
 })

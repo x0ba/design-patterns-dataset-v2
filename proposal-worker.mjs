@@ -1,5 +1,5 @@
 import fs from 'node:fs'
-import { dir, tx, run, book, json, updateBook, job } from './db.mjs'
+import { all, dir, tx, run, book, json, updateBook, job } from './db.mjs'
 import { reports, queueMatching } from './proposals.mjs'
 import { validate } from './agreement.mjs'
 
@@ -51,7 +51,13 @@ Return an object mapping EVERY incoming report ID to an integer. Use an existing
     }
   }
   tx(() => {
-    const current = reports()
+    // Either end of a match may have been reviewed or excluded while we waited.
+    const current = all(
+      `select p.id,p.state from proposals p join screens s on s.id=p.screen
+      where p.id in (select value from json_each(?))
+        and s.repo not in (select repo from excluded)`,
+      json([...links].flat()),
+    )
     const eligible = new Set(
       current
         .filter((r) => r.state === 'open' || r.state === 'accepted')
@@ -237,6 +243,21 @@ Return {"level":"component","dimensions":[{"key":"camelCase","name":"Readable la
   return coded
 }
 
+function codingReports({ id, existing }) {
+  // New acceptances search the entire catalogue for equivalent groups.
+  if (!existing) return reports()
+  return all(
+    `select p.*,s.image,l.root from proposals p
+    join screens s on s.id=p.screen left join proposal_links l on l.report=p.id
+    where p.id in (select ? union all select report from proposal_links where root=?)
+      and (p.id=? or p.state='open') and s.repo not in (select repo from excluded)
+    order by p.id`,
+    id,
+    id,
+    id,
+  )
+}
+
 export async function processProposal(payload, request) {
   // Each proposal job is bound to one model, including any second coding pass.
   let codingModel
@@ -247,7 +268,7 @@ export async function processProposal(payload, request) {
     return answer
   }
   if (!payload.id) return match(ask)
-  const rows = reports()
+  const rows = codingReports(payload)
   const target = rows.find((r) => r.id === payload.id)
   if (!target) throw Error('The selected example is no longer available')
   if (target.state !== (payload.existing ? 'accepted' : 'open'))
@@ -265,7 +286,7 @@ export async function processProposal(payload, request) {
   const entry = existing ? JSON.parse(existing.entry) : proposed
   const coded = await code(members, entry, ask)
   tx(() => {
-    const current = new Map(reports().map((r) => [r.id, r]))
+    const current = new Map(codingReports(payload).map((r) => [r.id, r]))
     if (existing && current.get(id)?.entry !== existing.entry)
       throw Error('Accepted entry changed during coding')
     if (
@@ -306,9 +327,17 @@ export async function processProposal(payload, request) {
           r.id,
         )
     }
+    const serialized = json(entry)
+    // Only accepted entries contribute to the codebook, never their examples.
+    if (
+      payload.existing &&
+      current.get(id).state === 'accepted' &&
+      existing.entry === serialized
+    )
+      return
     run(
       "update proposals set state='accepted',entry=? where id=?",
-      json(entry),
+      serialized,
       id,
     )
     updateBook()

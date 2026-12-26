@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { agreement, validate, krippendorff, masi } from './agreement.mjs'
+import { agreement, validate, mask, overlap, krippendorff, masi } from './agreement.mjs'
 import { policy, cliError } from './resilience.mjs'
 process.env.ATLAS_DATA = mkdtempSync(tmpdir() + '/atlas-lab-')
 const { db, tx, run, one, book, updateBook, json, get } =
@@ -52,6 +52,22 @@ test('newly accepted names participate in default discovery', async () => {
   }
 })
 
+test('captures with a shared focus keep the first job and only expose current entries', async () => {
+  const { nextCapture } = await import('./discovery.mjs')
+  const first = { id: 1, topic: 'snackbar', payload: json({ focus: 'banner' }) }
+  const second = { id: 2, topic: 'alert-banner', payload: first.payload }
+  assert.equal(nextCapture([]), undefined)
+  const expected = { ...first, focus: 'banner' }
+  assert.deepEqual(nextCapture([first]), expected)
+  assert.deepEqual(nextCapture([first, second]), expected)
+  assert.ok(!('focus' in first))
+
+  const stale = { ...first, payload: json({ focus: 'retired' }) }
+  assert.equal(nextCapture([stale]), stale)
+  assert.equal(nextCapture([stale, { ...stale, id: 2 }]), stale)
+  assert.deepEqual(nextCapture([stale, second]), { ...second, focus: 'banner' })
+})
+
 test('pending requests spread effort without counting as labels, then release on failure', async () => {
   const { planRequests, coverage, nextCapture } =
     await import('./discovery.mjs')
@@ -80,6 +96,13 @@ test('pending requests spread effort without counting as labels, then release on
     const legacy = (topic) => ({ topic, payload: '{}' })
     const queue = [legacy('alert-banner'), legacy('snackbar')]
     assert.equal(nextCapture(queue).focus, 'toast')
+    const banner = { topic: 'snackbar', payload: json({ focus: 'banner' }) }
+    const toast = { topic: 'alert-banner', payload: json({ focus: 'toast' }) }
+    assert.deepEqual(nextCapture([banner, queue[1]]), {
+      ...queue[1],
+      focus: 'toast',
+    })
+    assert.deepEqual(nextCapture([banner, toast]), { ...toast, focus: 'toast' })
     assert.equal(
       nextCapture([{ topic: 'snackbar', payload: json({ focus: 'popover' }) }])
         .focus,
@@ -95,9 +118,12 @@ test('pending requests spread effort without counting as labels, then release on
       ).lastInsertRowid
       run("insert into capture_context(screen,focus) values(?,'toast')", screen)
       for (let rater = 1; rater <= 3; rater++) job(1, 'rate', screen, { rater })
-      assert.equal(first(), repo === 'one' ? 'toast' : 'banner')
+      const expected = repo === 'one' ? 'toast' : 'banner'
+      assert.equal(first(), expected)
+      assert.equal(nextCapture([toast, banner]).focus, expected)
     }
     run("insert into excluded(repo) values('one')")
+    assert.equal(nextCapture([toast, banner]).focus, 'toast')
     assert.equal(first(), 'toast')
   } finally {
     db.exec('rollback to spread; release spread')
@@ -153,6 +179,39 @@ test('matches geometry without using IDs, retains missed votes, excludes singlet
   assert.equal(a.consensus[0].id, 'form')
   assert.deepEqual(a.units[1].votes, ['navigate', '∅', '∅'])
   assert.equal(a.observed, 1 / 3)
+})
+test('integer boxes match scanline masks and IoU in either order', () => {
+  const box = (x, y, r, b) => [[x, y], [r, y], [r, b], [x, b]]
+  const polygons = [
+    box(0, 0, 1280, 800),
+    box(-0, 1, 2, 4),
+    box(1279, 799, 1280, 800),
+    box(2, 3, 12, 13),
+    box(2, 3, 7, 13), // IoU 0.5
+    box(2, 3, 11, 13), // IoU 0.9
+    box(12, 3, 22, 13), // touching
+    box(2, 3.6, 12, 12.4),
+    box(2, 3, 2, 13),
+    box(3, 4, 9, 8).reverse(),
+    [[0, 0], [10, 0], [7, 10], [0, 10]],
+    // A notch splits the lower scanlines into two spans.
+    [[0, 0], [14, 0], [14, 12], [9, 12], [7, 4], [5, 12], [0, 12]],
+  ]
+  // Repeating the first vertex forces the general path without changing the shape.
+  const reference = polygons.map((p) => mask([...p, p[0]]))
+  const actual = polygons.map(mask)
+  for (const [i, a] of actual.entries())
+    for (const [j, b] of actual.entries())
+      assert.equal(overlap(a, b), overlap(reference[i], reference[j]))
+  assert.deepEqual(actual, reference)
+})
+test('overlap honors edits to exposed rectangle rows', () => {
+  const p = square('form').p
+  const a = mask(p), b = mask(p)
+  a.rows[0][1] = 0
+  assert.equal(overlap(a, b), 9900 / 10100)
+  b.rows = []
+  assert.equal(overlap(a, b), 0)
 })
 test('polygon matching uses intersection rather than bounding boxes', () => {
   const a = {
@@ -241,6 +300,41 @@ test('Krippendorff’s α handles nominal data, missing values, MASI set distanc
   ])
   assert.ok(dim.alpha > 0)
 })
+
+test('FIFO workers pick the oldest eligible job across immediate jobs and retries', async (t) => {
+  const { nextJob } = await import('./worker.mjs')
+  db.exec('savepoint fifo')
+  t.after(() => db.exec('rollback to fifo; release fifo'))
+  assert.equal(nextJob('rate'), undefined)
+  db.exec(`insert into jobs(kind,stage,due,tries) values
+    ('rate','running',0,0), ('web','queued',0,0), ('rate','queued',null,0),
+    ('rate','queued',20,2), ('rate','queued',10,1), ('rate','queued',0,0),
+    ('rate','queued',0,0), ('rate','queued',-1,0), ('rate','queued',-3,0)`)
+  for (const now of [-4, -3, -1, 0, 9, 10, 19, 20]) {
+    assert.deepEqual(
+      nextJob('rate', now),
+      one(
+        "select * from jobs where stage='queued' and kind='rate' and due<=? order by id limit 1",
+        now,
+      ),
+    )
+  }
+})
+
+test('a blocked proposal at the head of the queue keeps its place', async (t) => {
+  const { nextJob } = await import('./worker.mjs')
+  db.exec('savepoint blocked')
+  t.after(() => db.exec('rollback to blocked; release blocked'))
+  db.exec(`insert into jobs(kind,stage,target,payload,due) values
+    ('proposal','running','Review','{"id":1}',0),
+    ('proposal','queued','Review','{"id":1}',10),
+    ('proposal','queued','Review','{"id":2}',0)`)
+  assert.equal(nextJob('proposal', 9).payload, '{"id":2}')
+  assert.equal(nextJob('proposal', 10), undefined)
+  run("update jobs set target='Match reports' where stage='running'")
+  assert.equal(nextJob('proposal', 9), undefined)
+})
+
 test('structured quota failure preserves retry budget and observes provider reset', () => {
   const out = Buffer.from(
     json({
@@ -719,6 +813,96 @@ test('quality checks gate ratings and handle mixed outcomes and retries', async 
     one("select status from repos where name='mixed'").status,
     'labeled',
   )
+})
+
+async function screenshot(file, width, headers = {}) {
+  const { sendShot } = await import('./responses.mjs')
+  const res = {
+    setHeader(key, value) {
+      this[key] = value
+    },
+    end(body) {
+      this.body = body
+    },
+  }
+  await sendShot({ headers }, res, file, width)
+  return res
+}
+
+test('screenshot previews share a resize only while the source and width match', async () => {
+  const { default: sharp } = await import('sharp')
+  const { rename, unlink, readFile } = await import('node:fs/promises')
+  const name = 'a'.repeat(64) + '.jpg'
+  const file = process.env.ATLAS_DATA + '/screens/' + name
+  const image = (background) =>
+    sharp({ create: { width: 640, height: 400, channels: 3, background } })
+  const shot = (width, headers) => screenshot(file, width, headers)
+
+  await image('red').jpeg().toFile(file)
+  const [first, concurrent] = await Promise.all([shot(112), shot(112)])
+  assert.equal(first.body, concurrent.body)
+  assert.equal(first.body, (await shot(112)).body)
+  assert.equal(first.ETag, `"${name}-112"`)
+  assert.equal(first['Cache-Control'], 'private, no-cache')
+  assert.equal((await sharp(first.body).metadata()).width, 112)
+  const large = await shot(480)
+  assert.equal((await sharp(large.body).metadata()).width, 480)
+  assert.deepEqual((await shot(0)).body, await readFile(file))
+
+  await image('blue').jpeg().toFile(file + '.new')
+  await rename(file + '.new', file)
+  assert.notDeepEqual((await shot(112)).body, first.body)
+  await unlink(file)
+  await assert.rejects(shot(112), /Input file is missing/)
+  const validated = await shot(112, { 'if-none-match': first.ETag })
+  assert.equal(validated.statusCode, 304)
+  assert.equal(validated.body, undefined)
+})
+
+test('screenshot previews retry failed resizes of an unchanged file', async (t) => {
+  const { default: sharp } = await import('sharp')
+  const { writeFile } = await import('node:fs/promises')
+  const file = process.env.ATLAS_DATA + '/screens/corrupt.jpg'
+  await writeFile(file, 'not a JPEG')
+  const resize = t.mock.method(sharp.prototype, 'resize')
+  await assert.rejects(screenshot(file, 112), /unsupported image format/)
+  await assert.rejects(screenshot(file, 112), /unsupported image format/)
+  assert.equal(resize.mock.callCount(), 2)
+})
+
+test('screenshot previews evict the oldest entry on the 129th insertion', async () => {
+  const { default: sharp } = await import('sharp')
+  const { copyFile } = await import('node:fs/promises')
+  const file = (i) => process.env.ATLAS_DATA + '/screens/preview-' + i + '.jpg'
+  await sharp({
+    create: { width: 112, height: 70, channels: 3, background: 'red' },
+  })
+    .jpeg()
+    .toFile(file(0))
+  async function add(i) {
+    await copyFile(file(0), file(i))
+    return screenshot(file(i), 112)
+  }
+  const first = await screenshot(file(0), 112)
+  await Promise.all(Array.from({ length: 127 }, (_, i) => add(i + 1)))
+  assert.equal((await screenshot(file(0), 112)).body, first.body)
+  const newest = await add(128)
+  assert.notEqual((await screenshot(file(0), 112)).body, first.body)
+  assert.equal((await screenshot(file(128), 112)).body, newest.body)
+})
+
+test('screenshot previews resize again when the JPEG exceeds 64 KiB', async (t) => {
+  const { default: sharp } = await import('sharp')
+  const file = process.env.ATLAS_DATA + '/screens/large.jpg'
+  const noise = { type: 'gaussian', mean: 128, sigma: 80 }
+  await sharp({ create: { width: 480, height: 480, channels: 3, noise } })
+    .jpeg({ quality: 95 })
+    .toFile(file)
+  const resize = t.mock.method(sharp.prototype, 'resize')
+  const first = await screenshot(file, 480)
+  assert.ok(first.body.length > 64 * 1024)
+  assert.deepEqual((await screenshot(file, 480)).body, first.body)
+  assert.equal(resize.mock.callCount(), 2)
 })
 
 test('server accepts forwarded loopback hosts and rejects non-loopback or mismatched origins', async () => {

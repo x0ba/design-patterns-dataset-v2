@@ -52,9 +52,38 @@ const toggles = {
 function reaches(s, cutoff) {
   return s.alpha == null ? s.observed === 1 : s.alpha >= cutoff
 }
-export function filterScreens(screens, options) {
+function searchText(s) {
+  return [s.id, '#' + s.id, s.repo, s.source, s.title, s.view, s.topic, s.route]
+    .join(' ')
+    .toLowerCase()
+}
+// The workspace replaces the screens array when it rebuilds the rows.
+// Keep only a few recent result lists for typing and backspacing.
+const searches = new WeakMap()
+export function filterScreens(screens, { query = '', ...options }) {
+  const q = query.trim().toLowerCase()
+  if (!q) {
+    searches.delete(screens)
+    return selectScreens(screens, options, q)
+  }
+
+  const key = JSON.stringify(options)
+  const previous = searches.get(screens)
+  const recent = previous?.key === key ? previous.recent : []
+  const hit = recent.find((entry) => entry.q === q)
+  if (hit) return hit.rows
+
+  // A longer substring can only narrow the earlier matches. Filtering the
+  // already sorted rows preserves their order, including ties.
+  const prior = recent.find((entry) => q.includes(entry.q))
+  const rows = prior
+    ? prior.rows.filter((s) => searchText(s).includes(q))
+    : selectScreens(screens, options, q)
+  searches.set(screens, { key, recent: [{ q, rows }, ...recent.slice(0, 3)] })
+  return rows
+}
+function selectScreens(screens, options, q) {
   const {
-    query = '',
     kind,
     status = 'All statuses',
     batch,
@@ -66,7 +95,6 @@ export function filterScreens(screens, options) {
     alpha667,
     alpha800,
   } = options
-  const q = query.trim().toLowerCase()
   return screens
     .filter(
       (s) =>
@@ -79,20 +107,7 @@ export function filterScreens(screens, options) {
         (!low || (s.observed != null && s.observed < 0.5)) &&
         (!alpha667 || reaches(s, 0.667)) &&
         (!alpha800 || reaches(s, 0.8)) &&
-        (!q ||
-          [
-            s.id,
-            '#' + s.id,
-            s.repo,
-            s.source,
-            s.title,
-            s.view,
-            s.topic,
-            s.route,
-          ]
-            .join(' ')
-            .toLowerCase()
-            .includes(q)),
+        (!q || searchText(s).includes(q)),
     )
     .sort((a, b) => {
       const x = a[sort],
@@ -123,7 +138,7 @@ function statusOf(s) {
                   : 'Pending'
 }
 export default function Screens({
-  index: q,
+  index,
   setIndex,
   rows,
   state,
@@ -144,16 +159,22 @@ export default function Screens({
       const name = s.route?.match(/\[v1 ([^/ ]+)\//)?.[1]
       options.set(s.batch, name || 'Legacy import')
     }
-    return [...options].sort(([a], [b]) => b - a)
+    return [...options]
+      .sort(([a], [b]) => b - a)
+      .map(([id, name]) => (
+        <option key={id} value={id}>
+          {stamp(id)} · {name ?? 'Legacy import'}
+        </option>
+      ))
   }, [screens, state.batches])
-  const { id, ...filtersAndSort } = q
+  const { id, grid, filters: q } = index
   const cursor = Math.max(
     0,
     rows.findIndex((s) => s.id === id),
   )
   const screen = rows[cursor]
   const { data, error } = useData(
-    screen && 'screen?id=' + screen.id,
+    screen && 'screen?id=' + screen.id + '&compact=1',
     JSON.stringify(screen),
   )
   const units = useMemo(() => evidence(data?.report), [data])
@@ -184,12 +205,15 @@ export default function Screens({
           ? '/vote-' + selected.number
           : '')
     : ''
+  const reset = () => setIndex({ filters: {} })
   const update = (patch) => {
-    setIndex({ ...q, id: null, ...patch })
+    setIndex({ grid, filters: { ...q, ...patch } })
     selectRegion(0)
   }
   const choose = (i) => {
-    if (rows[i]) update({ id: rows[i].id })
+    if (!rows[i]) return
+    setIndex({ ...index, id: rows[i].id })
+    selectRegion(0)
   }
   const changeTab = (n) => {
     switchTab(n)
@@ -246,8 +270,8 @@ export default function Screens({
                 key={k}
                 name={k}
                 label={i ? 'Grid view' : 'List view'}
-                aria-pressed={!!q.grid === !!i}
-                onClick={() => setIndex({ ...q, grid: !!i })}
+                aria-pressed={!!grid === !!i}
+                onClick={() => setIndex({ ...index, grid: !!i })}
               />
             ))}
           </div>
@@ -285,11 +309,7 @@ export default function Screens({
             onChange={(e) => update({ batch: e.target.value })}
           >
             <option value="">All batches</option>
-            {batchOptions.map(([id, name]) => (
-              <option key={id} value={id}>
-                {stamp(id)} · {name ?? 'Legacy import'}
-              </option>
-            ))}
+            {batchOptions}
           </select>
           <Tool
             name="SlidersHorizontal"
@@ -316,7 +336,7 @@ export default function Screens({
             <button onClick={() => update({ sort: 'gaps', asc: false })}>
               Most proposals
             </button>
-            <button onClick={() => setIndex({})}>Reset</button>
+            <button onClick={reset}>Reset</button>
           </div>
         )}
         {!rows.length ? (
@@ -324,7 +344,7 @@ export default function Screens({
             {screens.length ? (
               <>
                 No matching screens
-                <button onClick={() => setIndex({})}>Clear filters</button>
+                <button onClick={reset}>Clear filters</button>
               </>
             ) : (
               <>
@@ -335,16 +355,16 @@ export default function Screens({
           </div>
         ) : (
           <VirtualList
-            key={q.grid ? 'grid' : 'list'}
+            key={grid ? 'grid' : 'list'}
             className="listing"
             items={rows}
             index={cursor}
-            resetKey={JSON.stringify(filtersAndSort)}
-            grid={q.grid}
-            bodyClass={q.grid ? 'tileList' : 'rowList'}
+            resetKey={JSON.stringify(q)}
+            grid={grid}
+            bodyClass={grid ? 'tileList' : 'rowList'}
             unit="screen"
             header={
-              !q.grid && (
+              !grid && (
                 <div className="screenRow sortRow">
                   {Object.entries(cols).map(([k, v]) => (
                     <button
@@ -369,7 +389,7 @@ export default function Screens({
             {(s, i) => (
               <button
                 key={s.id}
-                className={q.grid ? 'tile' : 'screenRow'}
+                className={grid ? 'tile' : 'screenRow'}
                 aria-pressed={screen.id === s.id}
                 onClick={(e) => {
                   choose(i)
@@ -381,11 +401,11 @@ export default function Screens({
               >
                 <span className="mono">{s.id}</span>
                 <span className="sourceCell flex">
-                  <Snapshot loading="lazy" src={shot(s, q.grid ? 480 : 112)} />
+                  <Snapshot loading="lazy" src={shot(s, grid ? 480 : 112)} />
                   <strong dir="auto">{s.source}</strong>
                 </span>
                 <span dir="auto">{s.view}</span>
-                {!q.grid && (
+                {!grid && (
                   <>
                     <span className="mono">{s.labels ?? '—'}</span>
                     <span className="mono">{s.unknown ?? '—'}</span>
@@ -408,7 +428,7 @@ export default function Screens({
                     </>
                   )}
                 </span>
-                {!q.grid && (
+                {!grid && (
                   <span className="mono">{s.alpha?.toFixed(3) ?? '—'}</span>
                 )}
               </button>
@@ -549,7 +569,7 @@ export default function Screens({
                           Review {r.id} · {stamp(r.created)}
                         </strong>
                         <br />
-                        {r.note || count(r.labels.length, 'region')}
+                        {r.note || count(r.labelCount ?? r.labels.length, 'region')}
                       </p>
                     ))}
                     {data.assisted.map((r) => (

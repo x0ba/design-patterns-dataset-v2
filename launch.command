@@ -26,7 +26,7 @@ done
 export PATH
 node -e 'require("node:sqlite")'
 [ -x node_modules/.bin/next ] || npm ci
-npm run build
+npm run prestart
 if command -v docker >/dev/null 2>&1; then
   docker build -t atlas-capture runner
 else

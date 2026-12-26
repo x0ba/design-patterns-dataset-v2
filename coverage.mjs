@@ -62,19 +62,24 @@ function shares(a, b) {
 // Recognizable controls in a saved snapshot. A native input behind a custom
 // control counts once, using whichever element has the drawn bounds.
 export function controls(snapshot) {
-  const rows = snapshot
-    .filter(([, , , [a, b, c, d]]) => c - a >= 4 && d - b >= 4)
-    .map((row) => ({
-      node: row[0],
-      parent: row[1],
-      tag: row[2],
-      box: row[3],
-      text: row[4],
-      attrs: row[5],
-      kinds: kinds(row),
-      mask: mask(polygon(row[3])),
-    }))
-    .filter((c) => c.kinds.length)
+  const rows = []
+  for (const row of snapshot) {
+    const [node, parent, tag, box, text, attrs] = row
+    const [a, b, c, d] = box
+    if (!(c - a >= 4 && d - b >= 4)) continue
+    const roles = kinds(row)
+    if (!roles.length) continue
+    rows.push({
+      node,
+      parent,
+      tag,
+      box,
+      text,
+      attrs,
+      kinds: roles,
+      mask: mask(polygon(box)),
+    })
+  }
   const drawn = rows.filter(
     (c) => !c.attrs.proxy && toggles.includes(c.kinds[0]),
   )
@@ -142,29 +147,35 @@ export function resolve(answer, missing, labels, place) {
   if (!answer || typeof answer !== 'object' || Array.isArray(answer))
     throw Error('Expected an object of control decisions')
   const nodes = new Map(missing.map((c) => [c.node, c])),
-    added = [],
+    result = labels.slice(),
     decisions = []
+  // Placed polygons are stable for this pass. Share masks across position
+  // checks and duplicate comparisons without changing the labels.
+  const masks = new Map()
+  function regionMask({ p }) {
+    if (!masks.has(p)) masks.set(p, mask(p))
+    return masks.get(p)
+  }
   for (const node of Object.keys(answer))
     if (!nodes.has(node)) throw Error('Unknown control ' + node)
   for (const c of missing) {
     const a = answer[c.node],
       target = mask(polygon(c.box))
-    const touches = (l) => overlap(mask(l.p), target) > 0
+    const touches = (l) => overlap(regionMask(l), target) > 0
     const decision = { node: c.node, missing: c.missing }
     if (Array.isArray(a?.add) && a.add.length) {
       const regions = place(a.add)
       if (!regions.every(touches))
         throw Error('Invalid position for control ' + c.node)
       for (const l of regions) {
-        const same = labels
-          .concat(added)
-          .some(
-            (o) =>
-              o.id === l.id &&
-              o.gap?.[0] === l.gap?.[0] &&
-              overlap(mask(o.p), mask(l.p)) >= 0.9,
-          )
-        if (!same) added.push(l)
+        const candidate = regionMask(l)
+        const same = result.some(
+          (o) =>
+            o.id === l.id &&
+            o.gap?.[0] === l.gap?.[0] &&
+            overlap(regionMask(o), candidate) >= 0.9,
+        )
+        if (!same) result.push(l)
       }
       decision.added = regions.map((l) => l.gap?.[0] || l.id)
     } else if (typeof a?.covered === 'string') {
@@ -177,7 +188,7 @@ export function resolve(answer, missing, labels, place) {
     else throw Error('Unresolved control ' + c.node)
     decisions.push(decision)
   }
-  return { labels: labels.concat(added), decisions }
+  return { labels: result, decisions }
 }
 
 // Name the pass to run next, using what earlier passes already saved.

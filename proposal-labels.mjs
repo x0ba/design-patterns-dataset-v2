@@ -1,29 +1,8 @@
 import { mask, overlap } from './agreement.mjs'
 
-// Integer boxes cover exactly the same pixels as the scanline masks. Only
-// rasterize a region when a comparison actually involves a general polygon.
-function rectangle(p) {
-  if (p.length !== 4) return
-  const [[x, y], [r, y2], [r2, b], [x2, b2]] = p
-  if (
-    x === x2 &&
-    y === y2 &&
-    r === r2 &&
-    b === b2 &&
-    x < r &&
-    y < b &&
-    [x, y, r, b].every(Number.isSafeInteger)
-  )
-    return { x, y, r, b, area: (r - x) * (b - y) }
-}
-function similarity(a, b) {
-  const u = a.box,
-    v = b.box
-  if (!u || !v) return overlap((a.mask ??= mask(a.p)), (b.mask ??= mask(b.p)))
-  const hit =
-    Math.max(0, Math.min(u.r, v.r) - Math.max(u.x, v.x)) *
-    Math.max(0, Math.min(u.b, v.b) - Math.max(u.y, v.y))
-  return hit / (u.area + v.area - hit)
+// A standalone report may never need a spatial comparison.
+function reportMask(report) {
+  return (report.shape ??= mask(report.p))
 }
 
 // Reconcile independent reports of one instance with the same spatial rule
@@ -31,8 +10,7 @@ function similarity(a, b) {
 function instances(rows) {
   const groups = []
   for (const r of rows) {
-    const p = JSON.parse(r.region)
-    const shape = { p, box: rectangle(p) }
+    const report = { ...r, p: JSON.parse(r.region), shape: null }
     let best = 0.5,
       group
     for (const candidate of groups) {
@@ -41,8 +19,9 @@ function instances(rows) {
         candidate.some((v) => v.rater === r.rater)
       )
         continue
+      const shape = reportMask(report)
       const score = Math.min(
-        ...candidate.map((v) => similarity(shape, v.shape)),
+        ...candidate.map((v) => overlap(shape, reportMask(v))),
       )
       if (score >= best) {
         best = score
@@ -50,7 +29,7 @@ function instances(rows) {
       }
     }
     if (!group) groups.push((group = []))
-    group.push({ ...r, p, shape })
+    group.push(report)
   }
   return groups
 }
@@ -71,8 +50,8 @@ export function applyCodings(labels, rows, revision = 0) {
       if (used.has(i) || (l.id !== '?' && l.id !== id)) continue
       for (const r of group) {
         if (l.gap && l.gap[0] !== r.name) continue
-        const shape = (shapes[i] ??= { p: l.p, box: rectangle(l.p) })
-        const score = similarity(shape, r.shape)
+        const shape = (shapes[i] ??= mask(l.p))
+        const score = overlap(shape, reportMask(r))
         if (score >= best) {
           index = i
           best = score

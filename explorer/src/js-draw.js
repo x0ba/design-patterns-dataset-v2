@@ -90,9 +90,18 @@
     for (const img of el.querySelectorAll('img[data-crop]:not([data-filled])')) {
       img.dataset.filled = '';
       const s = A.D.screens[+img.dataset.crop];
-      A.setImg(img, s, 'm', prio);
-      if (img.dataset.size === 'l') {
-        A.img(s, 'l', prio - 1).then((u) => { if (img.isConnected) img.src = u; }, () => {});
+      const sizes = img.dataset.size === 'l' ? ['m', 'l'] : ['m'];
+      for (const size of sizes) {
+        if (size === 'm' && img.src) continue;
+        A.img(s, size, size === 'm' ? prio : prio - 1).then((u) => {
+          if (img.isConnected && (size === 'l' || !img.src)) img.src = u;
+        }, () => {
+          // Let the next A.watch (Show more) retry the requested size near
+          // the viewport. Keep any preview and never loop on a broken URL.
+          if (size !== img.dataset.size) return;
+          delete img.dataset.filled;
+          delete el.dataset.w;
+        });
       }
     }
   };
@@ -147,28 +156,74 @@
     while (stack.length) { const k = stack.pop(); out.push(k); stack.push(...regions[k].kids); }
     return out;
   };
+  // Can the remaining siblings take distinct roots? Allow earlier siblings
+  // to move to another candidate. This is only a rejection test: deep
+  // subtrees can overlap, and fit must still pick the first mapping in order.
+  function canAssign(regions, kids, r, used) {
+    let all;
+    const choices = [];
+    for (const q of kids) {
+      const pool = q.deep ? (all ??= descendants(regions, r)) : r.kids;
+      const candidates = pool.filter((c) => !used.has(c) &&
+        (q.e === A.ANY || regions[c].e === q.e) &&
+        (!q.kids.length || canAssign(regions, q.kids, regions[c], used)));
+      if (!candidates.length) return false;
+      choices.push(candidates);
+    }
+    const owner = new Map();
+    const place = (i, seen) => {
+      for (const c of choices[i]) {
+        if (!owner.has(c)) {
+          owner.set(c, i);
+          return true;
+        }
+      }
+      for (const c of choices[i]) {
+        if (seen.has(c)) continue;
+        seen.add(c);
+        if (place(owner.get(c), seen)) {
+          owner.set(c, i);
+          return true;
+        }
+      }
+      return false;
+    };
+    return choices.every((_, i) => place(i, new Set()));
+  }
   // the first full mapping of q rooted at region r, or null
   function fit(regions, q, r, used) {
     if (q.e !== A.ANY && r.e !== q.e) return null;
+    if (q.kids.length > r.kids.length && (!r.kids.length || !q.kids.some((k) => k.deep))) return null;
     const got = [r.k];
     used.add(r.k);
-    const assign = (i) => {
+    let all, retry = false;
+    const assign = (i, tried) => {
       if (i === q.kids.length) return true;
+      // On the second pass, skip impossible suffixes. For overlapping deep
+      // matches, different permutations can leave the same regions available.
+      if (tried) {
+        const key = i + ':' + got.slice().sort().join(',');
+        if (tried.has(key)) return false;
+        tried.add(key);
+        if (!canAssign(regions, q.kids.slice(i), r, used)) return false;
+      }
       const kq = q.kids[i];
-      const pool = kq.deep ? descendants(regions, r) : r.kids;
+      const pool = kq.deep ? (all ??= descendants(regions, r)) : r.kids;
       for (const c of pool) {
         if (used.has(c)) continue;
         const m = fit(regions, kq, regions[c], used);
         if (m) {
           got.push(...m);
-          if (assign(i + 1)) return true;
+          if (assign(i + 1, tried)) return true;
           for (const x of m) used.delete(x);
           got.length -= m.length;
+          if (!tried) { retry = true; return false; }
         }
       }
       return false;
     };
-    if (assign(0)) return got;
+    // Try the first fit for each child before paying for backtracking.
+    if (assign(0) || (retry && assign(0, new Set()))) return got;
     used.delete(r.k);
     return null;
   }

@@ -73,16 +73,25 @@
     const key = { 'most-often': (x) => -x.r[1], 'most-screens': (x) => -x.r[2], largest: (x) => -A.qSize(x.q) * 1000 - x.r[1] }[T.order];
     return rows.sort((a, b) => key(a) - key(b));
   }
-  function repeats(el) {
+  function drawRepeats(list) {
     const rows = repRows();
+    A.counts('trees', { repeats: A.plural(rows.length, 'repeated subtree') });
+    list.innerHTML = rows.map(({ r, i, q }) => `<li><button data-act="tr-rep" data-r="${i}">${A.miniTree(q)}<span class="rc"><b>${r[1]}</b><span class="faint">on ${r[2]}</span></span></button></li>`).join('') || '<li class="empty pad">No repeated subtree has that entry.</li>';
+    return rows;
+  }
+  function repeats(el) {
+    const list = el.querySelector('.reps');
+    const rows = A.drawIfChanged(list, [D.trees.rep, D.book, D.core, T.search, T.order], drawRepeats);
     const cur = D.trees.rep[T.repeat] ? T.repeat : rows[0]?.i ?? 0;
     const r = D.trees.rep[cur];
-    A.counts('trees', { repeats: A.plural(rows.length, 'repeated subtree') });
-    el.querySelector('.reps').innerHTML = rows.map(({ r, i, q }) => `<li${i === cur ? ' aria-current="true"' : ''}><button data-act="tr-rep" data-r="${i}">${A.miniTree(q)}<span class="rc"><b>${r[1]}</b><span class="faint">on ${r[2]}</span></span></button></li>`).join('') || '<li class="empty pad">No repeated subtree has that entry.</li>';
-    A.reveal(el.querySelector('.replist'), el.querySelector('.reps [aria-current]'));
+    A.selectRow(list, rows.findIndex(({ i }) => i === cur));
     T.repeat = cur;
     const box = el.querySelector('.repdetail');
-    if (r && box.dataset.r !== String(cur)) { box.dataset.r = cur; repDetail(box, r, cur); }
+    A.drawIfChanged(box, [cur, r, D.trees, D.labels, D.book, D.core], () => {
+      if (!r) { delete box.dataset.r; box.replaceChildren(); return; }
+      box.dataset.r = cur;
+      repDetail(box, r, cur);
+    });
   }
   function repDetail(box, r, i) {
     const q = A.q(r[3]);
@@ -119,13 +128,44 @@
       ${q.kids.length ? `<ol>${q.kids.map((k, i) => editor(k, path + (path ? '.' : '') + i)).join('')}</ol>` : ''}</li>`;
   }
   const at = (q, path) => (path ? path.split('.').reduce((n, i) => n.kids[+i], q) : q);
+  // Each row has a full codebook. Reuse it while the child counts at every
+  // path match, falling back to editor() for structural edits or unknown entries.
+  function updateEditor(item, q) {
+    const row = item.firstElementChild;
+    const kids = row?.nextElementSibling?.children || [];
+    const menu = row?.querySelector('select');
+    if (!menu || kids.length !== q.kids.length || !Number.isInteger(q.e)) return false;
+
+    // Restoring a query changes the value. Native input already changed it,
+    // but the selected attribute and level still describe the previous entry.
+    if (menu.value !== String(q.e)) menu.value = q.e;
+    const option = menu.selectedOptions[0];
+    if (!option) return false;
+    if (!option.defaultSelected) {
+      menu.querySelector('[selected]')?.removeAttribute('selected');
+      option.defaultSelected = true;
+      row.querySelector('.lv').dataset.l = A.entryLevel(q.e);
+    }
+    for (const b of row.querySelectorAll('[data-act="tr-qdeep"]')) {
+      const on = String(+b.dataset.k === +q.deep);
+      if (b.getAttribute('aria-pressed') !== on) b.setAttribute('aria-pressed', on);
+    }
+    return q.kids.every((kid, i) => updateEditor(kids[i], kid));
+  }
   function find(el) {
     const q = Q;
     const res = A.searchAll(q, { partial: T['near-misses'] });
     const full = res.hits.filter((h) => h.full);
     const near = res.hits.filter((h) => !h.full);
     const ref = JSON.stringify(A.qArr(q));
-    el.querySelector('.qtree').innerHTML = editor(q);
+    // Store the inputs on the rendered root so clearing the transient list invalidates them.
+    const tree = el.querySelector('.qtree');
+    const item = tree.firstElementChild;
+    const prev = item?._editor;
+    if (!prev || prev.book !== D.book || (prev.ref !== ref && !updateEditor(item, q))) {
+      tree.innerHTML = editor(q);
+    }
+    tree.firstElementChild._editor = { ref, book: D.book };
     el.querySelector('.d-qacts').innerHTML = `${A.starBtn('search', ref, A.qName(q))}${T.from ? `<button class="btn quiet" data-act="tr-from">${A.icon('back')}Back to the screen it came from</button>` : ''}`;
     el.querySelector('.d-found').innerHTML = `<b>${res.screens ? `Found ${A.n(res.occurrences)} times on ${A.plural(res.screens, 'screen')}` : 'No screen has this exact shape'}</b>${near.length ? ` · ${A.plural(near.length, 'near miss', 'near misses')}` : ''}`;
     const box = el.querySelector('.fres');
@@ -314,7 +354,19 @@
     at(Q, parts.join('.')).kids.splice(i, 1);
     setQ(Q);
   };
-  A.act['tr-fmore'] = () => { foundN += 120; paint(); };
+  A.act['tr-fmore'] = (btn) => {
+    const box = btn.parentElement;
+    const grid = btn.previousElementSibling;
+    const full = A.lastHits.filter((h) => h.full);
+    const start = foundN;
+    foundN += 120;
+    grid.insertAdjacentHTML('beforeend', full.slice(start, foundN).map(tileFor).join(''));
+    if (document.activeElement === btn) grid.children[start].focus({ preventScroll: true });
+    if (foundN >= full.length) btn.remove();
+    // Rewatch unsuccessful loads in both grids. Pending requests share the image queue.
+    for (const img of box.querySelectorAll('img[data-want]:not([data-ok])')) delete img.closest('.tile').dataset.w;
+    A.watch(box);
+  };
   A.act['tr-from'] = () => A.openRef('region', T.from);
   const side = (el, id) => A.set({ [el.dataset.side === 'a' ? 'left' : 'right']: id });
   A.act['tr-cclear'] = (el) => side(el, null);

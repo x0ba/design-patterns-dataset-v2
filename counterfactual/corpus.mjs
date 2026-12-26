@@ -1,10 +1,13 @@
 import { all, one, db, book, get, hash, json, retainedLabels } from '../db.mjs'
 import { masi } from '../agreement.mjs'
+import { summarize } from './summary.mjs'
 
 db.exec(`create table if not exists cf_replays(screen integer primary key,sha text,image text,detail text,created int);
 create table if not exists cf_runs(id integer primary key,screen int,parent int,spec text,phase text,record text,updated int);
 create index if not exists cf_screen on cf_runs(screen,id);
-create table if not exists cf_events(id integer primary key,created int,screen int,branch int,kind text,detail text);`)
+create table if not exists cf_events(id integer primary key,created int,screen int,branch int,kind text,detail text);
+create index if not exists cf_reviews on cf_events(branch) where kind='review';
+create index if not exists cf_matrices on cf_events(screen) where kind='matrix';`)
 
 export function check(ok, msg) {
   if (!ok) throw Error(msg)
@@ -62,11 +65,49 @@ function labelVotes(s, report) {
   return s
 }
 export function withVotes(s) {
-  const { report } = one('select report from screens where id=?', s.id)
-  return labelVotes(
-    { ...s, labels: s.labels.map((l) => ({ ...l })) },
-    JSON.parse(report),
+  const report = JSON.parse(
+    one('select report from screens where id=?', s.id).report,
   )
+  return labelVotes(
+    { ...s, rated: !!report, labels: s.labels.map((l) => ({ ...l })) },
+    report,
+  )
+}
+const revisionFields = `(select id from reviews where screen=s.id order by id desc limit 1) review,
+ (select version from reviews where screen=s.id order by id desc limit 1) reviewedBook,
+ (select id from assisted where screen=s.id order by id desc limit 1) assist,
+ (select version from assisted where screen=s.id order by id desc limit 1) assistedBook`
+function setRevision(s, labels, current, latest) {
+  s.origin =
+    current && s.review
+      ? 'review/' + s.review
+      : current && s.assist
+        ? 'assisted/' + s.assist
+        : 'consensus'
+  s.frozen = s.version
+  s.version =
+    (current && (s.review ? s.reviewedBook : s.assistedBook)) ||
+    s.version ||
+    latest
+  s.revision = hash(json([s.image, s.origin, s.version, labels]))
+}
+const instance = (s, index) => s.revision + '/' + index
+export function regions(screen) {
+  check(Number.isInteger(screen), 'Unknown eligible screen')
+  const [row] = retainedLabels(false, screen)
+  check(row, 'Unknown eligible screen')
+  const s = one(
+    `select s.image,s.version,${revisionFields} from screens s where s.id=?`,
+    screen,
+  )
+  const labels = JSON.parse(row.labels)
+  setRevision(s, labels, true, get('version'))
+  return labels.map(({ id, attrs }, index) => ({
+    index,
+    instance: instance(s, index),
+    id,
+    attrs,
+  }))
 }
 export function corpus(current = false, index) {
   const active =
@@ -83,10 +124,7 @@ export function corpus(current = false, index) {
   const screens =
     all(`select s.id,s.repo,r.sha,r.license,s.image,s.title,s.route,s.version,${index ? 's.report is not null' : 's.report'} report,q.score,
  (select setup from screen_setups where screen=s.id) setup,
- (select id from reviews where screen=s.id order by id desc limit 1) review,
- (select version from reviews where screen=s.id order by id desc limit 1) reviewedBook,
- (select id from assisted where screen=s.id order by id desc limit 1) assist,
- (select version from assisted where screen=s.id order by id desc limit 1) assistedBook,
+ ${revisionFields},
  (select detail from cf_replays where screen=s.id and sha=r.sha and image=s.image) replay
  from eligible_screens s join repos r on r.name=s.repo left join quality q on q.screen=s.id
  where s.repo not in (select repo from excluded) order by s.id`)
@@ -95,19 +133,8 @@ export function corpus(current = false, index) {
     s.rated = index ? !!s.report : !!report
     delete s.report
     s.replay = JSON.parse(s.replay)
-    s.origin =
-      current && s.review
-        ? 'review/' + s.review
-        : current && s.assist
-          ? 'assisted/' + s.assist
-          : 'consensus'
-    s.frozen = s.version
-    s.version =
-      (current && (s.review ? s.reviewedBook : s.assistedBook)) ||
-      s.version ||
-      latest
     const labels = active?.get(s.id) ?? report?.consensus ?? []
-    s.revision = hash(json([s.image, s.origin, s.version, labels]))
+    setRevision(s, labels, current, latest)
     s.labels = labels.map((l, i) => {
       const original = entries(s.version).get(l.id)
       const entry = original || (current ? entries(latest).get(l.id) : null)
@@ -115,7 +142,7 @@ export function corpus(current = false, index) {
       return {
         ...l,
         index: i,
-        instance: s.revision + '/' + i,
+        instance: instance(s, i),
         version,
         entry,
         box: bounds(l.p),
@@ -187,9 +214,14 @@ export function profile(id, key, value) {
           : 'medium',
   }
 }
+function choiceRows(rows, key, value) {
+  return rows.filter(({ l }) => l.attrs[key]?.includes(value))
+}
+function repositoryCount(rows) {
+  return new Set(rows.map((r) => repository(r.s.repo))).size
+}
 function stats(rows, key) {
-  const screens = new Set(rows.map((r) => r.s.id)),
-    repos = new Set(rows.map((r) => repository(r.s.repo)))
+  const screens = new Set(rows.map((r) => r.s.id))
   const fractions = rows
     .filter((r) => r.l.votes.length)
     .map(
@@ -198,7 +230,7 @@ function stats(rows, key) {
   return {
     regions: rows.length,
     screens: screens.size,
-    repositories: repos.size,
+    repositories: repositoryCount(rows),
     pinned: new Set(rows.filter((r) => r.s.sha).map((r) => r.s.id)).size,
     replayed: new Set(rows.filter((r) => r.s.replay?.match).map((r) => r.s.id))
       .size,
@@ -208,6 +240,76 @@ function stats(rows, key) {
     unanimous: fractions.filter((n) => n === 1).length,
   }
 }
+function opportunities(latest, entries, dimensions) {
+  const result = []
+  for (const {
+    version,
+    entry_id,
+    dimension_key,
+    sel,
+    regions,
+    choices,
+  } of dimensions) {
+    if (
+      version !== latest ||
+      regions < 5 ||
+      !choices.some((c) => c.repositories)
+    )
+      continue
+    const entry = entries.get(entry_id)
+    for (const { value, repositories } of choices)
+      if (repositories < 3)
+        result.push({
+          version,
+          entry_id,
+          entry_level: entry.level,
+          dimension_key,
+          sel,
+          target: value,
+          repositories,
+          entry_regions: regions,
+          terms: [entry.name + ' ' + value, entry_id],
+        })
+  }
+  return result.sort(
+    (a, b) =>
+      a.repositories - b.repositories || b.entry_regions - a.entry_regions,
+  )
+}
+// Planning needs only the latest book's consensus, without votes or pair rankings.
+export function collectionOpportunities() {
+  const version = get('version')
+  const entries = new Map(book(version).map((e) => [e.id, e]))
+  const screens = all(
+    `select s.repo, json_extract(s.report,'$.consensus') labels
+     from eligible_screens s join repos r on r.name=s.repo
+     where s.repo not in (select repo from excluded) and s.report is not null
+       and (s.version=? or s.version is null or s.version='')
+     order by s.id`,
+    version,
+  )
+  const regions = screens.flatMap((s) =>
+    (JSON.parse(s.labels) ?? []).map((l) => ({ l, s })),
+  )
+  const by = Map.groupBy(regions, ({ l }) => l.id)
+  const dimensions = []
+  for (const entry of entries.values()) {
+    const rows = by.get(entry.id) || []
+    for (const { key, values, sel } of entry.dims)
+      dimensions.push({
+        version,
+        entry_id: entry.id,
+        dimension_key: key,
+        sel,
+        regions: rows.length,
+        choices: values.map((value) => ({
+          value,
+          repositories: repositoryCount(choiceRows(rows, key, value)),
+        })),
+      })
+  }
+  return opportunities(version, entries, dimensions)
+}
 export function audit() {
   const { screens, books } = corpus()
   const latest = get('version')
@@ -216,8 +318,7 @@ export function audit() {
   const regions = screens.flatMap((s) => s.labels.map((l) => ({ l, s })))
   const by = Map.groupBy(regions, ({ l, s }) => s.version + '/' + l.id)
   const dimensions = [],
-    ranked = [],
-    opportunities = []
+    ranked = []
   for (const [version, entries] of books)
     for (const entry of entries.values()) {
       const rows = by.get(version + '/' + entry.id) || []
@@ -232,7 +333,7 @@ export function audit() {
         const missing = rows.filter(({ l }) => !l.attrs[key]?.length).length
         const missingness = rows.length ? missing / rows.length : null
         const choices = values.map((value) => {
-          const group = rows.filter(({ l }) => l.attrs[key]?.includes(value))
+          const group = choiceRows(rows, key, value)
           const combinations = new Map()
           for (const { l } of group)
             for (const [k, vs] of Object.entries(l.attrs))
@@ -261,19 +362,6 @@ export function audit() {
           choices,
         })
         for (const target of choices) {
-          if (
-            version === latest &&
-            rows.length >= 5 &&
-            observed.length &&
-            target.repositories < 3
-          )
-            opportunities.push({
-              ...base,
-              target: target.value,
-              repositories: target.repositories,
-              entry_regions: rows.length,
-              terms: [entry.name + ' ' + target.value, entry.id],
-            })
           for (const from of observed) {
             if (from === target) continue
             const score =
@@ -320,29 +408,9 @@ export function audit() {
       }
     }
   return {
-    summary: {
-      captured: one('select count(*) n from screens').n,
-      eligible: screens.length,
-      rated: screens.filter((s) => s.rated).length,
-      repositories: new Set(screens.filter((s) => s.rated).map((s) => s.repo))
-        .size,
-      regions: regions.length,
-      recognized: regions.filter((r) => r.l.entry).length,
-      unclassified: regions.filter((r) => !r.l.entry).length,
-      entries: books.get(latest).size,
-      observedEntries: new Set(
-        regions.filter((r) => r.l.entry).map((r) => r.l.id),
-      ).size,
-      dimensions: dimensions.length,
-      observedDimensions: dimensions.filter((d) => d.observed.length).length,
-      values: dimensions.reduce((a, d) => a + d.choices.length, 0),
-      observedValues: dimensions.reduce((a, d) => a + d.observed.length, 0),
-    },
+    summary: summarize(screens, regions, books.get(latest), dimensions),
     dimensions,
     ranked: ranked.sort((a, b) => b.score - a.score),
-    opportunities: opportunities.sort(
-      (a, b) =>
-        a.repositories - b.repositories || b.entry_regions - a.entry_regions,
-    ),
+    opportunities: opportunities(latest, books.get(latest), dimensions),
   }
 }

@@ -86,7 +86,8 @@ export default function Controls({
   state,
   back,
 }) {
-  const { s, counts } = data,
+  const { s } = data,
+    counts = parent?.counts ?? data.counts,
     dims = region.entry.dims,
     links = data.links[region.id] || {}
   const [matrix, setMatrix] = useState(false),

@@ -3,7 +3,7 @@ import Batch from '../Batch'
 import Feedback from '../Feedback'
 import Pipeline from '../Pipeline'
 import Agreement from '../Agreement'
-import Design from '../Design'
+import Design, { designPath } from '../Design'
 import Proposals from '../Proposals'
 import Head from 'next/head'
 import {
@@ -18,6 +18,8 @@ import {
   api,
   readState,
   clearData,
+  resetData,
+  labelsPath,
   canPreload,
   preload,
   Icon,
@@ -28,6 +30,7 @@ import Graphs from '../Graphs'
 import Screens, { filterScreens } from '../Screens'
 import Codebook from '../Codebook'
 import Editor from '../Editor'
+import { sameScreenInputs } from '../state.mjs'
 
 const sections = [
   ['screens', 'PanelsTopLeft'],
@@ -42,9 +45,9 @@ const sections = [
 function prepare(hash, requested) {
   const [route, id] = hash.split('/')
   const path = {
-    design: 'cf/design?id=' + (+id || 0),
+    design: designPath(id),
     screen: 'screen?id=' + Number(id),
-    codebook: 'labels?evidence=1&compact=1',
+    codebook: labelsPath,
     proposals: 'proposals',
     agreement: 'agreement',
     feedback: 'feedback',
@@ -189,13 +192,13 @@ export default function Workspace() {
     [dataset, setDataset] = useState(null),
     [error, setError] = useState(''),
     [reload, setReload] = useState(0)
-  const [index, setIndex] = useState({}),
+  const [index, setIndex] = useState({ filters: {} }),
     [book, setBook] = useState({})
   const dirty = useRef(false),
     current = useRef('screens'),
     [creating, create] = useState(false)
   const refresh = useCallback(() => {
-    clearData()
+    resetData()
     setReload((n) => n + 1)
   }, [])
   const [section, id, region, origin] = hash.split('/')
@@ -207,13 +210,13 @@ export default function Workspace() {
   const ready = !!dataset
   useEffect(() => {
     if (ready && section === 'screens' && id === 'batch' && +region)
-      setIndex({ batch: region, status: 'All statuses' })
+      setIndex({ filters: { batch: region, status: 'All statuses' } })
     if (
       ready &&
       section === 'screens' &&
       ['application', 'documentation', 'github'].includes(id)
     )
-      setIndex({ kind: id, status: 'All statuses' })
+      setIndex({ filters: { kind: id, status: 'All statuses' } })
   }, [ready, section, id, region])
 
   useEffect(() => {
@@ -269,15 +272,11 @@ export default function Workspace() {
           if (closed) return
           if (last.response !== response || last.reload !== reload) {
             if (last.state) clearData()
-            const screens =
-              last.state &&
-              (last.state === data ||
-                JSON.stringify(last.state.screens) ===
-                  JSON.stringify(data.screens))
-                ? last.screens
-                : data.screens.map((s) => sourceInfo(s, data.catalog || []))
+            const screens = sameScreenInputs(last.state, data)
+              ? last.screens
+              : data.screens.map((s) => sourceInfo(s, data.catalog || []))
             if (!last.state && screens.some((s) => s.done && !s.excluded))
-              setIndex({ status: 'Rated' })
+              setIndex({ filters: { status: 'Rated' } })
             const next = { state: data, response, entries, screens, reload }
             cache.current = next
             setDataset(next)
@@ -328,8 +327,8 @@ export default function Workspace() {
     }
   }, [!!dataset])
   const rows = useMemo(
-    () => (dataset ? filterScreens(dataset.screens, index) : []),
-    [dataset?.screens, index],
+    () => (dataset ? filterScreens(dataset.screens, index.filters) : []),
+    [dataset?.screens, index.filters],
   )
   const batch = () => create(true)
   const common = { ...dataset, index, setIndex, rows, batch, refresh }
