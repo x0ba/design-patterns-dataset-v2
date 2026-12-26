@@ -1,12 +1,16 @@
 import { mask, overlap } from './agreement.mjs'
 
+// A standalone report may never need a spatial comparison.
+function reportMask(report) {
+  return (report.shape ??= mask(report.p))
+}
+
 // Reconcile independent reports of one instance with the same spatial rule
 // used for agreement. Only combine reports of the same accepted concept.
 function instances(rows) {
   const groups = []
   for (const r of rows) {
-    const p = JSON.parse(r.region)
-    const shape = mask(p)
+    const report = { ...r, p: JSON.parse(r.region), shape: null }
     let best = 0.5,
       group
     for (const candidate of groups) {
@@ -15,14 +19,17 @@ function instances(rows) {
         candidate.some((v) => v.rater === r.rater)
       )
         continue
-      const score = Math.min(...candidate.map((v) => overlap(shape, v.shape)))
+      const shape = reportMask(report)
+      const score = Math.min(
+        ...candidate.map((v) => overlap(shape, reportMask(v))),
+      )
       if (score >= best) {
         best = score
         group = candidate
       }
     }
     if (!group) groups.push((group = []))
-    group.push({ ...r, p, shape })
+    group.push(report)
   }
   return groups
 }
@@ -44,7 +51,7 @@ export function applyCodings(labels, rows, revision = 0) {
       for (const r of group) {
         if (l.gap && l.gap[0] !== r.name) continue
         const shape = (shapes[i] ??= mask(l.p))
-        const score = overlap(shape, r.shape)
+        const score = overlap(shape, reportMask(r))
         if (score >= best) {
           index = i
           best = score
