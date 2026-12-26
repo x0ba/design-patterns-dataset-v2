@@ -780,6 +780,96 @@ test('quality checks gate ratings and handle mixed outcomes and retries', async 
   )
 })
 
+async function screenshot(file, width, headers = {}) {
+  const { sendShot } = await import('./responses.mjs')
+  const res = {
+    setHeader(key, value) {
+      this[key] = value
+    },
+    end(body) {
+      this.body = body
+    },
+  }
+  await sendShot({ headers }, res, file, width)
+  return res
+}
+
+test('screenshot previews share a resize only while the source and width match', async () => {
+  const { default: sharp } = await import('sharp')
+  const { rename, unlink, readFile } = await import('node:fs/promises')
+  const name = 'a'.repeat(64) + '.jpg'
+  const file = process.env.ATLAS_DATA + '/screens/' + name
+  const image = (background) =>
+    sharp({ create: { width: 640, height: 400, channels: 3, background } })
+  const shot = (width, headers) => screenshot(file, width, headers)
+
+  await image('red').jpeg().toFile(file)
+  const [first, concurrent] = await Promise.all([shot(112), shot(112)])
+  assert.equal(first.body, concurrent.body)
+  assert.equal(first.body, (await shot(112)).body)
+  assert.equal(first.ETag, `"${name}-112"`)
+  assert.equal(first['Cache-Control'], 'private, no-cache')
+  assert.equal((await sharp(first.body).metadata()).width, 112)
+  const large = await shot(480)
+  assert.equal((await sharp(large.body).metadata()).width, 480)
+  assert.deepEqual((await shot(0)).body, await readFile(file))
+
+  await image('blue').jpeg().toFile(file + '.new')
+  await rename(file + '.new', file)
+  assert.notDeepEqual((await shot(112)).body, first.body)
+  await unlink(file)
+  await assert.rejects(shot(112), /Input file is missing/)
+  const validated = await shot(112, { 'if-none-match': first.ETag })
+  assert.equal(validated.statusCode, 304)
+  assert.equal(validated.body, undefined)
+})
+
+test('screenshot previews retry failed resizes of an unchanged file', async (t) => {
+  const { default: sharp } = await import('sharp')
+  const { writeFile } = await import('node:fs/promises')
+  const file = process.env.ATLAS_DATA + '/screens/corrupt.jpg'
+  await writeFile(file, 'not a JPEG')
+  const resize = t.mock.method(sharp.prototype, 'resize')
+  await assert.rejects(screenshot(file, 112), /unsupported image format/)
+  await assert.rejects(screenshot(file, 112), /unsupported image format/)
+  assert.equal(resize.mock.callCount(), 2)
+})
+
+test('screenshot previews evict the oldest entry on the 129th insertion', async () => {
+  const { default: sharp } = await import('sharp')
+  const { copyFile } = await import('node:fs/promises')
+  const file = (i) => process.env.ATLAS_DATA + '/screens/preview-' + i + '.jpg'
+  await sharp({
+    create: { width: 112, height: 70, channels: 3, background: 'red' },
+  })
+    .jpeg()
+    .toFile(file(0))
+  async function add(i) {
+    await copyFile(file(0), file(i))
+    return screenshot(file(i), 112)
+  }
+  const first = await screenshot(file(0), 112)
+  await Promise.all(Array.from({ length: 127 }, (_, i) => add(i + 1)))
+  assert.equal((await screenshot(file(0), 112)).body, first.body)
+  const newest = await add(128)
+  assert.notEqual((await screenshot(file(0), 112)).body, first.body)
+  assert.equal((await screenshot(file(128), 112)).body, newest.body)
+})
+
+test('screenshot previews resize again when the JPEG exceeds 64 KiB', async (t) => {
+  const { default: sharp } = await import('sharp')
+  const file = process.env.ATLAS_DATA + '/screens/large.jpg'
+  const noise = { type: 'gaussian', mean: 128, sigma: 80 }
+  await sharp({ create: { width: 480, height: 480, channels: 3, noise } })
+    .jpeg({ quality: 95 })
+    .toFile(file)
+  const resize = t.mock.method(sharp.prototype, 'resize')
+  const first = await screenshot(file, 480)
+  assert.ok(first.body.length > 64 * 1024)
+  assert.deepEqual((await screenshot(file, 480)).body, first.body)
+  assert.equal(resize.mock.callCount(), 2)
+})
+
 test('server accepts forwarded loopback hosts and rejects non-loopback or mismatched origins', async () => {
   const { spawn } = await import('node:child_process')
   const { once } = await import('node:events')

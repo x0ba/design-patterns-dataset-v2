@@ -1,4 +1,4 @@
-import { readFile } from 'node:fs/promises'
+import { readFile, stat } from 'node:fs/promises'
 import { gzip } from 'node:zlib'
 import { promisify } from 'node:util'
 import { hash, json } from './db.mjs'
@@ -44,16 +44,42 @@ export async function sendFile(req, res, file, type, immutable = false) {
   return representation(bytes)(req, res)
 }
 
-// Screenshot URLs are content hashes. Revalidate access before reuse, without
-// reading or resizing the file a second time.
+async function resize(file, width) {
+  const { default: sharp } = await import('sharp')
+  return sharp(file).resize(width).jpeg({ quality: 78 }).toBuffer()
+}
+
+// Share work across authorized requests, including concurrent misses. Keep
+// at most 128 previews of up to 64 KiB each (8 MiB of completed JPEGs).
+const previews = new Map()
+async function preview(file, width) {
+  // The path is a content hash, but files can still be removed or replaced.
+  // Let Sharp report its usual error if we can't stat the source.
+  const source = await stat(file, { bigint: true }).catch(() => null)
+  if (!source?.isFile()) return resize(file, width)
+  const { dev, ino, size, mtimeNs, ctimeNs } = source
+  const key = `${file}:${width}:${dev}:${ino}:${size}:${mtimeNs}:${ctimeNs}`
+  if (previews.has(key)) return previews.get(key)
+
+  const pending = resize(file, width)
+  if (previews.size >= 128) previews.delete(previews.keys().next().value)
+  previews.set(key, pending)
+  let bytes
+  try {
+    bytes = await pending
+    return bytes
+  } finally {
+    if ((!bytes || bytes.length > 64 * 1024) && previews.get(key) === pending)
+      previews.delete(key)
+  }
+}
+
 export async function sendShot(req, res, file, width = 0) {
   const tag = `"${file.split('/').at(-1)}-${width}"`
   let bytes
   if (req.headers['if-none-match'] === tag) res.statusCode = 304
-  else if (width) {
-    const { default: sharp } = await import('sharp')
-    bytes = await sharp(file).resize(width).jpeg({ quality: 78 }).toBuffer()
-  } else bytes = await readFile(file)
+  else if (width) bytes = await preview(file, width)
+  else bytes = await readFile(file)
   res.setHeader('Content-Type', 'image/jpeg')
   res.setHeader('Cache-Control', 'private, no-cache')
   res.setHeader('ETag', tag)
