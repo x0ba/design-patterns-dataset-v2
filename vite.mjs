@@ -55,7 +55,8 @@ export async function build(lock, archive, flags, patches = []) {
               d.version +
               '.tgz'
         const filename = cache + hash(url)
-        const bytes = fs.existsSync(filename)
+        const hit = fs.existsSync(filename)
+        const bytes = hit
           ? fs.readFileSync(filename)
           : await cmd('curl', [
               '-fsS',
@@ -73,7 +74,7 @@ export async function build(lock, archive, flags, patches = []) {
           )
             throw Error('Integrity mismatch ' + key)
         }
-        fs.writeFileSync(filename, bytes)
+        if (!hit) fs.writeFileSync(filename, bytes)
         size += bytes.length
         if (size > 110000000) throw Error('Dependency bundle too large')
         files[key] = bytes
