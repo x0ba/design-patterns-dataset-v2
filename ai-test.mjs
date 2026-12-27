@@ -11,7 +11,10 @@ import { policy } from './resilience.mjs'
 
 const root = fs.mkdtempSync(tmpdir() + '/atlas-ai-test-')
 process.env.ATLAS_DATA = root
-process.env.PATH = root + ':' + process.env.PATH
+// Keep the stand-ins out of the data folder, where the worker makes its own claude directory.
+const bin = root + '/bin'
+fs.mkdirSync(bin)
+process.env.PATH = bin + ':' + process.env.PATH
 const { one, run, db, json, job, set } = await import('./db.mjs')
 const { models, chooseModel, requester, authStatus } = await import('./ai.mjs')
 const [claude, codex, sol] = models
@@ -20,12 +23,12 @@ test.after(() => {
   fs.rmSync(root, { recursive: true, force: true })
 })
 fs.writeFileSync(
-  root + '/claude',
+  bin + '/claude',
   '#!/bin/sh\ntouch "$ATLAS_DATA/wrong-provider"\nexit 1\n',
   { mode: 0o755 },
 )
 fs.writeFileSync(
-  root + '/codex',
+  bin + '/codex',
   `#!/usr/bin/env node
 const fs = require('node:fs')
 const args = process.argv.slice(2)
@@ -99,6 +102,52 @@ test('Codex accepts text, screenshots, examples and failure images in isolated s
     assert.ok(
       args.includes('--ignore-user-config') && args.includes('--ephemeral'),
     )
+  }
+})
+
+test('Claude caches the codebook apart from the screen without changing the prompt', async () => {
+  const unused = fs.readFileSync(bin + '/claude')
+  fs.writeFileSync(
+    bin + '/claude',
+    `#!/usr/bin/env node
+const { content } = JSON.parse(require('node:fs').readFileSync(0,'utf8')).message
+if (content[0].cache_control && content[0].text === 'Five minutes\\n') {
+  console.log(JSON.stringify({type:'result',is_error:true,result:'API Error: 400 messages.0.content.1.cache_control.ttl: a ttl'}))
+  process.exit(1)
+}
+console.log(JSON.stringify({type:'result',result:JSON.stringify(content),modelUsage:{'${claude.model}':{}}}))
+`,
+  )
+  try {
+    const ask = requester(claude)
+    const image = Buffer.from('shot').toString('base64')
+    const send = async (shared) =>
+      (await ask('Book\nScreen 1', null, image, [], false, undefined, shared))
+        .answer
+    const [book, screen, shot] = await send('Book\n')
+    assert.deepEqual(book.cache_control, { type: 'ephemeral', ttl: '1h' })
+    assert.equal(book.text + screen.text, 'Book\nScreen 1')
+    assert.equal(screen.cache_control, undefined)
+    assert.equal(shot.type, 'image')
+    for (const shared of [undefined, 'Other', 'Book\nScreen 1'])
+      assert.deepEqual((await send(shared))[0], {
+        type: 'text',
+        text: 'Book\nScreen 1',
+      })
+    // An API key or a plan past its limits rejects the mark.
+    const prompt = 'Five minutes\nScreen 1'
+    const { answer } = await ask(
+      prompt,
+      null,
+      image,
+      [],
+      false,
+      undefined,
+      'Five minutes\n',
+    )
+    assert.deepEqual(answer[0], { type: 'text', text: prompt })
+  } finally {
+    fs.writeFileSync(bin + '/claude', unused)
   }
 })
 

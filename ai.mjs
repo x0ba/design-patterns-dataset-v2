@@ -94,8 +94,20 @@ function events(out) {
     .map((line) => JSON.parse(line))
 }
 
-async function claude(model, system, prompt, images, signal) {
-  const content = [{ type: 'text', text: prompt }]
+async function claude(model, system, prompt, images, signal, shared = '') {
+  // Claude Code only marks the end of a message for caching, after the
+  // screenshot. Mark the shared text too so other screens can reuse it.
+  const content =
+    shared && prompt.startsWith(shared) && prompt.length > shared.length
+      ? [
+          {
+            type: 'text',
+            text: shared,
+            cache_control: { type: 'ephemeral', ttl: '1h' },
+          },
+          { type: 'text', text: prompt.slice(shared.length) },
+        ]
+      : [{ type: 'text', text: prompt }]
   for (const { caption, mediaType, data } of images) {
     if (caption) content.push({ type: 'text', text: caption })
     content.push({
@@ -105,7 +117,7 @@ async function claude(model, system, prompt, images, signal) {
   }
   const cwd = dir + '/claude'
   fs.mkdirSync(cwd, { recursive: true })
-  const out = await cmd(
+  const request = cmd(
     'claude',
     [
       '-p',
@@ -134,6 +146,17 @@ async function claude(model, system, prompt, images, signal) {
     cwd,
     signal,
   )
+  let out
+  try {
+    out = await request
+  } catch (e) {
+    // The mark lasts an hour, like the CLI's own on a subscription. With an API
+    // key or past a plan's limits the CLI uses five minutes, and the API then
+    // rejects ours before running the model. Send the same prompt unmarked.
+    if (content[0].cache_control && /cache_control/.test(e.message))
+      return claude(model, system, prompt, images, signal)
+    throw e
+  }
   const stream = events(out)
   const last = stream.findLast((e) => e.type === 'result')
   const limit = stream.findLast(
@@ -231,6 +254,7 @@ export function requester({ provider, model } = selection()) {
     examples = [],
     research = false,
     signal,
+    shared, // leading text of the prompt that other calls repeat
   ) {
     const images = [...examples]
     if (screen || failureImage)
@@ -246,6 +270,7 @@ export function requester({ provider, model } = selection()) {
       prompt,
       images,
       signal,
+      shared,
     )
     const answer = JSON.parse(
       result.trim().replace(/^\x60{3}(json)?|\x60{3}$/g, ''),
