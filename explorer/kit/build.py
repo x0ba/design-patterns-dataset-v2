@@ -232,6 +232,10 @@ for sid, g in graphs.items():
     same[SI[sid]] = flag
     peers[SI[sid]] = pe
 
+# Release the raw graph and label trees before building similarity vectors.
+graph_count = len(graphs)
+del graphs, labels_raw
+
 def children_of(parents):
     ch = collections.defaultdict(list)
     for i, p in enumerate(parents):
@@ -293,6 +297,7 @@ for i, f in feats.items():
         v[k] = math.sqrt(c) * w
     nrm = math.sqrt(sum(x * x for x in v.values())) or 1
     vec[i] = {k: x / nrm for k, x in v.items()}
+del feats
 inv = collections.defaultdict(list)
 for i, v in vec.items():
     for k, x in v.items(): inv[k].append((i, x))
@@ -307,6 +312,8 @@ for i, v in vec.items():
     img = screens[i]['image']
     best = sorted(((s, j) for j, s in acc.items() if screens[j]['image'] != img), reverse=True)[:40]
     nb[i] = [x for sj in best for x in (sj[1], round(sj[0] * 100))]
+
+del inv
 
 # 2-D map of screens by tree similarity, with a spanning tree of nearest links
 mapxy = [0] * len(screens)
@@ -353,12 +360,15 @@ dissent = collections.defaultdict(collections.Counter)  # level -> kind
 entry_ag = collections.defaultdict(lambda: [0, 0, 0, 0])  # e -> [groups, unanimous, majority, no winner]
 confuse = collections.Counter()
 confuse_at = collections.defaultdict(list)
+# pull.py writes one file per screen. Remember the paths, not the decoded
+# histories and vote trees. Finish all agreement and proposal indexing before
+# loading details again so that legacy entry IDs keep their original order.
 screen_detail = {}
 for f in glob.glob(C + '/raw/screen/*.json'):
     try: s = json.load(open(f))
     except Exception: continue
-    screen_detail[s['id']] = s
-for sid, s in screen_detail.items():
+    sid = s['id']
+    screen_detail[sid] = f
     rep_ = s.get('report') or {}
     ratings = s.get('ratings') or []
     rl = {r['rater']: rlabels(r) for r in ratings}
@@ -443,8 +453,10 @@ def compact_setup(st):
     return keep
 
 written = 0
-for sid, s in screen_detail.items():
+for sid, path in screen_detail.items():
     if sid not in SI: continue
+    with open(path) as f:
+        s = json.load(f)
     rep_ = s.get('report') or {}
     units = []
     for u in rep_.get('units') or []:
@@ -538,4 +550,4 @@ dump('manifest.json', {'stamp': stamp, 'built': core['built'], 'files': sizes,
 print('stamp', stamp, 'details written', written, 'of', len(screen_detail))
 print(json.dumps(sizes))
 print('origins', collections.Counter(r[1] for r in rows))
-print('levels', [level_counts[k] for k in range(4)], 'graphs', len(graphs))
+print('levels', [level_counts[k] for k in range(4)], 'graphs', graph_count)
