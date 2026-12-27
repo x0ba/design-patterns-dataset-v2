@@ -367,6 +367,123 @@ test(
       await visit('codebook')
       await examples.nth(1).waitFor()
     })
+    await t.test('Proposals revalidates without remounting a review', async (t) => {
+      const tab = await browser.newPage()
+      const path = url + '/proposals'
+      const draft = tab.locator('.decisionPane textarea')
+      const visit = (hash) => tab.evaluate((h) => (location.hash = h), hash)
+      const screens = async () => {
+        await visit('screens')
+        await tab.locator('.rowList button').first().waitFor()
+      }
+      const release = Promise.withResolvers()
+      const late = Promise.withResolvers()
+      function removeGroup() {
+        run('delete from proposal_links where report=3')
+        run('delete from proposals where id=3')
+      }
+      t.after(async () => {
+        release.resolve()
+        late.resolve()
+        await tab.close()
+        removeGroup()
+        run("delete from settings where key='paused'")
+      })
+      tab.setDefaultTimeout(10000)
+      await tab.clock.install()
+      await tab.addInitScript(() => {
+        window.requestIdleCallback = undefined
+      })
+      await unlock(tab)
+      await screens()
+      const initial = tab.waitForResponse(path)
+      await visit('proposals')
+      const tag = (await initial).headers().etag
+      assert.ok(tag)
+      await draft.waitFor()
+      await screens()
+      run("insert or replace into settings values('paused','1')")
+      await tab.clock.fastForward(5100)
+      await tab.getByLabel('Paused', { exact: true }).waitFor()
+
+      // Never show the retained group on a new visit before confirmation.
+      await tab.route(
+        path,
+        async (route) => {
+          await release.promise
+          await route.continue()
+        },
+        { times: 1 },
+      )
+      const unchanged = tab.waitForResponse(path)
+      await visit('proposals')
+      await tab.getByLabel('Loading proposals').waitFor()
+      assert.equal(await draft.count(), 0)
+      release.resolve()
+      const response = await unchanged
+      assert.equal(response.request().headers()['if-none-match'], tag)
+      assert.equal(response.status(), 304)
+      await draft.fill('Unsaved definition')
+      assert.equal((await response.request().sizes()).responseBodySize, 0)
+      async function checkDraft() {
+        assert.equal(await draft.inputValue(), 'Unsaved definition')
+        assert.ok(await draft.evaluate((el) => el === document.activeElement))
+      }
+
+      // A newer group arrives while a previous revision is in flight.
+      const held = Promise.withResolvers()
+      await tab.route(
+        path,
+        async (route) => {
+          const old = await route.fetch()
+          held.resolve(old.status())
+          await late.promise
+          await route.fulfill({ response: old })
+        },
+        { times: 1 },
+      )
+      run(
+        "insert into proposals(id,screen,rater,region,name,reason) values(3,1,1,?,'New group','Reason')",
+        json(form.p),
+      )
+      await tab.clock.fastForward(5100)
+      assert.equal(await held.promise, 304) // Still awaiting grouping.
+      await checkDraft()
+      run('insert into proposal_links(report,root) values(3,3)')
+      const changed = tab.waitForResponse(path)
+      await tab.clock.fastForward(5100)
+      const updated = await changed
+      assert.equal(updated.status(), 200)
+      assert.notEqual(updated.headers().etag, tag)
+      const group = tab.locator('.records button', { hasText: 'New group' })
+      await group.waitFor()
+      await checkDraft()
+      const old = tab.waitForResponse(path)
+      late.resolve()
+      await (await old).finished()
+      assert.ok(await group.isVisible())
+      await checkDraft()
+
+      // Keep the mounted draft on failure, but never offer it on a new visit.
+      await tab.route(path, (route) => route.abort('internetdisconnected'))
+      removeGroup()
+      await tab.clock.fastForward(5100)
+      const error = tab.locator('.notice[role=alert]')
+      await error.waitFor()
+      await checkDraft()
+      await screens()
+      await visit('proposals')
+      await tab.getByText('Proposals unavailable').waitFor()
+      assert.equal(await draft.count(), 0)
+      await screens()
+      await tab.unroute(path)
+      const retry = tab.waitForResponse(path)
+      await visit('proposals')
+      assert.equal((await retry).status(), 200)
+      await draft.waitFor()
+      assert.equal(await draft.inputValue(), 'Choose directions')
+      assert.equal(await group.count(), 0)
+    })
     await t.test(
       'Codebook refreshes distinct screens, facet counts and filtered examples',
       async (t) => {

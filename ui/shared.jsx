@@ -42,20 +42,22 @@ export function readState(previous) {
 // editor preloads. Never cache live Design job polling.
 const reads = new Map()
 export const labelsPath = 'labels?evidence=1&compact=1'
+const revalidate = new Set([labelsPath, 'proposals'])
 let generation = 0
 let lastReset = 0
 export function resetData() {
   lastReset = ++generation
   reads.clear()
 }
-// A passive poll may only have changed job counts. Keep at most the Codebook
-// body for validation, never as a visible result or a pending request.
+// A passive poll may only have changed job counts. Retain one tagged body
+// per opted-in URL for validation, never a visible result or pending request.
 export function clearData() {
-  const labels = reads.get(labelsPath)
-  const previous = labels?.result || labels?.previous
   generation++
-  reads.clear()
-  if (previous?.etag) reads.set(labelsPath, { previous })
+  for (const [url, entry] of reads) {
+    const previous = entry.result || entry.previous
+    if (revalidate.has(url) && previous?.etag) reads.set(url, { previous })
+    else reads.delete(url)
+  }
 }
 function read(url, force, fallback) {
   const hit = reads.get(url)
@@ -63,7 +65,7 @@ function read(url, force, fallback) {
   if (!force && hit?.result && Date.now() - hit.time < 5000)
     return Promise.resolve(hit.result)
   const previous = hit?.result || fallback || hit?.previous
-  const entry = url === labelsPath ? { previous } : { result: previous }
+  const entry = revalidate.has(url) ? { previous } : { result: previous }
   reads.delete(url)
   reads.set(url, entry)
   if (reads.size > 24) reads.delete(reads.keys().next().value)
@@ -82,11 +84,11 @@ function read(url, force, fallback) {
 }
 // A slow download can span a poll without changing the mounted view's
 // revision. Revalidate that response before display. Never carry it over a reset.
-async function readLabels(force, signal) {
+async function readValidated(url, force, signal) {
   let previous
   while (!signal.aborted) {
     const start = generation
-    const result = await read(labelsPath, force, previous)
+    const result = await read(url, force, previous)
     if (start === generation) return result
     previous = start < lastReset ? undefined : result
   }
@@ -111,20 +113,33 @@ export function useData(url, revision) {
     const force = last.current === url
     const request = live
       ? api(url, null, controller.signal).then((data) => ({ url, data }))
-      : url === labelsPath
-        ? readLabels(force, controller.signal)
+      : revalidate.has(url)
+        ? readValidated(url, force, controller.signal)
         : read(url, force)
     last.current = url
     request
       .then((next) => {
         if (!controller.signal.aborted)
-          set(url === labelsPath ? { ...next, revision } : next)
+          set(
+            revalidate.has(url)
+              ? { ...next, revision, reset: lastReset }
+              : next,
+          )
       })
       .catch((e) => {
-        if (!controller.signal.aborted) set({ url, revision, error: e.message })
+        if (controller.signal.aborted) return
+        const reset = lastReset
+        // A failed passive refresh must not discard a mounted review draft.
+        set((current) =>
+          url === 'proposals' && current?.url === url && current.reset === reset
+            ? { ...current, error: e.message }
+            : { url, revision, error: e.message },
+        )
       })
     return () => controller.abort()
   }, [url, revision])
+  // Keep an open proposal review mounted while refreshing its groups.
+  // Only Codebook hides its current result on a revision change.
   if (result && result.url === url)
     return url === labelsPath && result.revision !== revision ? {} : result
   return reads.get(url)?.result || {}
