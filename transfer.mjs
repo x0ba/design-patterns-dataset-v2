@@ -1,4 +1,5 @@
 import fs from 'node:fs'
+import { pipeline } from 'node:stream/promises'
 import { setImmediate as yieldToRequests } from 'node:timers/promises'
 import sharp from 'sharp'
 import sources from './runner/sources.cjs'
@@ -27,6 +28,32 @@ const check = (test, message = 'Invalid Atlas batch') => {
 const positive = (n) => Number.isSafeInteger(n) && n > 0
 const text = (v, n = 500) => typeof v === 'string' && v.length <= n
 const digest = (v) => typeof v === 'string' && /^[0-9a-f]{64}$/.test(v)
+
+// Let the client pace the whole download, including historical codebooks.
+// Fetch one version at a time without holding a SQLite cursor across yields.
+async function* exportLines(screen) {
+  for (const { version } of all('select version from books')) {
+    const { entries } = one(
+      'select json(entries) entries from books where version=?',
+      version,
+    )
+    yield '{"version":' + json(version) + ',"entries":' + entries + '}\n'
+  }
+  for (const { id } of all(
+    'select id from eligible_screens where repo not in (select repo from excluded)',
+  )) {
+    const s = screen(id)
+    const jpeg = await fs.promises.readFile(
+      dir + '/screens/' + s.image + '.jpg',
+      'base64',
+    )
+    yield json({ ...s, width: 1280, height: 800, jpeg }) + '\n'
+  }
+}
+
+export function writeDataset(screen, destination) {
+  return pipeline(exportLines(screen), destination)
+}
 
 // Only transfer the original machine votes. Human revisions, notes, account
 // settings, prompts, local paths and provider charges stay on the sender.
