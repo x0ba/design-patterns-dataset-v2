@@ -328,7 +328,7 @@ export function recoverSetups() {
   const failures = all(`select j.* from jobs j join repos r on r.name=j.target
     where j.kind='capture' and j.stage='failed' and r.status='failed'
       and j.error like '%No usable local interface%'
-      and not exists(select 1 from jobs where target=j.target and kind='setup')
+      and j.target not in (select target from jobs where kind='setup' and target is not null)
       and not exists(select 1 from screens where repo=j.target)
       and not exists(select 1 from excluded where repo=j.target)`)
   for (const j of failures) queueSetup(j, j.error)
