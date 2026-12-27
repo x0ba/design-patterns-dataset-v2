@@ -56,6 +56,9 @@ export function policy(kind, tries, e, now) {
     retry,
     until,
     tries: tries + (limited ? 0 : 1),
-    due: limited ? 0 : now + Math.min(600000, 15000 * 4 ** tries),
+    due:
+      limited || (kind === 'rate' && e.dimensionProgress)
+        ? 0
+        : now + Math.min(600000, 15000 * 4 ** tries),
   }
 }
