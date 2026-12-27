@@ -118,7 +118,7 @@ Project code runs in non-root, network-disabled Docker containers with a read-on
 
 New GitHub captures keep their source archive, successful setup ID, CDN asset bytes and installer-generated npm lock for Design. Back up `data/atlas.sqlite`, `data/screens/`, `data/preparations/` and `data/counterfactuals/` together. Offline Chromium uses a fixed JavaScript random seed to make generated demo content repeatable. Timers, server-side data and system clocks can still vary.
 
-Run `npm test` for unit tests. Rebuild with `npm run runner` after changing runner files. Run `node --test setup-test.mjs` for Docker integration tests with deterministic plans. They download packages without invoking a model.
+Run `npm test` for unit tests. Rebuild with `npm run runner` after changing runner files. Run `node --test setup-test.mjs` for Docker integration tests with deterministic plans. They download packages without invoking a model. The cold-start test checks the full time budget with a simulated clock and uses short delays in Docker. To run the original 96 seconds of delays in Chromium, use `ATLAS_TEST_COLD_START=1 node --test --test-name-pattern="server replays wait" setup-test.mjs`.
 
 Run `node replay-setups.mjs` to retry failed setup jobs at their original commits in a separate directory under the data folder. This uses live model calls for planning and quality scoring, respects an existing quota pause, and leaves ratings unprocessed. The source database opens read-only. Replay results do not enter the live gallery.
 
