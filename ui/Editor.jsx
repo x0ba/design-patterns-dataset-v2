@@ -8,6 +8,7 @@ import {
   Modal,
   Tool,
   labelName,
+  regionName,
   preload,
   useData,
   api,
@@ -409,15 +410,15 @@ function Desk({
     current.assisted && current.assisted !== s.assisted[0]?.id
   const focused = active >= 0 ? active : preview
   const names = useMemo(
-    () => labels.map((l) => l.gap?.[0] || labelName(entries, l.id)),
-    [labels, entries],
+    () => labels.map((l) => regionName(entries, l, s.names)),
+    [labels, entries, s.names],
   )
   const voteList = unit && (
     <div className="voteList">
       {units.map((u, i) => (
         <button key={i} aria-pressed={i === vote} onClick={() => choose(-1, i)}>
           <span className="mono">{i + 1}</span>{' '}
-          {u.votes.map((v) => labelName(entries, v)).join(' / ')}
+          {u.votes.map((v) => labelName(entries, v, s.names)).join(' / ')}
         </button>
       ))}
     </div>
@@ -595,6 +596,7 @@ function Desk({
                   <RaterVotes
                     info={info}
                     entries={entries}
+                    names={s.names}
                     comparing={!!unit}
                   />
                   {proposal && (
@@ -731,7 +733,7 @@ function Desk({
                   {h.note}
                   {h.labels.map((l, i) => (
                     <p key={i}>
-                      {labelName(entries, l.id)}
+                      {regionName(entries, l, s.names)}
                       <svg viewBox="0 0 1280 800" width="100%">
                         <Snapshot svg src={shot(s)} />
                         <polygon
@@ -823,7 +825,7 @@ function Desk({
     </main>
   )
 }
-function RaterVotes({ info, entries, comparing }) {
+function RaterVotes({ info, entries, names, comparing }) {
   const winner = info.label?.id
   const unanimous = !comparing && info.votes.every((v) => v === winner)
   return (
@@ -833,7 +835,7 @@ function RaterVotes({ info, entries, comparing }) {
           {!unanimous && <span>Rater {i + 1}</span>}
           <strong className={v === winner ? '' : 'warning'}>
             <Icon name={v === winner ? 'Check' : 'CircleDashed'} size={15} />
-            {labelName(entries, v)}
+            {labelName(entries, v, names)}
           </strong>
         </div>
       ))}

@@ -49,9 +49,24 @@ function check(test, msg = 'Invalid request') {
 }
 // Project the resolved screen so reviews, assisted labels and accepted
 // proposals have exactly the same precedence as in the editor.
-function compactScreen({ source, quality, labels, report, ratings, history, assisted }) {
-  const region = ({ id, p }) => ({ id, p })
+// Imported screens can use entries that the active codebook doesn't have.
+function entryNames(s) {
+  const active = new Set(book().map((e) => e.id))
+  const used = new Set(
+    [s.labels, ...[...s.ratings, ...s.assisted, ...s.history].map((r) => r.labels)]
+      .flatMap((labels) => labels || [])
+      .map((l) => l.id)
+      .filter((id) => id !== '?' && !active.has(id)),
+  )
+  if (!used.size || !one('select 1 from books where version=?', s.version)) return {}
+  return Object.fromEntries(
+    book(s.version).filter((e) => used.has(e.id)).map((e) => [e.id, e.name]),
+  )
+}
+function compactScreen({ source, quality, labels, report, ratings, history, assisted, names }) {
+  const region = ({ id, p, gap }) => ({ id, p, gap: gap && [gap[0]] })
   return {
+    names,
     source: source && { url: source.url },
     quality: quality && { details: { reason: quality.details?.reason } },
     labels: labels.map(region),
@@ -585,6 +600,7 @@ const server = http.createServer(async (req, res) => {
     if (path === '/agreement') return await resource(path, stats)
     if (path === '/screen') {
       const data = screen(Number(u.searchParams.get('id')))
+      data.names = entryNames(data)
       return await send(u.searchParams.has('compact') ? compactScreen(data) : data)
     }
     if (path === '/setup-report') return await resource(path, setupReport)

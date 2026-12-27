@@ -327,6 +327,20 @@ export async function processProposal(payload, request) {
           r.id,
         )
     }
+    // Settling can add reports to an equivalent group during coding.
+    // Move those reports with the group and code them in one follow-up.
+    if (!payload.existing) {
+      const roots = new Set(members.map((r) => r.root ?? r.id))
+      let pending = false
+      for (const r of current.values()) {
+        if (r.state !== 'open' || !roots.has(r.root) || coded.has(r.id))
+          continue
+        run('update proposal_links set root=? where report=?', id, r.id)
+        pending = true
+      }
+      if (pending)
+        job(0, 'proposal', 'Code new examples', { id, existing: true })
+    }
     const serialized = json(entry)
     // Only accepted entries contribute to the codebook, never their examples.
     if (

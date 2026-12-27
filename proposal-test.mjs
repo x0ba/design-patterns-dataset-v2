@@ -14,7 +14,7 @@ import { once } from 'node:events'
 import { setTimeout as wait } from 'node:timers/promises'
 
 process.env.ATLAS_DATA = mkdtempSync(tmpdir() + '/proposal-test-')
-const { db, dir, one, run, book, json, get, retainedLabels, updateBook } =
+const { db, dir, one, all, run, book, json, get, retainedLabels, updateBook } =
   await import('./db.mjs')
 const { grouped, review } = await import('./proposals.mjs')
 const { processProposal } = await import('./proposal-worker.mjs')
@@ -651,5 +651,62 @@ test('review checks the latest task per member, root first, and supersedes only 
   assert.equal(
     one('select root from proposal_links where report=?', child).root,
     root,
+  )
+})
+
+test('acceptance picks up settled reports added during a group merge', async () => {
+  const { save } = await import('./settle.mjs')
+  const id = add(601, 'Brand mark link')
+  const other = add(602, 'Wordmark link')
+  link(id, id)
+  link(other, other)
+  const { job } = review({
+    id,
+    state: 'accepted',
+    name: 'Brand mark link',
+    def: 'Return home via the brand mark.',
+    level: 'component',
+  })
+  run("update jobs set stage='running' where id=?", job)
+  const payload = JSON.parse(
+    one('select payload from jobs where id=?', job).payload,
+  )
+  const screen = one('select * from screens where id=602')
+  const [original] = JSON.parse(screen.report).consensus
+  await processProposal(payload, async (prompt, s, f, shots) => {
+    if (!shots.length) return { answer: [other] }
+    // The worker has already selected its examples. Settling still sees
+    // the equivalent group as open until this acceptance commits.
+    const labels = [200, 400].map((offset) => ({
+      ...original,
+      root: other,
+      p: original.p.map(([x, y]) => [x + offset, y]),
+    }))
+    save(screen, { labels, usage: [], history: [] })
+    return {
+      answer: {
+        dimensions: [dim],
+        regions: { [id]: attrs('Symbol'), [other]: attrs('Wordmark') },
+      },
+    }
+  })
+  const jobs = all(
+    "select payload from jobs where id>? and target='Code new examples'",
+    job,
+  ).map((j) => JSON.parse(j.payload))
+  assert.deepEqual(jobs, [{ id, existing: true }])
+  const late = all('select id from proposals where screen=602 and rater=-1')
+  assert.equal(late.length, 2)
+  await processProposal(jobs[0], async () => ({
+    answer: {
+      dimensions: [],
+      regions: Object.fromEntries(late.map((r) => [r.id, attrs('Wordmark')])),
+    },
+  }))
+  assert.deepEqual(
+    active(602)
+      .filter((l) => l.p[0][0] >= 200)
+      .map((l) => [l.id, l.attrs]),
+    late.map(() => ['addition-' + id, attrs('Wordmark')]),
   )
 })

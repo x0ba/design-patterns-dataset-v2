@@ -1,5 +1,6 @@
 import { collectWeb } from './web.mjs'
 import { assist } from './feedback.mjs'
+import { settle } from './settle.mjs'
 import { ratingPhase } from './coverage.mjs'
 import { scoreScreen } from './quality.mjs'
 import { requester, selection, quotaKey, authStatus } from './ai.mjs'
@@ -151,7 +152,10 @@ export function start(rate) {
     for (let i = 0; i < proposalConcurrency; i++)
       loop('proposal', (j, payload, ask) => processProposal(payload, ask))
     loop('setup', capture)
-    loop('assist', (j, _, ask) => assist(j, ask))
+    for (let i = 0; i < 3; i++)
+      loop('assist', (j, payload, ask) =>
+        payload.settle ? settle(j, ask) : assist(j, ask),
+      )
     loop('quality', (j, _, ask) => scoreScreen(j, ask))
     loop('rate', rate)
   }

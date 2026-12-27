@@ -7,7 +7,7 @@ import {
 } from './proposals.mjs'
 import { controls, ratingPhase, resolve, uncovered } from './coverage.mjs'
 import { book, one, all, run, get, tx, json } from './db.mjs'
-import { agreement, validate } from './agreement.mjs'
+import { agreement, findEntry, validate } from './agreement.mjs'
 import { updateLabelStatus } from './quality.mjs'
 import { requester } from './ai.mjs'
 
@@ -28,8 +28,7 @@ export async function rate(j, { rater }, ask = requester()) {
       s.id,
     )
   }
-  const entries = book(s.version),
-    lookup = new Map(entries.map((e) => [e.id, e]))
+  const entries = book(s.version)
   const prior = one(
     'select * from ratings where screen=? and rater=?',
     s.id,
@@ -70,6 +69,7 @@ ${snapshot}`
   // Resolve node references and check regions from either detection pass.
   function place(regions) {
     for (const l of regions) {
+      if (l.id !== '?') l.id = findEntry(entries, l.id)?.id ?? l.id
       if (typeof l.p === 'string') {
         if (!boxes.has(l.p)) throw Error('Unknown DOM node ' + l.p)
         l.p = boxes.get(l.p)
@@ -167,44 +167,12 @@ ${phase === 'coverage' ? correction : ''}`,
   }
   // Keep uncertainty notes in the raw detection pass only.
   for (const l of labels) delete l.uncertain
-  const dims = {}
-  for (const l of labels)
-    if (l.id !== '?' && lookup.get(l.id).dims.length)
-      dims[l.id] = lookup.get(l.id).dims.map((d) => [d.key, d.sel, d.values])
-  const second = Object.keys(dims).length
-    ? await ask(
-        `Code the observable dimensions of these regions using this dictionary [dimension key, one/many, values]: ${json(dims)}
-${dims['text-field'] ? fieldGuidance : ''}
-Regions with explicit string identifiers: ${json(labels.flatMap((l, i) => (!dims[l.id] ? [] : [['R' + i, l.id, l.p]])))}
-Return a JSON object keyed by the exact region identifiers given above, with each value an object mapping applicable dimension keys to arrays of ZERO-BASED value indices. Use only keys listed for that region's catalogue ID. Region numbers may have gaps. Code every visually supported dimension. For EACH key marked "one" choose exactly ONE best matching value (an array of length 1), even if multiple choices apply. Only use integer indices between 0 and length minus 1. Omit unobservable dimensions and those with no applicable value. Do not propose gaps or speculate about interactions.
-${phase === 'dimensions' ? correction : ''}
-${context}`,
-        s,
-      )
-    : { answer: {} }
+  const second = await codeDimensions(labels, entries, {
+    ask: (prompt) => ask(prompt, s),
+    context,
+    correction: phase === 'dimensions' ? correction : '',
+  })
   if (second.usage) usage.push(second.usage)
-  for (const [i, attrs] of Object.entries(second.answer)) {
-    const l = labels[i.replace(/^R/, '')]
-    if (!l) throw Error('Unknown region ' + i)
-    for (const [key, values] of Object.entries(attrs)) {
-      if (key === 'gap') continue
-      if (!Array.isArray(values) || !values.length) continue
-      const d = dims[l.id]?.find((d) => d[0] === key)
-      if (!d)
-        throw Error(
-          'Unknown dimension ' + key + ' for ' + i + ' (' + l.id + ')',
-        )
-      if (values.some((v) => !Number.isInteger(v) || !d[2][v]))
-        throw Error('Invalid values for ' + l.id + ' ' + key)
-      l.attrs[key] = [...new Set(values.map((v) => d[2][v]))]
-    }
-  }
-  validate(labels, entries)
-  if (
-    Object.keys(dims).length &&
-    !labels.some((l) => Object.keys(l.attrs).length)
-  )
-    throw Error('Missing dimension coding')
   tx(() => {
     run(
       'update ratings set labels=?,usage=? where screen=? and rater=?',
@@ -230,4 +198,50 @@ ${context}`,
         enqueueReview(s, j.batch)
     }
   })
+}
+
+// Code what is visible about each region, using its entry's own dimensions.
+export async function codeDimensions(
+  labels,
+  entries,
+  { ask, context, correction },
+) {
+  const lookup = new Map(entries.map((e) => [e.id, e]))
+  const dims = {}
+  for (const l of labels)
+    if (l.id !== '?' && lookup.get(l.id).dims.length)
+      dims[l.id] = lookup.get(l.id).dims.map((d) => [d.key, d.sel, d.values])
+  const second = Object.keys(dims).length
+    ? await ask(
+        `Code the observable dimensions of these regions using this dictionary [dimension key, one/many, values]: ${json(dims)}
+${dims['text-field'] ? fieldGuidance : ''}
+Regions with explicit string identifiers: ${json(labels.flatMap((l, i) => (!dims[l.id] ? [] : [['R' + i, l.id, l.p]])))}
+Return a JSON object keyed by the exact region identifiers given above, with each value an object mapping applicable dimension keys to arrays of ZERO-BASED value indices. Use only keys listed for that region's catalogue ID. Region numbers may have gaps. Code every visually supported dimension. For EACH key marked "one" choose exactly ONE best matching value (an array of length 1), even if multiple choices apply. Only use integer indices between 0 and length minus 1. Omit unobservable dimensions and those with no applicable value. Do not propose gaps or speculate about interactions.
+${correction}
+${context}`,
+      )
+    : { answer: {} }
+  for (const [i, attrs] of Object.entries(second.answer)) {
+    const l = labels[i.replace(/^R/, '')]
+    if (!l) throw Error('Unknown region ' + i)
+    for (const [key, values] of Object.entries(attrs)) {
+      if (key === 'gap') continue
+      if (!Array.isArray(values) || !values.length) continue
+      const d = dims[l.id]?.find((d) => d[0] === key)
+      if (!d)
+        throw Error(
+          'Unknown dimension ' + key + ' for ' + i + ' (' + l.id + ')',
+        )
+      if (values.some((v) => !Number.isInteger(v) || !d[2][v]))
+        throw Error('Invalid values for ' + l.id + ' ' + key)
+      l.attrs[key] = [...new Set(values.map((v) => d[2][v]))]
+    }
+  }
+  validate(labels, entries)
+  if (
+    Object.keys(dims).length &&
+    !labels.some((l) => Object.keys(l.attrs).length)
+  )
+    throw Error('Missing dimension coding')
+  return { labels, usage: second.usage }
 }

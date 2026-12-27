@@ -10,6 +10,7 @@ import {
   shot,
   useData,
   labelName,
+  regionName,
   isInput,
 } from './shared'
 import VirtualList from './VirtualList'
@@ -494,7 +495,7 @@ export default function Screens({
                 selected?.label
                   ? (region != null
                       ? String(region + 1).padStart(2, '0') + '  '
-                      : '') + labelName(entries, selected.label.id)
+                      : '') + regionName(entries, selected.label, data?.names)
                   : null
               }
             />
@@ -599,7 +600,11 @@ export default function Screens({
                       >
                         {[u.label?.id, ...(u.votes || [null, null, null])].map(
                           (v, j) => {
-                            const text = j && !v ? '—' : labelName(entries, v)
+                            const text = !j
+                              ? regionName(entries, u.label, data.names)
+                              : v
+                                ? labelName(entries, v, data.names)
+                                : '—'
                             return (
                               <span
                                 key={j}

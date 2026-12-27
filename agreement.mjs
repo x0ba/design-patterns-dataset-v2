@@ -1,3 +1,14 @@
+// Models sometimes answer with an entry's name, or a slug of it, instead of its
+// ID. Names are unique, so accept those rather than paying for another attempt.
+const slug = (v) =>
+  String(v)
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-|-$/g, '')
+export const findEntry = (entries, id) =>
+  entries.find((e) => e.id === id) ||
+  entries.find((e) => slug(e.name) === slug(id))
+
 export function validate(labels, entries) {
   if (!Array.isArray(labels) || !labels.length || labels.length > 500)
     throw Error('Expected 1–500 regions')
